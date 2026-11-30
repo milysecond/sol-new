@@ -68,7 +68,10 @@ async function fetchFont(url: string): Promise<ArrayBuffer | null> {
 
 export async function fetchLogo(): Promise<string | null> {
   try {
-    const res = await fetch(`${API_BASE}/icon-512.png`, { cache: "force-cache" });
+    // Violet tablet: OG cards are near-black, and the deep tablet disappears there.
+    const res = await fetch(`${API_BASE}/brand/assets/png/solnew-tablet-violet-512.png`, {
+      cache: "force-cache",
+    });
     if (!res.ok) return null;
     const buf = Buffer.from(await res.arrayBuffer());
     return `data:image/png;base64,${buf.toString("base64")}`;
@@ -191,7 +194,7 @@ export async function featureOgImage(opts: {
                   alt=""
                   width={52}
                   height={52}
-                  style={{ borderRadius: 14 }}
+                  style={{ borderRadius: 999 }}
                 />
               ) : (
                 <div

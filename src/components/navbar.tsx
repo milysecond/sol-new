@@ -38,6 +38,7 @@ import {
 } from "@/lib/bottom-nav";
 import { getPushPermission, subscribePush, unsubscribePush, type PushPermission } from "@/lib/push-client";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { BrandLockup } from "@/components/brand-mark";
 import { SocialLinks } from "@/components/social-links";
 import { Spinner } from "@/components/spinner";
 import { PageBack } from "@/components/page-back";
@@ -224,25 +225,19 @@ export function Navbar() {
                   e.preventDefault();
                   router.push("/dir");
                 }}
-                className="flex items-center gap-2 shrink-0 min-h-[40px] pl-0.5 pr-1 justify-center cursor-pointer rounded-xl hover:bg-black/5 dark:hover:bg-white/5 transition"
+                className="inline-flex items-center shrink-0 cursor-pointer rounded-xl hover:bg-black/5 dark:hover:bg-white/5 transition"
                 aria-label="Open app menu"
                 title="Menu · double-tap for directory"
               >
-                <img src="/icon-192.png" alt="sol.new" className="w-8 h-8 rounded-lg" />
-                <span className="text-lg sm:text-xl font-bold tracking-tight hidden md:inline">
-                  sol<span className="text-purple-500 dark:text-purple-400">.new</span>
-                </span>
+                <BrandLockup />
               </button>
             ) : (
               <Link
                 href="/home"
                 onDoubleClick={() => router.push("/dir")}
-                className="flex items-center gap-2 shrink-0 min-h-[40px] pl-0.5 pr-1 justify-center rounded-xl"
+                className="inline-flex items-center shrink-0 rounded-xl"
               >
-                <img src="/icon-192.png" alt="sol.new" className="w-8 h-8 rounded-lg" />
-                <span className="text-lg sm:text-xl font-bold tracking-tight hidden md:inline">
-                  sol<span className="text-purple-500 dark:text-purple-400">.new</span>
-                </span>
+                <BrandLockup />
               </Link>
             )}
 

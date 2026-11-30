@@ -142,7 +142,7 @@ export default async function Image({ params }: { params: Promise<{ code: string
             <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
               {logo ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={logo} width={48} height={48} style={{ borderRadius: 12 }} alt="" />
+                <img src={logo} width={48} height={48} style={{ borderRadius: 999 }} alt="" />
               ) : (
                 <div
                   style={{

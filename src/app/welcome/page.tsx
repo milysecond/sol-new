@@ -1,7 +1,7 @@
 "use client";
 
 import { useWallet } from "@/lib/wallet-context";
-import { MarketingSplash } from "@/app/home/page";
+import { MarketingSplash } from "@/components/marketing-splash";
 
 /**
  * Always shows the marketing “Create anything” landing.

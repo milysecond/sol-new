@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Navbar } from "@/components/navbar";
+import { BrandMark } from "@/components/brand-mark";
 import { Sparkles, ArrowRight, Coins } from "lucide-react";
 
 const QUIPS = [
@@ -28,11 +29,7 @@ export default function NotFound() {
       <main className="flex-1 flex flex-col items-center justify-center px-6 py-12 text-center">
         <div className="space-y-8 max-w-md w-full">
           <div className="relative inline-block">
-            <img
-              src="/icon-512.png"
-              alt="sol.new"
-              className="w-20 h-20 mx-auto rounded-2xl electrify opacity-60 grayscale"
-            />
+            <BrandMark className="w-20 h-20 mx-auto electrify opacity-60 grayscale" />
           </div>
 
           <div className="space-y-2">

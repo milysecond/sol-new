@@ -58,6 +58,12 @@ async function route(request: NextRequest): Promise<NextResponse> {
     return NextResponse.redirect(url, 308);
   }
 
+  // Brand guidelines are a static page. Do not rewrite them to onboard
+  // or any app shell. Assets live under /brand/assets/.
+  if (path === "/brand" || path.startsWith("/brand/")) {
+    return NextResponse.next();
+  }
+
   // Default product entry:
   // - first visit → onboard
   // - finished onboard (cookie) → wallet app (not marketing “Create anything”)
@@ -188,6 +194,6 @@ export const config = {
     /*
      * Run on all paths except static assets / Next internals.
      */
-    "/((?!_next/static|_next/image|favicon.ico|icon-|apple-touch|og\\.png|manifest\\.json|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|txt|xml|wasm)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|icon-|apple-touch|og\\.png|manifest\\.json|brand(?:/|$)|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|txt|xml|wasm)$).*)",
   ],
 };

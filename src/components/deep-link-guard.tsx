@@ -54,6 +54,9 @@ function isDeepPath(path: string) {
 }
 
 function isShellPath(path: string) {
+  // /brand is the static guidelines page. Never treat it as a shell to bounce,
+  // and never restore some other entry over it.
+  if (path === "/brand" || path.startsWith("/brand/")) return false;
   return (
     path === "/" ||
     path === "/onboard" ||
