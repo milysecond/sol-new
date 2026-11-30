@@ -12,7 +12,6 @@ motion/    Campaign art and motion (NOT the logo; the flat tablet stays the mark
              solnew-blister-hero-1024.png (+ web JPG), solnew-blister-banner-1500x500-clean.png (+ web JPG),
              solnew-loader-1080.mp4, solnew-loader-1080-alpha.webm, solnew-loader.json (Lottie, 512 px, flat 2D),
              solnew-avatar-loop-1080.mp4, solnew-avatar-loop-400.gif, poster JPGs.
-             The 39 transparent loader PNG frames (31 MB) are a separate download on the brand page.
 og-brand.png  1200x630 social image for the brand page.
 
 Variants: tablet (deep, violet, mono black, mono white), pill lockup (dark,
