@@ -37,6 +37,7 @@ import {
   uiToRawAmount,
   type WalletToken,
 } from "@/lib/wallet-tokens";
+import { SHEET_BACKDROP, SHEET_BODY, SHEET_PANEL } from "@/lib/sheet";
 import { AmountUsdHint, TokenMetaRow } from "@/components/token-meta";
 
 type Tab = "transfer" | "nft";
@@ -521,14 +522,14 @@ export default function SendPage() {
       </PageTransition>
 
       {pickerOpen && (
-        <div className="fixed inset-0 z-50 flex flex-col justify-end sm:justify-center sm:items-center bg-black/50 backdrop-blur-sm">
+        <div className={SHEET_BACKDROP}>
           <button
             type="button"
             className="absolute inset-0"
             aria-label="Close"
             onClick={() => setPickerOpen(false)}
           />
-          <div className="relative w-full sm:max-w-md max-h-[75dvh] rounded-t-3xl sm:rounded-3xl bg-white dark:bg-zinc-950 border border-black/10 dark:border-white/10 shadow-xl flex flex-col">
+          <div className={SHEET_PANEL}>
             <div className="p-4 border-b border-black/5 dark:border-white/10 flex items-center justify-between">
               <p className="text-sm font-semibold">Your tokens</p>
               <button
@@ -539,7 +540,7 @@ export default function SendPage() {
                 Refresh
               </button>
             </div>
-            <div className="overflow-y-auto p-2 pb-6">
+            <div className={SHEET_BODY}>
               {loadingTokens && (
                 <div className="flex justify-center py-8">
                   <Spinner size={20} />

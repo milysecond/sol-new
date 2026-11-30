@@ -18,6 +18,7 @@ import { useNetwork } from "@/lib/network";
 import { getPasskeyKeypair, signVersionedWithKeypairAndSend } from "@/lib/passkey-wallet";
 import { friendlyError } from "@/lib/friendly-errors";
 import { SOL_MINT, USDC_MINT } from "@/lib/jup-ultra";
+import { SHEET_BACKDROP, SHEET_BODY, SHEET_PANEL } from "@/lib/sheet";
 
 type TokenOpt = {
   mint: string;
@@ -614,14 +615,14 @@ export default function SwapPage() {
 
       {/* Token picker sheet */}
       {picker && (
-        <div className="fixed inset-0 z-50 flex flex-col justify-end sm:justify-center sm:items-center bg-black/50 backdrop-blur-sm">
+        <div className={SHEET_BACKDROP}>
           <button
             type="button"
             className="absolute inset-0 cursor-default"
             aria-label="Close"
             onClick={() => setPicker(null)}
           />
-          <div className="relative w-full sm:max-w-md max-h-[75dvh] rounded-t-3xl sm:rounded-3xl bg-white dark:bg-zinc-950 border border-black/10 dark:border-white/10 shadow-xl flex flex-col">
+          <div className={SHEET_PANEL}>
             <div className="p-4 border-b border-black/5 dark:border-white/10 space-y-3">
               <p className="text-sm font-semibold">Select token</p>
               <div className="relative">
@@ -635,7 +636,7 @@ export default function SwapPage() {
                 />
               </div>
             </div>
-            <div className="overflow-y-auto p-2 pb-6">
+            <div className={SHEET_BODY}>
               {searching && (
                 <div className="flex justify-center py-6">
                   <Spinner size={20} className="w-5 h-5 text-purple-500" />

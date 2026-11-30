@@ -20,6 +20,41 @@ function isPubkeyish(s: unknown): s is string {
   return typeof s === "string" && s.length >= 32 && s.length <= 64;
 }
 
+function isSigish(s: unknown): s is string {
+  return typeof s === "string" && /^[1-9A-HJ-NP-Za-km-z]{64,128}$/.test(s);
+}
+
+function shortPk(s: string): string {
+  return s.length > 8 ? `${s.slice(0, 4)}…${s.slice(-4)}` : s;
+}
+
+function formatGiftAmount(lamports: number, token: string): string {
+  if (!Number.isFinite(lamports)) return token || "token";
+  if (token === "SOL") {
+    const sol = lamports / 1e9;
+    return `${sol.toLocaleString("en-AU", { maximumFractionDigits: 6 })} SOL`;
+  }
+  if (token === "USDC") {
+    return `${(lamports / 1e6).toLocaleString("en-AU", { maximumFractionDigits: 6 })} USDC`;
+  }
+  const label = token.length > 12 ? shortPk(token) : token;
+  return `${lamports} ${label}`;
+}
+
+function solscanTx(signature: string, network?: string): string {
+  const url = `https://solscan.io/tx/${signature}`;
+  return network === "devnet" ? `${url}?cluster=devnet` : url;
+}
+
+function logTime(): string {
+  return new Intl.DateTimeFormat("en-AU", {
+    timeZone: "Australia/Melbourne",
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZoneName: "short",
+  }).format(new Date());
+}
+
 // Register a new gift link (called after the sender funds it on-chain).
 // Only the gift wallet's *public* key is stored — never the claim secret.
 export async function POST(req: NextRequest) {
@@ -98,22 +133,42 @@ export async function PATCH(req: NextRequest) {
 
   try {
     await initDb();
-    const { publicKey, claimedBy, reclaim } = (await req.json()) as {
-      publicKey?: string; claimedBy?: string; reclaim?: boolean;
+    const { publicKey, claimedBy, reclaim, signature, network } = (await req.json()) as {
+      publicKey?: string; claimedBy?: string; reclaim?: boolean; signature?: string; network?: string;
     };
     if (!isPubkeyish(publicKey) || !isPubkeyish(claimedBy)) {
       return NextResponse.json({ error: "Invalid publicKey" }, { status: 400 });
     }
+    const sig = isSigish(signature) ? signature : undefined;
+    const net = network === "devnet" ? "devnet" : "mainnet";
+    const prior = await getClaimLink(publicKey);
     const updated = await markClaimLinkClaimed(publicKey, claimedBy, reclaim ? "reclaimed" : "claimed");
 
-    if (updated && !reclaim) {
+    // Fire-and-forget Telegram log. Never include the claim secret, claim URL,
+    // credential IDs, or RPC URLs. Log even if the row was missing, so an
+    // on-chain claim still shows up; skip repeats of an already-claimed row.
+    const alreadyDone = prior?.status === "claimed" || prior?.status === "reclaimed";
+    if (!reclaim && (updated || !alreadyDone)) {
+      const token = (prior as { token?: string } | null)?.token || "SOL";
+      const lamports = prior ? Number((prior as { amount_lamports?: number }).amount_lamports) : NaN;
+      const sender = typeof prior?.sender === "string" ? prior.sender : undefined;
       after(async () => {
-        await notifyEvent({
-          kind: "gift_claimed",
-          emoji: "🥳",
-          title: "Gift claimed",
-          fields: { gift: publicKey, claimedBy },
-        }, { req });
+        try {
+          await notifyEvent({
+            kind: "gift_claimed",
+            emoji: "🥳",
+            title: "Gift claimed",
+            fields: {
+              amount: formatGiftAmount(lamports, token),
+              claimedBy: shortPk(claimedBy),
+              sender: sender ? shortPk(sender) : undefined,
+              tx: sig ? solscanTx(sig, (prior as { network?: string } | null)?.network || net) : undefined,
+              time: logTime(),
+            },
+          }, { req });
+        } catch {
+          /* never fail the claim */
+        }
       });
     }
     return NextResponse.json({ ok: true, updated });

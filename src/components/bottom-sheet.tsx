@@ -73,12 +73,15 @@ export function BottomSheet({
   return (
     <>
       <div
-        className={`fixed inset-0 z-50 bg-black/50 backdrop-blur-sm transition-opacity duration-200 ease-out ${
+        className={`fixed inset-x-0 top-0 z-[110] h-dvh max-h-dvh bg-black/50 backdrop-blur-sm transition-opacity duration-200 ease-out ${
           shown ? "opacity-100" : "opacity-0"
         }`}
         onClick={onClose}
       />
-      <div className="fixed z-50 inset-x-0 bottom-0 sm:inset-0 sm:flex sm:items-center sm:justify-center" onClick={onClose}>
+      <div
+        className="fixed z-[110] inset-x-0 top-0 h-dvh max-h-dvh flex flex-col justify-end sm:items-center sm:justify-center"
+        onClick={onClose}
+      >
         <div
           ref={sheetRef}
           onClick={(e) => e.stopPropagation()}
@@ -86,14 +89,16 @@ export function BottomSheet({
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
           onTransitionEnd={onTransitionEnd}
-          className={`bg-white dark:bg-gray-900 rounded-t-3xl sm:rounded-2xl w-full sm:max-w-sm shadow-2xl transition-[transform,opacity] duration-300 sm:duration-200 [transition-timing-function:cubic-bezier(0.32,0.72,0,1)] ${
+          className={`bg-white dark:bg-gray-900 rounded-t-3xl sm:rounded-2xl w-full sm:max-w-sm shadow-2xl max-h-[min(85dvh,100%)] flex flex-col overflow-hidden pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] transition-[transform,opacity] duration-300 sm:duration-200 [transition-timing-function:cubic-bezier(0.32,0.72,0,1)] ${
             shown
               ? "translate-y-0 sm:scale-100 opacity-100"
               : "translate-y-full sm:translate-y-0 sm:scale-[0.97] sm:opacity-0"
           } ${className}`}
         >
-          <div className="w-12 h-1.5 rounded-full bg-gray-200 dark:bg-gray-700 sm:hidden mx-auto mt-3 -mb-2" />
-          {children}
+          <div className="w-12 h-1.5 rounded-full bg-gray-200 dark:bg-gray-700 sm:hidden mx-auto mt-3 -mb-2 shrink-0" />
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+            {children}
+          </div>
         </div>
       </div>
     </>
