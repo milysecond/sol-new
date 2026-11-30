@@ -238,7 +238,13 @@ export async function notifyEvent(
   const lines: string[] = [head];
   for (const [k, v] of Object.entries(fields)) {
     if (v === undefined || v === null || v === "") continue;
-    lines.push(`<b>${escHtml(k)}:</b> <code>${escHtml(String(v))}</code>`);
+    const s = String(v);
+    // Only Solscan tx/account URLs become anchors — never arbitrary or RPC URLs.
+    if (/^https:\/\/solscan\.io\/(?:tx|account)\/[A-Za-z0-9]+(?:\?cluster=(?:devnet|testnet))?$/i.test(s)) {
+      lines.push(`<b>${escHtml(k)}:</b> <a href="${escHtml(s)}">${escHtml(s)}</a>`);
+    } else {
+      lines.push(`<b>${escHtml(k)}:</b> <code>${escHtml(s)}</code>`);
+    }
   }
 
   try {

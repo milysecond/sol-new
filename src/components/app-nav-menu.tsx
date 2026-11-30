@@ -248,10 +248,10 @@ export function AppNavMenu({
   return (
     <>
       <div
-        className="fixed inset-0 z-[60] bg-black/40 backdrop-blur-sm"
+        className="fixed inset-x-0 top-0 z-[110] h-dvh max-h-dvh bg-black/40 backdrop-blur-sm"
         onClick={onClose}
       />
-      <div className="fixed bottom-0 left-0 right-0 z-[70] bg-white dark:bg-black border-t border-black/10 dark:border-white/10 rounded-t-2xl pb-safe animate-[slideUp_0.2s_ease-out] max-h-[88dvh] overflow-y-auto sm:left-1/2 sm:right-auto sm:bottom-auto sm:top-16 sm:-translate-x-1/2 sm:w-full sm:max-w-xl sm:rounded-2xl sm:border sm:shadow-xl sm:max-h-[min(88dvh,720px)]">
+      <div className="fixed inset-x-0 bottom-0 z-[111] bg-white dark:bg-black border-t border-black/10 dark:border-white/10 rounded-t-2xl pb-safe animate-[slideUp_0.2s_ease-out] max-h-[min(88dvh,calc(100dvh-env(safe-area-inset-bottom,0px)))] overflow-y-auto overscroll-contain sm:left-1/2 sm:right-auto sm:bottom-auto sm:top-16 sm:-translate-x-1/2 sm:w-full sm:max-w-xl sm:rounded-2xl sm:border sm:shadow-xl sm:max-h-[min(88dvh,720px)]">
         <div className="flex justify-center pt-2 pb-1 sm:hidden">
           <div className="w-10 h-1 rounded-full bg-black/15 dark:bg-white/15" />
         </div>

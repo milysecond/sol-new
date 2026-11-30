@@ -39,6 +39,7 @@ import {
   formatAmountInput,
   type WalletToken,
 } from "@/lib/wallet-tokens";
+import { SHEET_BACKDROP, SHEET_BODY, SHEET_PANEL } from "@/lib/sheet";
 import { AmountUsdHint, TokenMetaRow } from "@/components/token-meta";
 
 type Status = "idle" | "auth" | "sending" | "confirming" | "done" | "error";
@@ -1080,18 +1081,18 @@ export default function GiftPage() {
       </main>
 
       {pickerOpen && (
-        <div className="fixed inset-0 z-50 flex flex-col justify-end sm:justify-center sm:items-center bg-black/50 backdrop-blur-sm">
+        <div className={SHEET_BACKDROP}>
           <button
             type="button"
             className="absolute inset-0"
             aria-label="Close"
             onClick={() => setPickerOpen(false)}
           />
-          <div className="relative w-full sm:max-w-md max-h-[75dvh] rounded-t-3xl sm:rounded-3xl bg-white dark:bg-zinc-950 border border-black/10 dark:border-white/10 shadow-xl flex flex-col">
+          <div className={SHEET_PANEL}>
             <div className="p-4 border-b border-black/5 dark:border-white/10">
               <p className="text-sm font-semibold">Gift any token</p>
             </div>
-            <div className="overflow-y-auto p-2 pb-6">
+            <div className={SHEET_BODY}>
               {holdings.map((t) => (
                 <button
                   key={t.mint}

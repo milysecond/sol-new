@@ -29,6 +29,7 @@ import {
   type WalletToken,
 } from "@/lib/wallet-tokens";
 import { txPath } from "@/lib/explorer";
+import { markOnboardDone } from "@/lib/onboard";
 
 type TokenMeta = {
   mint: string;
@@ -194,6 +195,10 @@ export default function ClaimPage() {
   } = useWallet();
 
   useEffect(() => {
+    if (publicKey) markOnboardDone();
+  }, [publicKey]);
+
+  useEffect(() => {
     let cancelled = false;
     const run = async () => {
       const params = new URLSearchParams(window.location.search);
@@ -343,6 +348,8 @@ export default function ClaimPage() {
         body: JSON.stringify({
           publicKey: state.gift.publicKey.toBase58(),
           claimedBy: publicKey,
+          signature,
+          network,
         }),
       }).catch(() => {});
 
@@ -462,12 +469,20 @@ export default function ClaimPage() {
               <p className="text-gray-500 dark:text-white/50 text-sm">
                 Make sure you opened the complete link — gift links are long and easy to cut off.
               </p>
-              <Link
-                href="/gift"
-                className="inline-block text-amber-500 hover:text-amber-400 text-sm font-medium"
-              >
-                Send a gift yourself →
-              </Link>
+              <div className="flex flex-col items-center gap-2 pt-1">
+                <Link
+                  href={publicKey ? `/portfolio/${publicKey}` : "/wallet"}
+                  className="inline-block text-amber-500 hover:text-amber-400 text-sm font-medium"
+                >
+                  {publicKey ? "View my balances" : "Open my wallet"}
+                </Link>
+                <Link
+                  href="/gift"
+                  className="inline-block text-gray-400 hover:text-gray-600 dark:hover:text-white/60 text-sm font-medium"
+                >
+                  Send a gift yourself →
+                </Link>
+              </div>
             </div>
           )}
 
@@ -482,12 +497,20 @@ export default function ClaimPage() {
                   ? "Someone with this link claimed it already."
                   : "There's nothing left in this gift — it may have been claimed or reclaimed."}
               </p>
-              <Link
-                href="/gift"
-                className="inline-block text-amber-500 hover:text-amber-400 text-sm font-medium"
-              >
-                Send a gift yourself →
-              </Link>
+              <div className="flex flex-col items-center gap-2 pt-1">
+                <Link
+                  href={publicKey ? `/portfolio/${publicKey}` : "/wallet"}
+                  className="inline-block text-amber-500 hover:text-amber-400 text-sm font-medium"
+                >
+                  {publicKey ? "View my balances" : "Open my wallet"}
+                </Link>
+                <Link
+                  href="/gift"
+                  className="inline-block text-gray-400 hover:text-gray-600 dark:hover:text-white/60 text-sm font-medium"
+                >
+                  Send a gift yourself →
+                </Link>
+              </div>
             </div>
           )}
 
@@ -670,10 +693,10 @@ export default function ClaimPage() {
               </Link>
               <div className="flex flex-col gap-2 pt-2">
                 <Link
-                  href="/wallet"
+                  href={publicKey ? `/portfolio/${publicKey}` : "/portfolio"}
                   className="w-full bg-amber-500 hover:bg-amber-400 text-black font-semibold rounded-xl px-4 py-3.5 transition text-center"
                 >
-                  Open my wallet
+                  View my balances
                 </Link>
                 <Link
                   href="/gift"

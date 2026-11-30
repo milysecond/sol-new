@@ -175,9 +175,9 @@ function CreateModal({ onClose }: { onClose: () => void }) {
   const statusLabel = STATUS_LABELS[status] ?? "";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div className="fixed inset-x-0 top-0 z-[110] h-dvh max-h-dvh flex items-end sm:items-center justify-center p-0 sm:p-4">
       <div className="fixed inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative w-full sm:max-w-md bg-white dark:bg-black border border-black/10 dark:border-white/10 rounded-t-2xl sm:rounded-2xl shadow-2xl z-10 max-h-[90vh] overflow-y-auto">
+      <div className="relative w-full sm:max-w-md bg-white dark:bg-black border border-black/10 dark:border-white/10 rounded-t-2xl sm:rounded-2xl shadow-2xl z-10 max-h-[min(90dvh,calc(100dvh-env(safe-area-inset-bottom,0px)))] overflow-y-auto overscroll-contain pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]">
         <div className="flex items-center justify-between px-5 py-4 border-b border-black/10 dark:border-white/10">
           <h2 className="font-semibold text-gray-900 dark:text-white">Launch a token</h2>
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600 dark:hover:text-white transition cursor-pointer"><X size={18} /></button>

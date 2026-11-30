@@ -21,6 +21,7 @@ import { useWallet } from "@/lib/wallet-context";
 import { friendlyError } from "@/lib/friendly-errors";
 import { PasskeyAutofill, OrderedAuthActions, signInLabel } from "@/components/passkey-autofill";
 import { isPreviewPasskeyHost, PREVIEW_HOST_CREATE_MESSAGE } from "@/lib/passkey-wallet";
+import { markOnboardDone, ONBOARD_STORAGE_KEY } from "@/lib/onboard";
 
 type Goal = "gift" | "swap" | "stake" | "explore";
 
@@ -94,23 +95,7 @@ const EXPLORE_NEXT = [
   },
 ] as const;
 
-const ONBOARD_KEY = "sol.new.onboard.done";
 const GOAL_KEY = "sol.new.onboard.goal";
-const COOKIE = "sol_new_onboard_done";
-
-function markOnboardDone() {
-  try {
-    localStorage.setItem(ONBOARD_KEY, "1");
-  } catch {
-    /* ignore */
-  }
-  try {
-    // 1 year — middleware reads this so `/` doesn’t restart onboard
-    document.cookie = `${COOKIE}=1; path=/; max-age=31536000; samesite=lax`;
-  } catch {
-    /* ignore */
-  }
-}
 
 /**
  * Onboarding:
@@ -145,7 +130,7 @@ export default function OnboardPage() {
       const saved = localStorage.getItem(GOAL_KEY) as Goal | null;
       if (saved && GOALS.some((g) => g.id === saved)) setGoal(saved);
       // Returning user who already finished — go to wallet/home, not step 0
-      if (localStorage.getItem(ONBOARD_KEY) === "1") {
+      if (localStorage.getItem(ONBOARD_STORAGE_KEY) === "1") {
         markOnboardDone(); // ensure cookie
       }
     } catch {
