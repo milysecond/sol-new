@@ -1,8 +1,8 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useState } from "react";
-import Image from "next/image";
 import Link from "next/link";
+import { BrandMark } from "@/components/brand-mark";
 import { useSearchParams } from "next/navigation";
 
 type Status = { kind: "ok" | "err" | "info"; text: string } | null;
@@ -128,14 +128,7 @@ function UnsubscribeForm() {
   return (
     <div className="w-full max-w-md rounded-2xl border border-purple-500/30 bg-black/90 dark:bg-black shadow-2xl shadow-purple-500/10 px-6 py-8 sm:px-8">
       <div className="flex flex-col items-center gap-3 mb-6">
-        <Image
-          src="/icon-192.png"
-          alt="sol.new"
-          width={56}
-          height={56}
-          className="rounded-2xl"
-          priority
-        />
+        <BrandMark ground="dark" className="w-14 h-14" />
         <div className="text-lg font-bold tracking-tight text-white">
           sol<span className="text-purple-400">.new</span>
         </div>

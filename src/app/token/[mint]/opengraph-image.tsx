@@ -102,7 +102,7 @@ export default async function OpengraphImage({ params }: { params: Promise<{ min
 
   const [imageDataUrl, logoDataUrl, interReg, interBold, interExtra, mono] = await Promise.all([
     fetchImageDataUrl(rawImage),
-    fetchImageDataUrl(`${API_BASE}/icon-512.png`),
+    fetchImageDataUrl(`${API_BASE}/brand/assets/png/solnew-tablet-violet-512.png`),
     fetchFont(FONTS.interRegular),
     fetchFont(FONTS.interBold),
     fetchFont(FONTS.interExtraBold),
@@ -180,7 +180,7 @@ export default async function OpengraphImage({ params }: { params: Promise<{ min
                 alt=""
                 width={48}
                 height={48}
-                style={{ borderRadius: "12px" }}
+                style={{ borderRadius: "999px" }}
               />
             )}
             <div style={{ display: "flex" }}>

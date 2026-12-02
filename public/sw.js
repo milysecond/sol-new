@@ -5,7 +5,7 @@
  *  - Notification click navigates to target URL (not just focus home)
  *  - Static assets only in cache
  */
-const CACHE_NAME = "sol-new-v3";
+const CACHE_NAME = "sol-new-v4";
 const PRECACHE = ["/icon-192.png", "/icon-512.png", "/manifest.json"];
 
 self.addEventListener("install", (e) => {

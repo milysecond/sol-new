@@ -13,6 +13,7 @@ import { Spinner } from "@/components/spinner";
 import { WelcomeProvider } from "@/components/welcome-message";
 import { StatsBar } from "@/components/stats-bar";
 import { HomeIconGrid } from "@/components/home-icon-grid";
+import { BrandMark } from "@/components/brand-mark";
 
 function SplashScreen({ onDone }: { onDone: () => void }) {
   const [fadeOut, setFadeOut] = useState(false);
@@ -30,7 +31,7 @@ function SplashScreen({ onDone }: { onDone: () => void }) {
       }`}
     >
       <div className="text-center space-y-4">
-        <img src="/icon-512.png" alt="sol.new" className="w-24 h-24 mx-auto rounded-2xl electrify" />
+        <BrandMark className="w-24 h-24 mx-auto electrify" />
         <h1 className="text-4xl sm:text-5xl font-bold tracking-tight text-gray-900 dark:text-white">
           sol<span className="text-purple-400">.new</span>
         </h1>
@@ -312,7 +313,7 @@ export default function Home() {
         <div className="w-full max-w-lg md:max-w-3xl lg:max-w-5xl xl:max-w-6xl flex flex-col gap-3 sm:gap-4 md:gap-5 py-3 md:py-6 lg:py-8">
           {/* Header */}
           <div className="text-center space-y-2 lg:space-y-3">
-            <img src="/icon-512.png" alt="sol.new" className="w-14 h-14 md:w-16 md:h-16 mx-auto rounded-xl electrify" />
+            <BrandMark className="w-14 h-14 md:w-16 md:h-16 mx-auto electrify" />
             <h1 className="hidden md:block text-2xl lg:text-3xl xl:text-4xl font-bold tracking-tight text-gray-900 dark:text-white">
               Create anything on <span className="text-purple-500 dark:text-purple-400">Solana</span>
             </h1>

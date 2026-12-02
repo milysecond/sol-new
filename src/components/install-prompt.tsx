@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Download, Share, Plus, X } from "lucide-react";
+import { BrandMark } from "@/components/brand-mark";
 
 const DISMISS_KEY = "sol.new.install-dismissed";
 const DISMISS_DAYS = 7;
@@ -91,7 +92,7 @@ export function InstallPrompt() {
   return (
     <div className="fixed left-3 right-3 bottom-24 sm:left-auto sm:right-6 sm:bottom-6 sm:max-w-sm z-[80]">
       <div className="rounded-2xl bg-white dark:bg-black border border-purple-400/30 shadow-xl px-4 py-3 flex items-center gap-3">
-        <img src="/icon-192.png" alt="" className="w-10 h-10 rounded-lg shrink-0" />
+        <BrandMark alt="" className="w-10 h-10 shrink-0" />
         <div className="flex-1 min-w-0">
           <div className="text-sm font-semibold text-gray-900 dark:text-white">
             Install sol.new

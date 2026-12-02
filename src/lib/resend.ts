@@ -304,7 +304,7 @@ function welcomeHtml(firstName?: string): string {
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:520px;background:#0c0c12;border:1px solid rgba(168,85,247,0.25);border-radius:16px;">
           <tr>
             <td style="padding:36px 28px;font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;text-align:center;">
-              <img src="https://sol.new/icon-192.png" width="64" height="64" alt="" style="border-radius:16px;margin-bottom:16px;" />
+              <img src="https://sol.new/brand/assets/png/solnew-tablet-violet-512.png" width="64" height="64" alt="" style="border-radius:50%;margin-bottom:16px;" />
               <div style="font-size:22px;font-weight:700;color:#fff;margin-bottom:6px;">
                 Welcome to sol<span style="color:#a855f7;">.new</span>
               </div>
