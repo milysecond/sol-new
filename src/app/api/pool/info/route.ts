@@ -48,10 +48,14 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "Enter a valid token mint address" }, { status: 400 });
   }
   const owner = isMintAddress(ownerRaw) ? ownerRaw : null;
+  // fresh=1: balance refresh from /pool (15s poll, focus, post-tx) skips the 15s cache.
+  const fresh = req.nextUrl.searchParams.get("fresh") === "1";
   const conn = new Connection(mainnetRpcUrl(), "confirmed");
   try {
     const [info, assets, sol] = await Promise.all([
-      infoCache.get(`${mint}:${owner ?? ""}`, () => fetchPoolInfo(conn, owner, mint)),
+      fresh
+        ? fetchPoolInfo(conn, owner, mint)
+        : infoCache.get(`${mint}:${owner ?? ""}`, () => fetchPoolInfo(conn, owner, mint)),
       assetCache.get(mint, () => getAssetBatch([mint])).catch(() => []),
       priceCache.get("sol", () => solUsd()),
     ]);
