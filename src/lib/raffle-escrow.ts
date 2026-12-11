@@ -102,6 +102,17 @@ export function buildPrizeDepositInstructions(opts: {
   ];
 }
 
+/**
+ * Thrown by payouts. `sent` = the tx may have reached the network (outcome
+ * unknown) — callers must NOT retry automatically or reopen the raffle.
+ */
+export class PayoutError extends Error {
+  constructor(message: string, readonly sent: boolean, readonly signature?: string) {
+    super(message);
+    this.name = "PayoutError";
+  }
+}
+
 /** Escrow pays winner (escrow is fee payer + signer) */
 export async function payoutPrizeFromEscrow(opts: {
   winner: string;
@@ -152,14 +163,26 @@ export async function payoutPrizeFromEscrow(opts: {
   tx.feePayer = payer.publicKey;
   tx.sign(payer);
 
-  const signature = await connection.sendRawTransaction(tx.serialize(), {
-    skipPreflight: false,
-    maxRetries: 3,
-  });
-  await connection.confirmTransaction(
-    { signature, blockhash, lastValidBlockHeight },
-    "confirmed",
-  );
+  let signature: string;
+  try {
+    signature = await connection.sendRawTransaction(tx.serialize(), {
+      skipPreflight: false,
+      maxRetries: 3,
+    });
+  } catch (e) {
+    // Preflight / send rejected — nothing landed.
+    throw new PayoutError(e instanceof Error ? e.message : "Payout send failed", false);
+  }
+  try {
+    const conf = await connection.confirmTransaction(
+      { signature, blockhash, lastValidBlockHeight },
+      "confirmed",
+    );
+    if (conf.value.err) throw new PayoutError("Payout transaction failed on-chain", false, signature);
+  } catch (e) {
+    if (e instanceof PayoutError) throw e;
+    throw new PayoutError(e instanceof Error ? e.message : "Payout confirm failed", true, signature);
+  }
   return { signature };
 }
 
@@ -180,33 +203,102 @@ export async function refundPrizeToCreator(opts: {
   });
 }
 
+/** Max clock skew allowed between raffle created_at and the deposit blockTime. */
+export const DEPOSIT_CLOCK_SKEW_SEC = 60;
+
+type TokenBal = {
+  accountIndex: number;
+  mint: string;
+  owner?: string;
+  uiTokenAmount?: { amount?: string };
+};
+
+/** Minimal shape of a parsed tx we need (lets tests feed fixtures). */
+export type DepositTxLike = {
+  blockTime?: number | null;
+  meta?: {
+    err?: unknown;
+    preTokenBalances?: TokenBal[] | null;
+    postTokenBalances?: TokenBal[] | null;
+  } | null;
+  transaction?: {
+    message?: {
+      accountKeys?: Array<{ pubkey: { toBase58(): string } | string; signer?: boolean }>;
+    };
+  };
+};
+
+function ownerDelta(tx: DepositTxLike, owner: string, mint: string): bigint {
+  const sum = (list: TokenBal[] | null | undefined) =>
+    (list || [])
+      .filter((b) => b.owner === owner && b.mint === mint)
+      .reduce((acc, b) => acc + BigInt(b.uiTokenAmount?.amount || "0"), BigInt(0));
+  return sum(tx.meta?.postTokenBalances) - sum(tx.meta?.preTokenBalances);
+}
+
+function keyStr(k: { toBase58(): string } | string): string {
+  return typeof k === "string" ? k : k.toBase58();
+}
+
+/** Parse sqlite "YYYY-MM-DD HH:MM:SS" (UTC) or ISO → epoch seconds. */
+export function sqliteUtcToSec(s: string | null | undefined): number | null {
+  if (!s) return null;
+  const iso = /(?:[zZ]|[+-]\d\d:?\d\d)$/.test(s) ? s.replace(" ", "T") : `${s.replace(" ", "T")}Z`;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+}
+
+export type DepositCheck = { ok: true } | { ok: false; reason: string };
+
+/**
+ * Audit P2-C1: a deposit only counts when ALL hold —
+ *  (a) the tx succeeded,
+ *  (b) the creator signed it (fee payer or signer) AND the creator's own
+ *      token balance for the prize mint dropped by >= prize amount,
+ *  (c) the escrow's balance for the prize mint rose by >= prize amount,
+ *  (d) blockTime >= raffle created_at - 60s (no replay of older deposits).
+ * Signature reuse across raffles is blocked separately (DB unique index).
+ */
+export function checkDepositTx(
+  tx: DepositTxLike | null | undefined,
+  opts: { creator: string; escrow: string; mint: string; amountRaw: bigint; createdAt: string | null },
+): DepositCheck {
+  if (!tx || !tx.meta) return { ok: false, reason: "Transaction not found" };
+  if (tx.meta.err) return { ok: false, reason: "Transaction failed" };
+  if (opts.amountRaw <= BigInt(0)) return { ok: false, reason: "Bad prize amount" };
+
+  const keys = tx.transaction?.message?.accountKeys || [];
+  const creatorSigned = keys.some((k, i) => keyStr(k.pubkey) === opts.creator && (k.signer || i === 0));
+  if (!creatorSigned) return { ok: false, reason: "Deposit was not signed by the raffle creator" };
+
+  if (opts.creator === opts.escrow) return { ok: false, reason: "Creator cannot be escrow" };
+  if (ownerDelta(tx, opts.creator, opts.mint) > -opts.amountRaw) {
+    return { ok: false, reason: "Prize did not come from the creator's wallet" };
+  }
+  if (ownerDelta(tx, opts.escrow, opts.mint) < opts.amountRaw) {
+    return { ok: false, reason: "Escrow did not receive the full prize" };
+  }
+
+  const created = sqliteUtcToSec(opts.createdAt);
+  if (created == null) return { ok: false, reason: "Raffle has no creation time" };
+  if (!tx.blockTime || tx.blockTime < created - DEPOSIT_CLOCK_SKEW_SEC) {
+    return { ok: false, reason: "Deposit is older than this raffle" };
+  }
+  return { ok: true };
+}
+
 export async function verifyDepositTx(opts: {
   signature: string;
   mint: string;
   escrow: string;
+  creator: string;
   amountRaw: bigint;
-}): Promise<boolean> {
+  createdAt: string | null;
+}): Promise<DepositCheck> {
   const connection = new Connection(mainnetRpcUrl(), "confirmed");
   const tx = await connection.getParsedTransaction(opts.signature, {
     maxSupportedTransactionVersion: 0,
     commitment: "confirmed",
   });
-  if (!tx || tx.meta?.err) return false;
-
-  // Look for post token balances increase on escrow for mint
-  const post = tx.meta?.postTokenBalances || [];
-  const pre = tx.meta?.preTokenBalances || [];
-  const escrow = opts.escrow;
-
-  for (const p of post) {
-    if (p.mint !== opts.mint) continue;
-    if (p.owner !== escrow) continue;
-    const preBal = pre.find(
-      (x) => x.accountIndex === p.accountIndex || (x.owner === escrow && x.mint === opts.mint),
-    );
-    const postAmt = BigInt(p.uiTokenAmount?.amount || "0");
-    const preAmt = BigInt(preBal?.uiTokenAmount?.amount || "0");
-    if (postAmt - preAmt >= opts.amountRaw) return true;
-  }
-  return false;
+  return checkDepositTx(tx as unknown as DepositTxLike, opts);
 }

@@ -1,19 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import {
-  initDb,
-  listDueFairRaffles,
-  getAllRaffleWallets,
-  markRaffleDrawn,
-  saveVrfDraw,
-  type FairRaffleRow,
-} from "@/lib/db";
-import { hashEntries, indexFromSeed, makeDrawId, sha256Hex } from "@/lib/vrf";
+import { initDb, listDueFairRaffles, type FairRaffleRow } from "@/lib/db";
 import { mainnetRpcUrl } from "@/lib/rpc-server";
-import {
-  feePayerConfigured,
-  payoutPrizeFromEscrow,
-} from "@/lib/raffle-escrow";
 import { redactRpcError } from "@/lib/redact-error";
+import { drawAndPayout, RaffleClaimError } from "@/lib/raffle-draw";
+import { envVar } from "@/lib/env-var";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,10 +13,7 @@ export const dynamic = "force-dynamic";
  * Auth: Authorization: Bearer $RAFFLE_CRON_SECRET or ?secret=
  */
 function authorized(req: NextRequest): boolean {
-  const secret =
-    process.env.RAFFLE_CRON_SECRET?.trim() ||
-    process.env.CRON_SECRET?.trim() ||
-    "";
+  const secret = envVar("RAFFLE_CRON_SECRET") || envVar("CRON_SECRET") || "";
   if (!secret) {
     // allow in dev if no secret set — still require header in production
     return process.env.NODE_ENV !== "production";
@@ -60,82 +47,24 @@ async function solanaEntropy(): Promise<{ slot: number; blockhash: string }> {
   return { slot, blockhash };
 }
 
+/** Audit P2-H1: drawAndPayout claims open → drawing atomically before paying. */
 async function drawOne(raffle: FairRaffleRow) {
-  const wallets = await getAllRaffleWallets(raffle.id);
-  if (wallets.length < raffle.min_entries) {
-    // not enough entries — cancel & refund if escrowed
+  try {
+    const r = await drawAndPayout(raffle, { entropy: solanaEntropy, seedTag: "fair-raffle-v2-auto" });
     return {
       id: raffle.id,
-      skipped: true,
-      reason: `only ${wallets.length} entries (min ${raffle.min_entries})`,
+      drawId: r.drawId,
+      winner: r.winner,
+      payoutSig: r.payoutSig,
+      payoutPending: r.payoutPending,
+      entryCount: r.entryCount,
     };
-  }
-
-  const id = makeDrawId();
-  const entriesHash = await hashEntries(wallets);
-  const { slot, blockhash } = await solanaEntropy();
-  const seed = await sha256Hex(
-    `${entriesHash}|${slot}|${blockhash}|${raffle.id}|fair-raffle-v2-auto`,
-  );
-  const winnerIndex = indexFromSeed(seed, wallets.length);
-  const winner = wallets[winnerIndex]!;
-  const verificationHash = await sha256Hex(
-    `${seed}|${winnerIndex}|${winner}|${entriesHash}`,
-  );
-
-  await saveVrfDraw({
-    id,
-    mode: "list",
-    entries: wallets,
-    entriesHash,
-    entryCount: wallets.length,
-    winnerIndex,
-    winner,
-    seed,
-    verificationHash,
-    provider: "solana",
-    slot,
-    blockhash,
-    title: raffle.title,
-    wallet: raffle.creator_wallet,
-  });
-
-  let payoutSig: string | null = null;
-  if (
-    raffle.deposit_sig &&
-    raffle.prize_amount_raw &&
-    feePayerConfigured() &&
-    raffle.creator_wallet &&
-    raffle.creator_wallet !== "sol.new"
-  ) {
-    try {
-      const pay = await payoutPrizeFromEscrow({
-        winner,
-        mint: raffle.prize_mint,
-        amountRaw: BigInt(raffle.prize_amount_raw),
-        decimals: raffle.prize_decimals,
-        programId: raffle.prize_program_id || undefined,
-      });
-      payoutSig = pay.signature;
-    } catch (e) {
-      console.error("[raffle auto payout]", raffle.id, e);
+  } catch (e) {
+    if (e instanceof RaffleClaimError) {
+      return { id: raffle.id, skipped: true, reason: e.message };
     }
+    throw e;
   }
-
-  await markRaffleDrawn({
-    raffleId: raffle.id,
-    winnerWallet: winner,
-    drawId: id,
-    payoutSig,
-  });
-
-  return {
-    id: raffle.id,
-    drawId: id,
-    winner,
-    payoutSig,
-    entryCount: wallets.length,
-  };
 }
 
 export async function GET(req: NextRequest) {

@@ -3,13 +3,19 @@ import { PublicKey } from "@solana/web3.js";
 import crypto from "crypto";
 import { db, initDb, saveMetadata } from "@/lib/db";
 import {
+  canonicalSiteOrigin,
   checkGeoLock,
   isGeoLocked,
   isPoapOpen,
+  publicDrop,
   publicGeoSummary,
   rowToDrop,
   type PoapDrop,
 } from "@/lib/poap";
+import { finishPoapMint, lockPoapMint, releasePoapMint, reservePoapClaim } from "@/lib/poap-claims";
+import { safeFetchBytes } from "@/lib/safe-fetch";
+import { clientIpFrom, enforceRateLimits } from "@/lib/rate-limit";
+import { verifyWalletAuth, walletAuthFromRequest } from "@/lib/wallet-auth";
 import { mintCompressedNft } from "@/lib/mint-cnft";
 import { notifyEvent } from "@/lib/notify";
 import { poapBadgeDataUri, shortWalletTag } from "@/lib/poap-badge";
@@ -19,15 +25,7 @@ export const runtime = "nodejs";
 
 type Ctx = { params: Promise<{ code: string }> };
 
-function originFrom(req: NextRequest): string {
-  const h = req.headers.get("x-forwarded-host");
-  if (h) return `https://${h}`;
-  try {
-    return new URL(req.url).origin;
-  } catch {
-    return "https://sol.new";
-  }
-}
+const POAP_IMAGE_MAX_BYTES = 48_000;
 
 /**
  * Build NFT image as on-chain data URI (SVG badge).
@@ -49,15 +47,17 @@ async function buildOnchainImage(
   });
 
   // If issuer set an image URL and it's a small raster, try to embed into a richer SVG
-  if (drop.imageUrl && /^https?:\/\//i.test(drop.imageUrl)) {
+  if (drop.imageUrl && /^https:\/\//i.test(drop.imageUrl)) {
     try {
-      const r = await fetch(drop.imageUrl, {
-        signal: AbortSignal.timeout(8_000),
-        headers: { Accept: "image/*" },
+      // SSRF-safe (audit P2-H5): public https hosts only, redirects re-checked, size-capped.
+      const r = await safeFetchBytes(drop.imageUrl, {
+        maxBytes: POAP_IMAGE_MAX_BYTES,
+        timeoutMs: 8_000,
+        accept: "image/png,image/jpeg,image/webp,image/gif",
       });
-      if (r.ok) {
-        const ct = (r.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
-        const buf = Buffer.from(await r.arrayBuffer());
+      if (r) {
+        const ct = r.contentType;
+        const buf = Buffer.from(r.bytes);
         // Keep embedded raster small so metadata stays wallet-friendly
         if (
           buf.length > 0 &&
@@ -100,7 +100,6 @@ async function buildOnchainImage(
 }
 
 async function mintPoapCnft(
-  req: NextRequest,
   drop: PoapDrop,
   wallet: string
 ): Promise<{
@@ -109,7 +108,8 @@ async function mintPoapCnft(
   metadataUri: string;
   imageDataUri: string;
 }> {
-  const origin = originFrom(req);
+  // Canonical origin only — never x-forwarded-host (audit P2-H5).
+  const origin = canonicalSiteOrigin();
   const claimedAt = new Date().toISOString();
   const { imageDataUri, mime } = await buildOnchainImage(drop, wallet, claimedAt);
 
@@ -229,7 +229,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
 
     return NextResponse.json({
       ok: true,
-      drop,
+      drop: publicDrop(drop),
       ...status,
       ...publicGeoSummary(drop),
       onchain: true,
@@ -241,21 +241,26 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   }
 }
 
-/** Claim drop → mint compressed NFT to wallet */
+/**
+ * Claim drop → mint compressed NFT to wallet.
+ * Audit P2-H5: recipient must sign sol.new:auth:v1:poap-claim:<code>:<wallet>:<ts>,
+ * Turso rate limits (fail closed), and the claim slot is reserved atomically
+ * in the DB BEFORE minting.
+ */
 export async function POST(req: NextRequest, ctx: Ctx) {
   try {
-    await initDb();
     const { code: raw } = await ctx.params;
     const code = (raw || "").trim().toLowerCase();
     if (!/^[a-z0-9]{4,16}$/.test(code)) {
       return NextResponse.json({ error: "Invalid code" }, { status: 400 });
     }
 
-    const body = (await req.json()) as {
+    const body = (await req.json().catch(() => ({}))) as {
       wallet?: string;
       lat?: number;
       lng?: number;
       accuracyM?: number;
+      auth?: unknown;
     };
     const wallet = (body.wallet || "").trim();
     try {
@@ -264,6 +269,26 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       return NextResponse.json({ error: "Valid wallet required" }, { status: 400 });
     }
 
+    const auth = verifyWalletAuth({
+      action: "poap-claim",
+      resource: code,
+      proof: walletAuthFromRequest(req.headers, body),
+      expectedWallet: wallet,
+    });
+    if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+
+    const ip = clientIpFrom(req.headers);
+    const limited = await enforceRateLimits(
+      [
+        { key: `poap-claim:ip:${ip}`, limit: 20, windowSec: 60 },
+        { key: `poap-claim:ip-hour:${ip}`, limit: 120, windowSec: 3600 },
+        { key: `poap-claim:wallet:${wallet}`, limit: 10, windowSec: 60 },
+      ],
+      { failClosed: true },
+    );
+    if (limited) return limited;
+
+    await initDb();
     const rs = await db.execute({
       sql: `SELECT * FROM poap_drops WHERE code = ? LIMIT 1`,
       args: [code],
@@ -272,10 +297,6 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       return NextResponse.json({ error: "Drop not found" }, { status: 404 });
     }
     const drop = rowToDrop(rs.rows[0] as Record<string, unknown>);
-    const status = isPoapOpen(drop);
-    if (!status.open) {
-      return NextResponse.json({ error: status.reason || "Drop closed" }, { status: 400 });
-    }
 
     // already claimed?
     const existing = await db.execute({
@@ -284,44 +305,17 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       args: [code, wallet],
     });
     if (existing.rows.length) {
-      const row = existing.rows[0] as unknown as Record<string, unknown>;
-      let assetId = row.asset_id != null ? String(row.asset_id) : null;
-      let mintSignature = row.mint_signature != null ? String(row.mint_signature) : null;
-      let metadataUri = row.metadata_uri != null ? String(row.metadata_uri) : null;
+      return finishExisting(drop, code, wallet, existing.rows[0] as unknown as Record<string, unknown>);
+    }
 
-      // Retry on-chain mint if prior claim was DB-only
-      if (!assetId) {
-        try {
-          const minted = await mintPoapCnft(req, drop, wallet);
-          assetId = minted.assetId;
-          mintSignature = minted.signature;
-          metadataUri = minted.metadataUri;
-          await db.execute({
-            sql: `UPDATE poap_claims SET asset_id = ?, mint_signature = ?, metadata_uri = ?
-                  WHERE drop_code = ? AND wallet = ?`,
-            args: [assetId, mintSignature, metadataUri, code, wallet],
-          });
-        } catch (e) {
-          console.error("poap remint", e);
-        }
-      }
-
-      return NextResponse.json({
-        ok: true,
-        already: true,
-        drop,
-        claimedAt: String(row.claimed_at ?? ""),
-        assetId,
-        mintSignature,
-        metadataUri,
-        onchain: Boolean(assetId),
-      });
+    const status = isPoapOpen(drop);
+    if (!status.open) {
+      return NextResponse.json({ error: status.reason || "Drop closed" }, { status: 400 });
     }
 
     let claimLat: number | null = null;
     let claimLng: number | null = null;
     let claimAcc: number | null = null;
-    let distanceM: number | undefined;
 
     if (isGeoLocked(drop)) {
       const lat = Number(body.lat);
@@ -333,7 +327,6 @@ export async function POST(req: NextRequest, ctx: Ctx) {
           {
             error: geo.reason,
             geoLocked: true,
-            distanceM: geo.distanceM,
             requiredRadiusM: drop.geoRadiusM,
           },
           { status: 403 }
@@ -342,7 +335,6 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       claimLat = lat;
       claimLng = lng;
       claimAcc = acc != null && Number.isFinite(acc) ? acc : null;
-      distanceM = geo.distanceM;
     } else if (body.lat != null && body.lng != null) {
       const lat = Number(body.lat);
       const lng = Number(body.lng);
@@ -352,57 +344,39 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       }
     }
 
-    // Mint cNFT first (on-chain proof), then record claim
+    // Atomic reservation BEFORE minting (enforces max_claims + one per wallet).
+    const reserved = await reservePoapClaim(db, {
+      code,
+      wallet,
+      lat: claimLat,
+      lng: claimLng,
+      accuracyM: claimAcc,
+    });
+    if (reserved === "full") {
+      return NextResponse.json({ error: "Fully claimed" }, { status: 409 });
+    }
+    if (reserved === "missing") {
+      return NextResponse.json({ error: "Drop not found" }, { status: 404 });
+    }
+    if (reserved === "already") {
+      return NextResponse.json({ ok: true, already: true, drop: publicDrop(drop), onchain: false, pending: true });
+    }
+
     let assetId: string | null = null;
     let mintSignature: string | null = null;
     let metadataUri: string | null = null;
     let mintError: string | null = null;
-
     try {
-      const minted = await mintPoapCnft(req, drop, wallet);
+      const minted = await mintPoapCnft(drop, wallet);
       assetId = minted.assetId;
       mintSignature = minted.signature;
       metadataUri = minted.metadataUri;
+      await finishPoapMint(db, code, wallet, { assetId, signature: mintSignature, metadataUri });
     } catch (e) {
       mintError = redactRpcError(e);
       console.error("poap mint", mintError);
-      // Still record attendance off-chain if mint fails — user can retry via already path
-    }
-
-    try {
-      await db.execute({
-        sql: `INSERT INTO poap_claims
-              (drop_code, wallet, claim_lat, claim_lng, claim_accuracy_m, asset_id, mint_signature, metadata_uri)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        args: [
-          code,
-          wallet,
-          claimLat,
-          claimLng,
-          claimAcc,
-          assetId,
-          mintSignature,
-          metadataUri,
-        ],
-      });
-      await db.execute({
-        sql: `UPDATE poap_drops SET claim_count = claim_count + 1 WHERE code = ?`,
-        args: [code],
-      });
-    } catch (e: unknown) {
-      const msg = redactRpcError(e);
-      if (msg.includes("UNIQUE") || msg.includes("unique")) {
-        return NextResponse.json({
-          ok: true,
-          already: true,
-          drop,
-          assetId,
-          mintSignature,
-          metadataUri,
-          onchain: Boolean(assetId),
-        });
-      }
-      throw e;
+      // Attendance stays recorded; lock released so the user can retry.
+      await releasePoapMint(db, code, wallet).catch(() => {});
     }
 
     const updated = await db.execute({
@@ -429,9 +403,8 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     return NextResponse.json({
       ok: true,
       already: false,
-      drop: next,
+      drop: publicDrop(next),
       claimedAt: new Date().toISOString(),
-      distanceM,
       assetId,
       mintSignature,
       metadataUri,
@@ -444,4 +417,40 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     console.error("poap/[code] POST", e);
     return NextResponse.json({ error: "Claim failed" }, { status: 500 });
   }
+}
+
+/** Existing claim: retry the on-chain mint only if we win the mint lock. */
+async function finishExisting(
+  drop: PoapDrop,
+  code: string,
+  wallet: string,
+  row: Record<string, unknown>,
+) {
+  let assetId = row.asset_id != null ? String(row.asset_id) : null;
+  let mintSignature = row.mint_signature != null ? String(row.mint_signature) : null;
+  let metadataUri = row.metadata_uri != null ? String(row.metadata_uri) : null;
+
+  if (!assetId && (await lockPoapMint(db, code, wallet))) {
+    try {
+      const minted = await mintPoapCnft(drop, wallet);
+      assetId = minted.assetId;
+      mintSignature = minted.signature;
+      metadataUri = minted.metadataUri;
+      await finishPoapMint(db, code, wallet, { assetId, signature: mintSignature, metadataUri });
+    } catch (e) {
+      console.error("poap remint", redactRpcError(e));
+      await releasePoapMint(db, code, wallet).catch(() => {});
+    }
+  }
+
+  return NextResponse.json({
+    ok: true,
+    already: true,
+    drop: publicDrop(drop),
+    claimedAt: String(row.claimed_at ?? ""),
+    assetId,
+    mintSignature,
+    metadataUri,
+    onchain: Boolean(assetId),
+  });
 }

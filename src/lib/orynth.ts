@@ -11,6 +11,8 @@
  *  ORYNTH_WEBHOOK_SECRET
  */
 
+import { envVar } from "@/lib/env-var";
+
 const DEFAULT_BASE = "https://www.orynth.dev";
 
 export function orynthConfigured(): boolean {
@@ -214,7 +216,7 @@ export function verifyOrynthWebhook(
   rawBody: string,
   signatureHeader: string | null,
 ): boolean {
-  const secret = process.env.ORYNTH_WEBHOOK_SECRET?.trim();
+  const secret = envVar("ORYNTH_WEBHOOK_SECRET");
   if (!secret) return false;
   if (!signatureHeader) return false;
   // HMAC-SHA256 hex of body (Node crypto via nodejs_compat on Workers)

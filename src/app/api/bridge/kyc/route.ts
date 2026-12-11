@@ -13,20 +13,12 @@ import {
 } from "@/lib/bridge";
 import { notifyEvent } from "@/lib/notify";
 import { resendConfigured, sendEmail, SITE_URL } from "@/lib/resend";
-import { clientIpFrom, hitRateLimits } from "@/lib/rate-limit";
+import { clientIpFrom, enforceRateLimits } from "@/lib/rate-limit";
+import { requireBridgeWallet } from "@/lib/bridge-auth";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-
-/** Turso-backed per-IP limit (audit M-2); fails open on a store error. */
-async function rateLimited(ip: string): Promise<boolean> {
-  try {
-    return Boolean(await hitRateLimits([{ key: `bridge-kyc:ip:${ip}`, limit: 8, windowSec: 60 }]));
-  } catch {
-    return false;
-  }
-}
 
 const noStore = { "Cache-Control": "no-store" };
 
@@ -89,19 +81,33 @@ async function emailOnboardingLinks(opts: {
   }
 }
 
-/** GET ?wallet= optional — Bridge configured flag + optional customer for wallet. */
+/**
+ * GET — no wallet: just the configured flag. With ?wallet= (or auth headers):
+ * that wallet's customer record, only for a signed request from that wallet.
+ */
 export async function GET(req: NextRequest) {
-  const configured = bridgeConfigured();
-  if (!configured) {
+  const asked =
+    req.nextUrl.searchParams.get("wallet")?.trim() ||
+    req.headers.get("x-sol-wallet")?.trim() ||
+    "";
+  if (!asked) {
+    const configured = bridgeConfigured();
+    return NextResponse.json(
+      configured
+        ? { ok: true, configured: true, customer: null }
+        : { ok: false, error: "Bridge not configured", configured: false },
+      { headers: noStore },
+    );
+  }
+  const authed = requireBridgeWallet(req.headers, "bridge-kyc-get", undefined, asked);
+  if (authed instanceof NextResponse) return authed;
+  const wallet = authed.wallet;
+
+  if (!bridgeConfigured()) {
     return NextResponse.json(
       { ok: false, error: "Bridge not configured", configured: false },
       { headers: noStore },
     );
-  }
-
-  const wallet = req.nextUrl.searchParams.get("wallet")?.trim() || "";
-  if (!wallet) {
-    return NextResponse.json({ ok: true, configured: true, customer: null }, { headers: noStore });
   }
 
   try {
@@ -168,21 +174,30 @@ export async function GET(req: NextRequest) {
  * Customer must open tos_link (Bridge terms) AND kyc_link (Persona) themselves.
  */
 export async function POST(req: NextRequest) {
-  const ip = clientIpFrom(req.headers);
-  if (await rateLimited(ip)) {
-    return NextResponse.json({ error: "Too many requests" }, { status: 429 });
-  }
-  if (!bridgeConfigured()) {
-    return NextResponse.json({ error: "Bridge not configured" }, { status: 503 });
-  }
-
   const body = (await req.json().catch(() => ({}))) as {
     wallet?: string;
     email?: string;
     fullName?: string;
+    auth?: unknown;
   };
+  const authed = requireBridgeWallet(req.headers, "bridge-kyc-post", body, body.wallet?.trim() || null);
+  if (authed instanceof NextResponse) return authed;
 
-  const wallet = body.wallet?.trim() || "";
+  // Audit P2-H3: Turso limits, fail closed (this route sends email + calls Bridge).
+  const ip = clientIpFrom(req.headers);
+  const limited = await enforceRateLimits(
+    [
+      { key: `bridge-kyc:ip:${ip}`, limit: 8, windowSec: 60 },
+      { key: `bridge-kyc:wallet:${authed.wallet}`, limit: 5, windowSec: 3600 },
+    ],
+    { failClosed: true },
+  );
+  if (limited) return limited;
+  if (!bridgeConfigured()) {
+    return NextResponse.json({ error: "Bridge not configured" }, { status: 503 });
+  }
+
+  const wallet = authed.wallet;
   const email = body.email?.trim().toLowerCase() || "";
   if (!wallet || !email) {
     return NextResponse.json({ error: "wallet and email required" }, { status: 400 });
@@ -196,17 +211,20 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid email" }, { status: 400 });
   }
 
-  const origin =
-    req.headers.get("origin") ||
-    (req.headers.get("x-forwarded-host")
-      ? `https://${req.headers.get("x-forwarded-host")}`
-      : "https://sol.new");
-  const redirectUri = `${origin}/get?bridge=kyc_done`;
+  // Canonical origin only — request headers are attacker-controlled.
+  const redirectUri = `${SITE_URL}/get?bridge=kyc_done`;
 
   await initDb();
 
   // Fully ready (KYC + ToS approved)
   const existing = await getBridgeCustomerByWallet(wallet);
+  // Never swap the email on an existing customer (audit P2-H3).
+  if (existing && existing.email && existing.email !== email) {
+    return NextResponse.json(
+      { error: "This wallet already has a different email on file for Bridge. Use that email." },
+      { status: 409 },
+    );
+  }
   if (existing?.customerId && customerReady(existing)) {
     return NextResponse.json({
       ok: true,
@@ -276,10 +294,11 @@ export async function POST(req: NextRequest) {
   });
 
   if (!res.ok) {
-    console.error("[bridge/kyc]", res.status, res.data);
+    console.error("[bridge/kyc]", res.status, redactRpcError(res.data));
+    // No raw upstream `details` to clients (audit P2-H3).
     return NextResponse.json(
-      { error: (res.data as { message?: string })?.message || "Bridge KYC failed", details: res.data },
-      { status: res.status >= 400 ? res.status : 502 },
+      { error: redactRpcError((res.data as { message?: string })?.message || "", "Bridge KYC failed") },
+      { status: res.status >= 400 && res.status < 500 ? 400 : 502 },
     );
   }
 

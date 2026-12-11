@@ -154,9 +154,10 @@ test("M-6: URL fields accept only https (or @handles for socials)", () => {
   assert.equal(normalizeHttpsUrl("javascript:alert(1)"), null);
   assert.equal(normalizeHttpsUrl("http://example.com"), null);
   assert.equal(normalizeHttpsUrl("data:text/html,x"), null);
-  const ok = validateMetadataUpdates({ website: "sol.new", twitter: "@soldotnew", telegram: "t.me/sol", image: null, name: "LOCKED" });
+  const ok = validateMetadataUpdates({ website: "sol.new", twitter: "@soldotnew", telegram: "t.me/sol", discord: "discord.gg/sol", image: null, name: "LOCKED" });
   assert.ok(ok.ok);
   if (ok.ok) {
+    assert.equal(ok.updates.discord, "https://discord.gg/sol");
     assert.equal(ok.updates.website, "https://sol.new/");
     assert.equal(ok.updates.twitter, "@soldotnew");
     assert.equal(ok.updates.telegram, "https://t.me/sol");

@@ -164,15 +164,17 @@ function rememberCredential(
       email?: string;
       passkeyName?: string;
     }[];
+    // Audit P2-H6: a rawid-legacy key IS SHA-256(credentialId) — never store that id.
+    const storedId = isLegacyInsecure(derivation) ? "" : credentialId;
     let idx = wallets.findIndex((w) => w.pubkey === address);
     if (idx >= 0) {
-      wallets[idx].credentialId = credentialId;
+      wallets[idx].credentialId = storedId;
       wallets[idx].label = address;
       if (derivation) wallets[idx].derivation = derivation;
     } else {
       wallets.push({
         pubkey: address,
-        credentialId,
+        credentialId: storedId,
         label: address,
         ...(derivation ? { derivation } : {}),
       });
@@ -203,10 +205,11 @@ function rememberCredential(
         },
       );
     }
-    localStorage.setItem("sol.new.wallets", JSON.stringify(wallets));
+    localStorage.setItem("sol.new.wallets", JSON.stringify(scrubLegacyWalletRecords(wallets)));
     // Keep active session credential in sync when this is the connected wallet
     if (localStorage.getItem("sol.new.wallet") === address) {
-      localStorage.setItem("sol.new.credentialId", credentialId);
+      if (storedId) localStorage.setItem("sol.new.credentialId", storedId);
+      else localStorage.removeItem("sol.new.credentialId");
     }
   } catch {
     /* ignore */
@@ -277,6 +280,50 @@ async function sha256(data: Uint8Array): Promise<Uint8Array> {
  *   Still unlockable so users can move funds out, never created anymore.
  */
 export type WalletDerivation = "prf-v1" | "rawid-legacy";
+
+/** Audit P2-H6: rawid-legacy seeds are SHA-256(credentialId) — insecure. */
+export function isLegacyInsecure(derivation?: string | null): boolean {
+  return derivation === "rawid-legacy";
+}
+
+export const LEGACY_WALLET_MESSAGE =
+  "This wallet uses an old, insecure passkey setup. Upgrade & sweep your funds to a new secure passkey wallet first (see the banner at the top).";
+
+export class LegacyWalletError extends Error {
+  constructor(message = LEGACY_WALLET_MESSAGE) {
+    super(message);
+    this.name = "LegacyWalletError";
+  }
+}
+
+/** Blank credentialId on every rawid-legacy record (pure; unit tested). */
+export function scrubLegacyWalletRecords<T extends { derivation?: string; credentialId?: string }>(list: T[]): T[] {
+  return list.map((w) => (isLegacyInsecure(w.derivation) && w.credentialId ? { ...w, credentialId: "" } : w));
+}
+
+/**
+ * One-shot cleanup of credential ids already persisted for legacy wallets.
+ * Unlock still works: the browser lists passkeys and the derived address is checked.
+ */
+export function scrubLegacyCredentialStorage(): void {
+  try {
+    const list = JSON.parse(localStorage.getItem("sol.new.wallets") || "[]") as {
+      pubkey?: string;
+      credentialId?: string;
+      derivation?: string;
+    }[];
+    const legacyIds = new Set(
+      list.filter((w) => isLegacyInsecure(w.derivation) && w.credentialId).map((w) => w.credentialId!),
+    );
+    const active = localStorage.getItem("sol.new.wallet");
+    const activeLegacy = list.some((w) => w.pubkey === active && isLegacyInsecure(w.derivation));
+    if (legacyIds.size) localStorage.setItem("sol.new.wallets", JSON.stringify(scrubLegacyWalletRecords(list)));
+    const g = localStorage.getItem("sol.new.credentialId");
+    if (g && (legacyIds.has(g) || activeLegacy)) localStorage.removeItem("sol.new.credentialId");
+  } catch {
+    /* ignore */
+  }
+}
 
 export const PRF_REQUIRED_MESSAGE =
   "This browser didn't return your passkey's secure key (PRF), so sol.new can't open the wallet safely here. Use Safari on iPhone/iPad/Mac (iOS 18+) or Chrome on Android/desktop, with your Apple or Google passkey.";
@@ -847,9 +894,24 @@ async function authPasskeyOnce(opts?: {
   };
 }
 
+/**
+ * Unlock the wallet's keypair. Audit P2-H6: rawid-legacy wallets are refused
+ * (LegacyWalletError) unless `allowLegacy` is set — only the Upgrade & Sweep
+ * flow passes it, so funds can always be moved out.
+ */
 export async function getPasskeyKeypair(
-  expectedPublicKey?: string
-): Promise<{ address: string; keypair: Keypair }> {
+  expectedPublicKey?: string,
+  opts?: { allowLegacy?: boolean },
+): Promise<{ address: string; keypair: Keypair; isLegacyInsecure: boolean }> {
+  scrubLegacyCredentialStorage();
+  const gate = (r: { address: string; keypair: Keypair; derivation: WalletDerivation }) => {
+    const legacy = isLegacyInsecure(r.derivation);
+    if (legacy && !opts?.allowLegacy) {
+      r.keypair.secretKey.fill(0);
+      throw new LegacyWalletError();
+    }
+    return { address: r.address, keypair: r.keypair, isLegacyInsecure: legacy };
+  };
   const isUserCancel = (e: unknown) => {
     const name = e instanceof DOMException ? e.name : e instanceof Error ? e.name : "";
     const msg = (e instanceof Error ? e.message : String(e || "")).toLowerCase();
@@ -875,12 +937,12 @@ export async function getPasskeyKeypair(
         first.derivation,
         userHandleOf(first.credential),
       );
-      return { address: first.address, keypair: first.keypair };
+      return gate(first);
     }
     // Wrong passkey for pinned path — ask user to pick the right one
   } catch (e) {
     // User cancelled / denied — STOP. Do not open a second prompt.
-    if (isUserCancel(e) || e instanceof PrfRequiredError) {
+    if (isUserCancel(e) || e instanceof PrfRequiredError || e instanceof LegacyWalletError) {
       throw e instanceof Error
         ? e
         : new Error("Passkey authentication cancelled");
@@ -905,8 +967,9 @@ export async function getPasskeyKeypair(
       second.derivation,
       userHandleOf(second.credential),
     );
-    return { address: second.address, keypair: second.keypair };
+    return gate(second);
   } catch (e) {
+    if (e instanceof LegacyWalletError) throw e;
     if (isUserCancel(e)) {
       throw new Error("Passkey authentication cancelled. Gift was not sent.");
     }

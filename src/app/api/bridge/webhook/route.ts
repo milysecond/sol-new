@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { initDb, saveBridgeTransfer, getBridgeTransfer } from "@/lib/db";
 import { verifyBridgeWebhookSignature } from "@/lib/bridge";
 import { notifyEvent } from "@/lib/notify";
+import { envVar } from "@/lib/env-var";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -9,14 +10,18 @@ export const dynamic = "force-dynamic";
 /**
  * Bridge webhook endpoint.
  * Configure URL in Bridge dashboard: https://sol.new/api/bridge/webhook
- * Set BRIDGE_WEBHOOK_PUBLIC_KEY for signature verification.
+ * BRIDGE_WEBHOOK_PUBLIC_KEY is required (env or Worker binding). Without it the
+ * endpoint fails closed with 503 — unsigned events are never processed (audit P2-H4).
  */
 export async function POST(req: NextRequest) {
   const raw = await req.text();
   const sig = req.headers.get("x-webhook-signature") || req.headers.get("X-Webhook-Signature");
 
-  const requireSig = Boolean(process.env.BRIDGE_WEBHOOK_PUBLIC_KEY?.trim());
-  if (requireSig && !verifyBridgeWebhookSignature(sig, raw)) {
+  if (!envVar("BRIDGE_WEBHOOK_PUBLIC_KEY")) {
+    console.error("[bridge/webhook] BRIDGE_WEBHOOK_PUBLIC_KEY not configured — rejecting");
+    return NextResponse.json({ error: "Webhook not configured" }, { status: 503 });
+  }
+  if (!verifyBridgeWebhookSignature(sig, raw)) {
     return NextResponse.json({ error: "Invalid signature" }, { status: 401 });
   }
 

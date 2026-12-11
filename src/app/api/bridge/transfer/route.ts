@@ -15,6 +15,9 @@ import {
 } from "@/lib/bridge";
 import { notifyEvent } from "@/lib/notify";
 import { resendConfigured, sendEmail, SITE_URL } from "@/lib/resend";
+import { clientIpFrom, enforceRateLimits } from "@/lib/rate-limit";
+import { requireBridgeWallet } from "@/lib/bridge-auth";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -88,50 +91,52 @@ async function emailDepositInstructions(opts: {
   }
 }
 
-/** GET ?id=transfer_… or ?wallet= */
+/**
+ * GET ?id=transfer_… or ?wallet= — signed by the owning wallet (audit P2-H3).
+ * A transfer id is only returned when it belongs to the signer.
+ */
 export async function GET(req: NextRequest) {
+  const asked = req.nextUrl.searchParams.get("wallet")?.trim() || req.headers.get("x-sol-wallet")?.trim() || "";
+  const authed = requireBridgeWallet(req.headers, "bridge-transfer-get", undefined, asked || null);
+  if (authed instanceof NextResponse) return authed;
+  const wallet = authed.wallet;
+
   if (!bridgeConfigured()) {
     return NextResponse.json({ ok: false, configured: false });
   }
   await initDb();
   const id = req.nextUrl.searchParams.get("id")?.trim();
-  const wallet = req.nextUrl.searchParams.get("wallet")?.trim();
 
   if (id) {
+    const local = await getBridgeTransfer(id);
+    if (!local || String((local as { wallet?: string }).wallet || "") !== wallet) {
+      return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+    }
     const remote = await getTransfer(id);
     if (remote.ok && remote.data) {
       const d = remote.data as Record<string, unknown>;
-      const state = String(d.state || "");
-      const onBehalf = String(d.on_behalf_of || "");
-      const local = await getBridgeTransfer(id);
-      if (local) {
-        await saveBridgeTransfer({
-          transferId: id,
-          wallet: String((local as { wallet?: string }).wallet || ""),
-          customerId: onBehalf,
-          amount: d.amount != null ? String(d.amount) : null,
-          state,
-          depositJson: d.source_deposit_instructions
-            ? JSON.stringify(d.source_deposit_instructions)
-            : null,
-        });
-      }
+      await saveBridgeTransfer({
+        transferId: id,
+        wallet,
+        customerId: String(d.on_behalf_of || ""),
+        amount: d.amount != null ? String(d.amount) : null,
+        state: String(d.state || ""),
+        depositJson: d.source_deposit_instructions
+          ? JSON.stringify(d.source_deposit_instructions)
+          : null,
+      });
       return NextResponse.json({ ok: true, transfer: remote.data });
     }
     return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
   }
 
-  if (wallet) {
-    try {
-      new PublicKey(wallet);
-    } catch {
-      return NextResponse.json({ error: "Invalid wallet" }, { status: 400 });
-    }
-    const rows = await getWalletBridgeTransfers(wallet, 20);
-    return NextResponse.json({ ok: true, transfers: rows });
+  try {
+    new PublicKey(wallet);
+  } catch {
+    return NextResponse.json({ error: "Invalid wallet" }, { status: 400 });
   }
-
-  return NextResponse.json({ error: "Pass id= or wallet=" }, { status: 400 });
+  const rows = await getWalletBridgeTransfers(wallet, 20);
+  return NextResponse.json({ ok: true, transfers: rows });
 }
 
 /**
@@ -140,17 +145,29 @@ export async function GET(req: NextRequest) {
  * Requires approved Bridge customer (KYC + ToS). Emails deposit instructions.
  */
 export async function POST(req: NextRequest) {
-  if (!bridgeConfigured()) {
-    return NextResponse.json({ error: "Bridge not configured" }, { status: 503 });
-  }
-
   const body = (await req.json().catch(() => ({}))) as {
     wallet?: string;
     amount?: number | string;
     flexible?: boolean;
+    auth?: unknown;
   };
+  const authed = requireBridgeWallet(req.headers, "bridge-transfer-post", body, body.wallet?.trim() || null);
+  if (authed instanceof NextResponse) return authed;
 
-  const wallet = body.wallet?.trim() || "";
+  const ip = clientIpFrom(req.headers);
+  const limited = await enforceRateLimits(
+    [
+      { key: `bridge-transfer:ip:${ip}`, limit: 6, windowSec: 60 },
+      { key: `bridge-transfer:wallet:${authed.wallet}`, limit: 10, windowSec: 3600 },
+    ],
+    { failClosed: true },
+  );
+  if (limited) return limited;
+  if (!bridgeConfigured()) {
+    return NextResponse.json({ error: "Bridge not configured" }, { status: 503 });
+  }
+
+  const wallet = authed.wallet;
   try {
     new PublicKey(wallet);
   } catch {
@@ -207,13 +224,11 @@ export async function POST(req: NextRequest) {
   });
 
   if (!res.ok) {
-    console.error("[bridge/transfer]", res.status, res.data);
+    console.error("[bridge/transfer]", res.status, redactRpcError(res.data));
+    // No raw upstream `details` to clients (audit P2-H3).
     return NextResponse.json(
-      {
-        error: (res.data as { message?: string })?.message || "Could not create transfer",
-        details: res.data,
-      },
-      { status: res.status >= 400 ? res.status : 502 },
+      { error: redactRpcError((res.data as { message?: string })?.message || "", "Could not create transfer") },
+      { status: res.status >= 400 && res.status < 500 ? 400 : 502 },
     );
   }
 

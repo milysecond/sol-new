@@ -25,6 +25,8 @@ import {
 } from "@/lib/passkey-wallet";
 import { Connection } from "@solana/web3.js";
 import { useNetwork } from "@/lib/network";
+import { signWalletAuth } from "@/lib/wallet-auth";
+import { signWalletAuthWithPasskey } from "@/lib/wallet-auth-client";
 
 type Raffle = {
   id: string;
@@ -142,11 +144,19 @@ export function FairRaffleCard() {
       });
       await connection.confirmTransaction(signature, "confirmed");
 
+      // Same passkey unlock signs the fund proof (no second prompt).
+      const auth = signWalletAuth(
+        "raffle-fund",
+        String(created.raffleId),
+        publicKey,
+        keypair.secretKey.slice(0, 32),
+      );
       await post({
         action: "fund",
         raffleId: created.raffleId,
         wallet: publicKey,
         depositSig: signature,
+        auth,
       });
 
       toast.success("Raffle funded and open!");
@@ -189,11 +199,14 @@ export function FairRaffleCard() {
     if (!publicKey) return;
     setBusy(r.id + "d");
     try {
+      await ensureDocumentFocusForPasskey();
+      const auth = await signWalletAuthWithPasskey("raffle-delay", r.id, publicKey);
       await post({
         action: "delay",
         raffleId: r.id,
         wallet: publicKey,
         addMinutes: mins,
+        auth,
       });
       toast.success(`Delayed +${mins}m`);
       await load();
@@ -209,10 +222,13 @@ export function FairRaffleCard() {
     if (!confirm("Cancel raffle and refund prize to you?")) return;
     setBusy(r.id + "c");
     try {
+      await ensureDocumentFocusForPasskey();
+      const auth = await signWalletAuthWithPasskey("raffle-cancel", r.id, publicKey);
       const j = await post({
         action: "cancel",
         raffleId: r.id,
         wallet: publicKey,
+        auth,
       });
       toast.success(
         j.refundSig ? "Cancelled — prize refunded" : "Cancelled",

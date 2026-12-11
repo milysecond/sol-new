@@ -12,6 +12,10 @@ import { useWallet } from "@/lib/wallet-context";
 import { useNetwork } from "@/lib/network";
 import { useImagePaste } from "@/lib/use-image-paste";
 import { getPasskeyKeypair } from "@/lib/passkey-wallet";
+import { uploadImage } from "@/lib/api";
+import { ed25519 } from "@noble/curves/ed25519";
+import bs58 from "bs58";
+import { metadataUpdateMessage } from "@/lib/metadata-update";
 import { friendlyError } from "@/lib/friendly-errors";
 import { NAME_MAX_BYTES, SYMBOL_MAX_BYTES } from "@/lib/create-token/token";
 import {
@@ -33,6 +37,19 @@ type Offchain = { image: string; description: string; website: string; twitter: 
 type PublicToken = Omit<TokenState, "metadata"> & {
   metadata: { name: string; symbol: string; uri: string; updateAuthority: string; isMutable: boolean } | null;
 };
+
+/** Metadata JSON served by sol.new itself (/metadata/<16 hex>.json): editable for free with a signed PATCH, no on-chain tx. */
+const HOSTED_URI_RE = /\/metadata\/[a-f0-9]{16}\.json$/;
+const HOSTED_EXTRA_SOCIALS = ["instagram", "github", "youtube", "tiktok"] as const;
+type ExtraSocial = (typeof HOSTED_EXTRA_SOCIALS)[number];
+const EXTRA_LABEL: Record<ExtraSocial, [string, string]> = {
+  instagram: ["Instagram", "@handle"],
+  github: ["GitHub", "@handle or link"],
+  youtube: ["YouTube", "https://youtube.com/…"],
+  tiktok: ["TikTok", "@handle"],
+};
+type HostedState = { wallet: string; metadata: Record<string, unknown> | null; external: boolean };
+type EditMode = "hosted" | "onchain";
 
 type Stage = "auth" | "uploading" | "building" | "signing" | "sending" | "confirming";
 const STAGE_LABEL: Record<Stage, string> = {
@@ -138,6 +155,9 @@ export default function ManageTokenPage() {
   const [telegram, setTelegram] = useState("");
   const [discord, setDiscord] = useState("");
   const [showSocials, setShowSocials] = useState(false);
+  const [hosted, setHosted] = useState<HostedState | null>(null);
+  const [mode, setMode] = useState<EditMode>("hosted");
+  const [extras, setExtras] = useState<Record<ExtraSocial, string>>({ instagram: "", github: "", youtube: "", tiktok: "" });
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -152,7 +172,7 @@ export default function ManageTokenPage() {
 
   const [busy, setBusy] = useState<{ action: ManageAction; stage: Stage } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<{ text: string; signature: string } | null>(null);
+  const [success, setSuccess] = useState<{ text: string; signature?: string } | null>(null);
 
   const load = useCallback(async () => {
     if (!mintValid) {
@@ -162,6 +182,9 @@ export default function ManageTokenPage() {
     }
     setLoading(true);
     try {
+      const hostedReq = fetch(`/api/token/${mintParam}/metadata`, { cache: "no-store" })
+        .then(async (r) => (r.ok ? ((await r.json()) as { wallet?: string; metadata?: Record<string, unknown> | null; hostedExternally?: boolean }) : null))
+        .catch(() => null);
       const res = await fetch(`/api/manage/token/${mintParam}${publicKey ? `?owner=${encodeURIComponent(publicKey)}` : ""}`, { cache: "no-store" });
       const j = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
@@ -184,6 +207,11 @@ export default function ManageTokenPage() {
       setTwitter(oc?.twitter ?? "");
       setTelegram(oc?.telegram ?? "");
       setDiscord(oc?.discord ?? "");
+      const h = await hostedReq;
+      setHosted(h?.wallet ? { wallet: h.wallet, metadata: h.metadata ?? null, external: !!h.hostedExternally } : null);
+      const hm = h?.metadata ?? {};
+      const str = (k: string) => (typeof hm[k] === "string" ? (hm[k] as string) : "");
+      setExtras({ instagram: str("instagram"), github: str("github"), youtube: str("youtube"), tiktok: str("tiktok") });
       setImageFile(null);
       setImagePreview(null);
     } catch (e) {
@@ -260,14 +288,66 @@ export default function ManageTokenPage() {
         onStage: stage,
       });
       setSuccess({ text: doneText, signature });
-      return true;
       setConfirming(null);
       if (action === "mint") setAmount("");
       await load();
+      return true;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setError(/cancel|notallowed|denied|reject/i.test(msg) ? "Cancelled. Nothing changed." : friendlyError(e, msg));
       return false;
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // Hosted editing: free, signed PATCH to /api/token/:mint/metadata. Passkey wallets only
+  // (external wallets can't sign messages here) and only the wallet that created the token.
+  const hostedEligible =
+    !!hosted?.metadata && !hosted.external && !!publicKey && hosted.wallet === publicKey && walletKind !== "external" && HOSTED_URI_RE.test(token?.metadata?.uri ?? "");
+  const onchainEligible = !!cap?.updateMetadata && !!token?.metadata;
+  const effectiveMode: EditMode = hostedEligible && (mode === "hosted" || !onchainEligible) ? "hosted" : "onchain";
+
+  const saveHosted = async () => {
+    if (!publicKey || !hosted || busy) return;
+    setError(null);
+    setSuccess(null);
+    const stage = (s: Stage) => setBusy({ action: "update", stage: s });
+    try {
+      stage("auth");
+      const { keypair } = await getPasskeyKeypair(publicKey);
+      if (keypair.publicKey.toBase58() !== publicKey) {
+        throw new Error(`That passkey belongs to a different wallet. Pick the passkey for ${walletLabel || publicKey}.`);
+      }
+      let nextImage = (typeof hosted.metadata?.image === "string" ? hosted.metadata.image : "") || offchain?.image || "";
+      if (imageFile) {
+        stage("uploading");
+        nextImage = (await uploadImage(imageFile)).url;
+      }
+      const updates: Record<string, string | null> = {
+        description: description.trim() || null,
+        image: nextImage || null,
+        website: website.trim() || null,
+        twitter: twitter.trim() || null,
+        telegram: telegram.trim() || null,
+        discord: discord.trim() || null,
+      };
+      for (const k of HOSTED_EXTRA_SOCIALS) updates[k] = extras[k].trim() || null;
+      const nonce = Date.now();
+      const sig = ed25519.sign(new TextEncoder().encode(await metadataUpdateMessage(mintParam, nonce, updates)), keypair.secretKey.slice(0, 32));
+      stage("sending");
+      const res = await fetch(`/api/token/${mintParam}/metadata`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ signer: publicKey, signature: bs58.encode(sig), nonce, updates }),
+      });
+      const j = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(j.error || "Update failed");
+      setSuccess({ text: "Details updated. Indexers may take a few minutes to refresh." });
+      await load();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setError(/cancel|notallowed|denied|reject/i.test(msg) ? "Cancelled. Nothing changed." : friendlyError(e, msg));
     } finally {
       setBusy(null);
     }
@@ -286,6 +366,16 @@ export default function ManageTokenPage() {
       telegram.trim() !== (offchain?.telegram ?? "") ||
       discord.trim() !== (offchain?.discord ?? "") ||
       !!imageFile);
+  const hm = hosted?.metadata ?? {};
+  const hostedDirty =
+    description.trim() !== (offchain?.description ?? "") ||
+    website.trim() !== (offchain?.website ?? "") ||
+    twitter.trim() !== (offchain?.twitter ?? "") ||
+    telegram.trim() !== (offchain?.telegram ?? "") ||
+    discord.trim() !== (offchain?.discord ?? "") ||
+    HOSTED_EXTRA_SOCIALS.some((k) => extras[k].trim() !== (typeof hm[k] === "string" ? (hm[k] as string) : "")) ||
+    !!imageFile;
+  const canSaveHosted = hostedDirty && !busy;
   const canSave = dirty && nameBytes > 0 && nameBytes <= NAME_MAX_BYTES && symbolBytes > 0 && symbolBytes <= SYMBOL_MAX_BYTES && !busy;
 
   const rawMint = token ? parseUiAmount(amount, token.decimals) : null;
@@ -308,9 +398,16 @@ export default function ManageTokenPage() {
       <main className="flex-1 w-full max-w-md mx-auto px-4 pt-4 sm:pt-8 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:pb-12">
         <PageTransition>
           <div className="space-y-4">
-            <Link href="/manage" className="inline-flex items-center gap-1 text-xs text-gray-500 dark:text-white/50">
-              <ArrowLeft size={13} /> All tokens
-            </Link>
+            <div className="flex items-center justify-between text-xs text-gray-500 dark:text-white/50">
+              <Link href="/manage" className="inline-flex items-center gap-1" data-testid="manage-back">
+                <ArrowLeft size={13} /> All tokens
+              </Link>
+              {hosted && (
+                <Link href={`/token/${mintParam}`} className="underline underline-offset-2" data-testid="manage-token-page">
+                  Token page
+                </Link>
+              )}
+            </div>
 
             {loading && !token ? (
               <div className="flex justify-center py-16">
@@ -399,9 +496,9 @@ export default function ManageTokenPage() {
                       </button>
                     </p>
                   </div>
-                ) : anyCap ? (
+                ) : anyCap || hostedEligible ? (
                   <div className="flex flex-wrap gap-1.5" data-testid="manage-caps">
-                    <Badge on={cap!.updateMetadata}>Update metadata</Badge>
+                    <Badge on={cap!.updateMetadata || hostedEligible}>Update metadata</Badge>
                     <Badge on={cap!.mint}>Mint supply</Badge>
                     <Badge on={cap!.revokeMint || cap!.revokeFreeze || cap!.lock}>Revoke authorities</Badge>
                   </div>
@@ -418,17 +515,45 @@ export default function ManageTokenPage() {
                   <div className="rounded-2xl bg-emerald-500/10 p-3 text-sm flex items-center gap-2" data-testid="manage-success">
                     <Check size={16} className="text-emerald-500 shrink-0" />
                     <span className="flex-1">{success.text}</span>
-                    <a href={`https://solscan.io/tx/${success.signature}`} target="_blank" rel="noopener noreferrer" className="text-xs underline">
-                      View tx
-                    </a>
+                    {success.signature && (
+                      <a href={`https://solscan.io/tx/${success.signature}`} target="_blank" rel="noopener noreferrer" className="text-xs underline">
+                        View tx
+                      </a>
+                    )}
                   </div>
                 )}
                 {error && <p className="text-sm text-red-500" data-testid="manage-action-error">{error}</p>}
 
                 {/* Edit metadata */}
-                {cap?.updateMetadata && md && (
+                {(onchainEligible || hostedEligible) && md && (
                   <section className={card} data-testid="manage-edit">
                     <h2 className="text-sm font-semibold">Edit details</h2>
+                    {hostedEligible && onchainEligible && (
+                      <div className="grid grid-cols-2 gap-1 rounded-xl bg-black/5 dark:bg-white/5 p-1 text-xs font-semibold" role="tablist" aria-label="Where to save">
+                        {([
+                          ["hosted", "Hosted (instant)"],
+                          ["onchain", "On-chain (Irys)"],
+                        ] as const).map(([m, l]) => (
+                          <button
+                            key={m}
+                            type="button"
+                            role="tab"
+                            aria-selected={effectiveMode === m}
+                            data-testid={`manage-mode-${m}`}
+                            onClick={() => setMode(m)}
+                            disabled={!!busy}
+                            className={`rounded-lg py-2 transition ${effectiveMode === m ? "bg-white dark:bg-white/15 shadow-sm" : "text-gray-500 dark:text-white/50"}`}
+                          >
+                            {l}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <p className="text-xs text-gray-500 dark:text-white/50" data-testid="manage-mode-hint">
+                      {effectiveMode === "hosted"
+                        ? "Saved to sol.new-hosted metadata. Free and instant, no transaction. Name and ticker are fixed on-chain; switch to On-chain to change them."
+                        : "Uploads new metadata and logo to Irys, then updates the on-chain URI with one sponsored transaction."}
+                    </p>
                     <div className="flex gap-3 items-start">
                       <button
                         type="button"
@@ -459,7 +584,7 @@ export default function ManageTokenPage() {
                       <div className="flex-1 min-w-0 space-y-2">
                         <div>
                           <label className={label} htmlFor="mt-name">Name</label>
-                          <input id="mt-name" className={input} value={name} maxLength={NAME_MAX_BYTES} onChange={(e) => setName(e.target.value)} disabled={!!busy} />
+                          <input id="mt-name" className={input} value={name} maxLength={NAME_MAX_BYTES} onChange={(e) => setName(e.target.value)} disabled={!!busy || effectiveMode === "hosted"} />
                         </div>
                         <div>
                           <label className={label} htmlFor="mt-symbol">Ticker</label>
@@ -470,7 +595,7 @@ export default function ManageTokenPage() {
                             maxLength={SYMBOL_MAX_BYTES}
                             autoCapitalize="characters"
                             onChange={(e) => setSymbol(e.target.value.toUpperCase().replace(/\s/g, ""))}
-                            disabled={!!busy}
+                            disabled={!!busy || effectiveMode === "hosted"}
                           />
                         </div>
                       </div>
@@ -495,15 +620,27 @@ export default function ManageTokenPage() {
                         ).map(([l, v, set, ph]) => (
                           <input key={l} aria-label={l} className={input} placeholder={`${l}: ${ph}`} value={v} onChange={(e) => set(e.target.value)} disabled={!!busy} />
                         ))}
+                        {effectiveMode === "hosted" &&
+                          HOSTED_EXTRA_SOCIALS.map((k) => (
+                            <input
+                              key={k}
+                              aria-label={EXTRA_LABEL[k][0]}
+                              className={input}
+                              placeholder={`${EXTRA_LABEL[k][0]}: ${EXTRA_LABEL[k][1]}`}
+                              value={extras[k]}
+                              onChange={(e) => setExtras((x) => ({ ...x, [k]: e.target.value }))}
+                              disabled={!!busy}
+                            />
+                          ))}
                       </div>
                     )}
                     <button
                       type="button"
                       className={primaryBtn}
-                      disabled={!canSave}
+                      disabled={effectiveMode === "hosted" ? !canSaveHosted : !canSave}
                       data-testid="manage-save"
                       onClick={() =>
-                        void run(
+                        effectiveMode === "hosted" ? void saveHosted() : void run(
                           "update",
                           {
                             name,
