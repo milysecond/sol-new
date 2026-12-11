@@ -3,9 +3,9 @@ import type { NextRequest } from "next/server";
 import {
   buildWalletCsp,
   inlineScriptHashes,
+  applySiteSecurityHeaders,
   isWalletPath,
   makeNonce,
-  SITE_SECURITY_HEADERS,
   WALLET_SECURITY_HEADERS,
 } from "@/lib/csp";
 
@@ -19,7 +19,7 @@ export async function middleware(request: NextRequest) {
   const res = await route(request);
   const path = request.nextUrl.pathname;
   if (path.startsWith("/api/")) return res;
-  for (const [k, v] of Object.entries(SITE_SECURITY_HEADERS)) res.headers.set(k, v);
+  applySiteSecurityHeaders(res.headers);
   return res;
 }
 

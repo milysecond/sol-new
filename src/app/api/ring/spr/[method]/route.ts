@@ -7,6 +7,8 @@ import {
   sprUpstreamUrl,
 } from "@/lib/ring/proxy";
 
+import { enforceRateLimits, ipRule } from "@/lib/rate-limit";
+
 export const dynamic = "force-dynamic";
 
 /**
@@ -18,6 +20,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ method: string
   if (!isAllowedOrigin(req.headers.get("origin"), req.url)) {
     return NextResponse.json({ error: "Cross-origin requests are not allowed." }, { status: 403 });
   }
+  // Turso-backed per-IP limit (audit M-8): generous for the SDK, blocks proxy abuse.
+  const limited = await enforceRateLimits([ipRule(req.headers, "ring-spr", 200, 60), ipRule(req.headers, "ring-spr", 2000, 3600)]);
+  if (limited) return limited;
   const { method } = await ctx.params;
   const endpoints = ringEndpoints();
   if (endpoints.length === 0) {

@@ -20,20 +20,20 @@ import {
   CUSTOM_LINK_FEE_SOL,
 } from "@/lib/short-link";
 import { mainnetRpcUrl } from "@/lib/rpc-server";
+import { clientIpFrom, hitRateLimits } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 
-const recentIPs = new Map<string, number[]>();
 const RATE_LIMIT = 8;
 const WINDOW_MS = 60_000;
 
-function isRateLimited(ip: string): boolean {
-  const now = Date.now();
-  const timestamps = (recentIPs.get(ip) || []).filter((t) => now - t < WINDOW_MS);
-  if (timestamps.length >= RATE_LIMIT) return true;
-  timestamps.push(now);
-  recentIPs.set(ip, timestamps);
-  return false;
+/** Turso-backed per-IP limit (audit M-2); fails open on a store error. */
+async function isRateLimited(ip: string): Promise<boolean> {
+  try {
+    return Boolean(await hitRateLimits([{ key: `link:ip:${ip}`, limit: RATE_LIMIT, windowSec: WINDOW_MS / 1000 }]));
+  } catch {
+    return false;
+  }
 }
 
 function originFrom(req: NextRequest): string {
@@ -127,8 +127,8 @@ async function verifyCustomPayment(
 
 /** Create a short link. Body: { url, code?, title?, wallet?, paymentSig? } */
 export async function POST(req: NextRequest) {
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-  if (isRateLimited(ip)) {
+  const ip = clientIpFrom(req.headers);
+  if (await isRateLimited(ip)) {
     return NextResponse.json({ ok: false, error: "Too many requests. Try again in a minute." }, { status: 429 });
   }
 

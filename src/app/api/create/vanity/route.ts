@@ -7,6 +7,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { clientIpFrom, hitRateLimits } from "@/lib/rate-limit";
 import { listCategories } from "@/lib/create-token/vanity";
+import { TtlCache } from "@/lib/ttl-cache";
+
+/** 20s in-isolate cache: the style list changes slowly (audit M-8). */
+const categoriesCache = new TtlCache<Awaited<ReturnType<typeof listCategories>>>(20_000, 1);
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +23,7 @@ export async function GET(req: NextRequest) {
     /* listing is read-only; continue */
   }
   try {
-    const categories = await listCategories();
+    const categories = await categoriesCache.get("all", () => listCategories());
     return NextResponse.json(
       { ok: true, categories, available: categories.reduce((n, c) => n + c.available, 0) },
       { headers: { "Cache-Control": "no-store" } },

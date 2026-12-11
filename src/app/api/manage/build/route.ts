@@ -137,6 +137,21 @@ export async function POST(req: NextRequest) {
     }
     if (devBalance < MANAGE_MIN_LAMPORTS) throw new UserFacing("Free token management is paused while we top up. Try again soon.", 503);
 
+    // Burn: prove the owner actually holds enough BEFORE touching the wallet /
+    // global quotas, so naming someone else's address can't drain them (audit M-9).
+    let burnPlan: { balance: Awaited<ReturnType<typeof loadHolderBalance>>; raw: bigint } | null = null;
+    if (action === "burn") {
+      const balance = await loadHolderBalance(conn, mint, owner, programId, state.decimals).catch(() => {
+        throw new UserFacing("Network busy — try again in a moment", 503);
+      });
+      const b = validateBurn(String(body.amount ?? ""), state.decimals, balance);
+      if (!b.ok) throw new UserFacing(b.error);
+      burnPlan = { balance, raw: b.raw };
+    } else if (action === "mint") {
+      const raw = parseUiAmount(String(body.amount ?? ""), state.decimals);
+      if (raw === null) throw new UserFacing(`Enter an amount above 0 with at most ${state.decimals} decimals`);
+    }
+
     await limit(
       [
         { key: `manage:wallet:${ownerStr}`, limit: MANAGE_LIMITS.walletHour, windowSec: 3600 },
@@ -152,11 +167,8 @@ export async function POST(req: NextRequest) {
     let metadataUri: string | undefined;
 
     if (action === "burn") {
-      const balance = await loadHolderBalance(conn, mint, owner, programId, state.decimals).catch(() => {
-        throw new UserFacing("Network busy — try again in a moment", 503);
-      });
-      const b = validateBurn(String(body.amount ?? ""), state.decimals, balance);
-      if (!b.ok) throw new UserFacing(b.error);
+      const { balance, raw: burnRaw } = burnPlan!;
+      const b = { raw: burnRaw };
       ixs = buildBurnInstructions({
         owner,
         mint,

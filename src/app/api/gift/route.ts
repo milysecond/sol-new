@@ -3,18 +3,18 @@ import { after } from "next/server";
 import { initDb, saveClaimLink, getClaimLink, markClaimLinkClaimed } from "@/lib/db";
 import { notifyEvent } from "@/lib/notify";
 import { redactRpcError } from "@/lib/redact-error";
+import { clientIpFrom, hitRateLimits } from "@/lib/rate-limit";
 
-const recentIPs = new Map<string, number[]>();
 const RATE_LIMIT = 20;
 const WINDOW_MS = 60_000;
 
-function isRateLimited(ip: string): boolean {
-  const now = Date.now();
-  const timestamps = (recentIPs.get(ip) || []).filter((t) => now - t < WINDOW_MS);
-  if (timestamps.length >= RATE_LIMIT) return true;
-  timestamps.push(now);
-  recentIPs.set(ip, timestamps);
-  return false;
+/** Turso-backed per-IP limit (audit M-2); fails closed on a store error. */
+async function isRateLimited(ip: string): Promise<boolean> {
+  try {
+    return Boolean(await hitRateLimits([{ key: `gift:ip:${ip}`, limit: RATE_LIMIT, windowSec: WINDOW_MS / 1000 }]));
+  } catch {
+    return true;
+  }
 }
 
 function isPubkeyish(s: unknown): s is string {
@@ -59,8 +59,8 @@ function logTime(): string {
 // Register a new gift link (called after the sender funds it on-chain).
 // Only the gift wallet's *public* key is stored — never the claim secret.
 export async function POST(req: NextRequest) {
-  const ip = req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip") || "unknown";
-  if (isRateLimited(ip)) {
+  const ip = clientIpFrom(req.headers);
+  if (await isRateLimited(ip)) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 });
   }
 
@@ -127,8 +127,8 @@ export async function GET(req: NextRequest) {
 // Mark a gift claimed (or reclaimed by the sender). Informational only —
 // the sweep already happened on-chain, so no auth beyond rate limiting.
 export async function PATCH(req: NextRequest) {
-  const ip = req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip") || "unknown";
-  if (isRateLimited(ip)) {
+  const ip = clientIpFrom(req.headers);
+  if (await isRateLimited(ip)) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 });
   }
 

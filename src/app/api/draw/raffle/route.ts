@@ -32,20 +32,20 @@ import {
   buildPrizeDepositInstructions,
 } from "@/lib/raffle-escrow";
 import { redactRpcError } from "@/lib/redact-error";
+import { clientIpFrom, hitRateLimits } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const SLUG_DEFAULT = "tokenshit-1m";
-const recent = new Map<string, number[]>();
 
-function rateLimit(key: string, limit = 30): boolean {
-  const now = Date.now();
-  const arr = (recent.get(key) || []).filter((t) => now - t < 60_000);
-  if (arr.length >= limit) return true;
-  arr.push(now);
-  recent.set(key, arr);
-  return false;
+/** Turso-backed per-IP limit (audit M-2); fails closed on a store error. */
+async function rateLimit(ip: string): Promise<boolean> {
+  try {
+    return Boolean(await hitRateLimits([{ key: `draw-raffle:ip:${ip}`, limit: 30, windowSec: 60 }]));
+  } catch {
+    return true;
+  }
 }
 
 function validWallet(w: string): boolean {
@@ -273,11 +273,8 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const ip =
-    req.headers.get("x-forwarded-for") ||
-    req.headers.get("x-real-ip") ||
-    "unknown";
-  if (rateLimit(ip)) {
+  const ip = clientIpFrom(req.headers);
+  if (await rateLimit(ip)) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 });
   }
 

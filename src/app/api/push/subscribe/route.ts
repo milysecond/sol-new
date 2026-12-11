@@ -1,52 +1,95 @@
 import { NextRequest, NextResponse } from "next/server";
-import { initDb, savePushSubscription, deletePushSubscription } from "@/lib/db";
+import {
+  countPushSubscriptionsForWallet,
+  deletePushSubscription,
+  initDb,
+  savePushSubscription,
+} from "@/lib/db";
 import { redactRpcError } from "@/lib/redact-error";
+import { enforceRateLimits, ipRule } from "@/lib/rate-limit";
+import { isApnsToken, isAllowedPushEndpoint, isPushKey, normalizeTopics } from "@/lib/push-endpoint";
+import { isValidPubkey } from "@/lib/token-input";
 
+/** Max push endpoints bound to one wallet — bounds who can receive its alerts. */
+const MAX_SUBS_PER_WALLET = 8;
+
+/**
+ * Register a Web Push / APNs subscription (audit M-5).
+ *
+ * The endpoint (or APNs token) is the capability: only the browser/device that
+ * owns it knows it. We only store endpoints on known push-service hosts (the
+ * server POSTs to them), validate key material, and cap how many endpoints a
+ * wallet can fan out to so a stranger can't silently mirror someone's alerts.
+ */
 export async function POST(req: NextRequest) {
+  const limited = await enforceRateLimits([
+    ipRule(req.headers, "push-sub", 20, 3600),
+  ]);
+  if (limited) return limited;
   try {
-    const body = (await req.json()) as {
+    let body: {
       type?: string;
-      subscription?: { endpoint?: string; keys?: { p256dh?: string; auth?: string } };
-      token?: string;
-      wallet?: string;
-      topics?: string;
+      subscription?: { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } };
+      token?: unknown;
+      wallet?: unknown;
+      topics?: unknown;
     };
-    const { type = "web", subscription, token, wallet, topics } = body;
+    try {
+      body = (await req.json()) as typeof body;
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    }
+    const { type = "web", subscription, token, topics } = body;
+    const wallet = typeof body.wallet === "string" && isValidPubkey(body.wallet) ? body.wallet : null;
 
-    await initDb();
-
+    let endpoint: string;
+    let p256dh: string | null = null;
+    let auth: string | null = null;
     if (type === "web") {
-      if (!subscription?.endpoint) return NextResponse.json({ error: "Missing endpoint" }, { status: 400 });
-      await savePushSubscription({
-        endpoint: subscription.endpoint,
-        p256dh: subscription.keys?.p256dh,
-        auth: subscription.keys?.auth,
-        type: "web",
-        wallet: wallet || null,
-        topics: topics || "tx,launch",
-      });
+      if (!isAllowedPushEndpoint(subscription?.endpoint)) {
+        return NextResponse.json({ error: "Invalid push endpoint" }, { status: 400 });
+      }
+      endpoint = subscription.endpoint;
+      const k = subscription.keys;
+      if (!isPushKey(k?.p256dh) || !isPushKey(k?.auth, 64)) {
+        return NextResponse.json({ error: "Invalid push keys" }, { status: 400 });
+      }
+      p256dh = k.p256dh;
+      auth = k.auth;
     } else if (type === "apns") {
-      if (!token) return NextResponse.json({ error: "Missing token" }, { status: 400 });
-      await savePushSubscription({
-        endpoint: token,
-        type: "apns",
-        wallet: wallet || null,
-        topics: topics || "tx,launch",
-      });
+      if (!isApnsToken(token)) return NextResponse.json({ error: "Invalid token" }, { status: 400 });
+      endpoint = token;
     } else {
       return NextResponse.json({ error: "Invalid type" }, { status: 400 });
     }
 
+    await initDb();
+    if (wallet && (await countPushSubscriptionsForWallet(wallet, endpoint)) >= MAX_SUBS_PER_WALLET) {
+      return NextResponse.json({ error: "Too many devices for this wallet" }, { status: 429 });
+    }
+    await savePushSubscription({
+      endpoint,
+      p256dh,
+      auth,
+      type,
+      wallet,
+      topics: normalizeTopics(topics),
+    });
     return NextResponse.json({ ok: true });
   } catch (e) {
     return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }
 
+/** Unsubscribe. Requires the exact endpoint (the capability); rate-limited. */
 export async function DELETE(req: NextRequest) {
+  const limited = await enforceRateLimits([ipRule(req.headers, "push-unsub", 20, 3600)]);
+  if (limited) return limited;
   try {
-    const { endpoint } = (await req.json()) as { endpoint?: string };
-    if (!endpoint) return NextResponse.json({ error: "Missing endpoint" }, { status: 400 });
+    const { endpoint } = (await req.json().catch(() => ({}))) as { endpoint?: unknown };
+    if (!isAllowedPushEndpoint(endpoint) && !isApnsToken(endpoint)) {
+      return NextResponse.json({ error: "Missing endpoint" }, { status: 400 });
+    }
     await initDb();
     await deletePushSubscription(endpoint);
     return NextResponse.json({ ok: true });

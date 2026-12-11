@@ -122,15 +122,55 @@ export function buildWalletCsp(pathname: string, nonce: string, hashes: string[]
   ].join("; ");
 }
 
-/** Extra headers for wallet pages. */
+/**
+ * Feature policy for every page (audit M-4). Camera: /pay QR scanner + /strangers;
+ * microphone: /strangers; geolocation: /poap check-in; payment: Stripe onramp
+ * frame on /wallet/get. Everything else is off.
+ */
+export const PERMISSIONS_POLICY = [
+  "camera=(self)",
+  "microphone=(self)",
+  "geolocation=(self)",
+  'payment=(self "https://js.stripe.com" "https://crypto-js.stripe.com")',
+  "usb=()",
+  "serial=()",
+  "hid=()",
+  "bluetooth=()",
+  "midi=()",
+  "magnetometer=()",
+  "gyroscope=()",
+  "accelerometer=()",
+].join(", ");
+
+/**
+ * Non-breaking CSP for non-wallet pages (audit M-4): blocks framing, plugins and
+ * <base> hijacks without restricting scripts/styles (those pages load GA etc.).
+ */
+export const SITE_CSP = "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; upgrade-insecure-requests";
+
+/** Extra headers for wallet pages (override the site defaults). */
 export const WALLET_SECURITY_HEADERS: Record<string, string> = {
   "Referrer-Policy": "no-referrer",
   "X-Frame-Options": "DENY",
   "X-Content-Type-Options": "nosniff",
 };
 
-/** Headers for every page response. */
+/** Headers for every page response (wallet pages override Referrer-Policy + CSP). */
 export const SITE_SECURITY_HEADERS: Record<string, string> = {
-  "Strict-Transport-Security": "max-age=31536000",
+  "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
   "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "Permissions-Policy": PERMISSIONS_POLICY,
 };
+
+/**
+ * Apply site headers without clobbering stricter per-route values already set
+ * (wallet CSP / no-referrer). Pure — unit tested.
+ */
+export function applySiteSecurityHeaders(headers: Headers): void {
+  for (const [k, v] of Object.entries(SITE_SECURITY_HEADERS)) {
+    if (!headers.has(k)) headers.set(k, v);
+  }
+  if (!headers.has("Content-Security-Policy")) headers.set("Content-Security-Policy", SITE_CSP);
+}

@@ -23,21 +23,51 @@ export type MagicLinkClaims = {
 const ISSUER = "sol.new";
 const AUDIENCE = "sol.new-magic";
 
-function secretKey() {
-  const raw =
-    process.env.MAGIC_LINK_SECRET ||
-    process.env.SOL_NEW_API_KEY ||
-    process.env.RESEND_API_KEY;
-  if (!raw) throw new Error("MAGIC_LINK_SECRET (or SOL_NEW_API_KEY) not set");
-  return new TextEncoder().encode(raw);
+/** Domain-separation label for deriving the magic-link key from a shared secret. */
+const DERIVE_LABEL = "sol.new/magic-link/hs256/v1";
+
+let derivedKey: Promise<Uint8Array> | null = null;
+let derivedFrom: string | null = null;
+
+/**
+ * HS256 key. Prefer a dedicated MAGIC_LINK_SECRET. If only SOL_NEW_API_KEY is
+ * set, derive a separate key with HMAC-SHA256(SOL_NEW_API_KEY, label) so the
+ * API key itself is never the JWT key. RESEND_API_KEY is never used (audit M-1):
+ * a third-party credential must not mint wallet links.
+ */
+async function secretKey(): Promise<Uint8Array> {
+  const dedicated = process.env.MAGIC_LINK_SECRET;
+  if (dedicated) return new TextEncoder().encode(dedicated);
+  const shared = process.env.SOL_NEW_API_KEY;
+  if (!shared) throw new Error("MAGIC_LINK_SECRET (or SOL_NEW_API_KEY) not set");
+  if (!derivedKey || derivedFrom !== shared) {
+    derivedFrom = shared;
+    derivedKey = (async () => {
+      const k = await crypto.subtle.importKey(
+        "raw",
+        new TextEncoder().encode(shared),
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        ["sign"],
+      );
+      const mac = await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(DERIVE_LABEL));
+      return new Uint8Array(mac);
+    })();
+  }
+  return derivedKey;
 }
 
 export function magicLinkConfigured(): boolean {
-  return Boolean(
-    process.env.MAGIC_LINK_SECRET ||
-      process.env.SOL_NEW_API_KEY ||
-      process.env.RESEND_API_KEY
-  );
+  return Boolean(process.env.MAGIC_LINK_SECRET || process.env.SOL_NEW_API_KEY);
+}
+
+/** Magic links are single-use and short-lived (audit M-1; was 7 days). */
+export const MAGIC_LINK_TTL_SECONDS = 60 * 60 * 24;
+
+/** SHA-256 hex of a token — the replay key stored in Turso on confirm. */
+export async function magicTokenHash(token: string): Promise<string> {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 export function isValidWalletPubkey(pk: string): boolean {
@@ -47,7 +77,7 @@ export function isValidWalletPubkey(pk: string): boolean {
 
 export async function signMagicLink(
   claims: MagicLinkClaims,
-  ttlSeconds = 60 * 60 * 24 * 7
+  ttlSeconds = MAGIC_LINK_TTL_SECONDS
 ): Promise<string> {
   const body: Record<string, string> = {
     email: claims.email.trim().toLowerCase(),
@@ -61,14 +91,15 @@ export async function signMagicLink(
     .setIssuer(ISSUER)
     .setAudience(AUDIENCE)
     .setExpirationTime(`${ttlSeconds}s`)
-    .sign(secretKey());
+    .setJti(crypto.randomUUID())
+    .sign(await secretKey());
 }
 
 export async function verifyMagicLink(
   token: string
-): Promise<MagicLinkClaims | null> {
+): Promise<(MagicLinkClaims & { exp: number }) | null> {
   try {
-    const { payload } = await jwtVerify(token, secretKey(), {
+    const { payload } = await jwtVerify(token, await secretKey(), {
       issuer: ISSUER,
       audience: AUDIENCE,
     });
@@ -81,10 +112,13 @@ export async function verifyMagicLink(
     if (!email || !wallet || !purpose || !isValidWalletPubkey(wallet)) {
       return null;
     }
+    const exp = typeof payload.exp === "number" ? payload.exp : 0;
+    if (!exp) return null;
     return {
       email: email.trim().toLowerCase(),
       wallet,
       purpose,
+      exp,
     };
   } catch {
     return null;
@@ -158,7 +192,7 @@ function magicEmailHtml(opts: {
                 Or paste: <a href="${escapeHtml(opts.url)}" style="color:#a855f7;">${escapeHtml(opts.url)}</a>
               </p>
               <p style="margin:0;font-size:12px;color:#6b6b76;line-height:1.6;">
-                Link expires in 7 days. If you didn’t request this, ignore the email.
+                Link expires in 24 hours and works once. If you didn’t request this, ignore the email.
                 · <a href="${SITE_URL}/unsubscribe" style="color:#8a8a96;">Unsubscribe</a>
               </p>
             </td>
@@ -195,7 +229,7 @@ export async function sendMagicLinkEmail(opts: {
         ? `Open wallet ${short} on sol.new`
         : `Confirm wallet ${short} on sol.new`,
     html: magicEmailHtml({ wallet: opts.wallet, url, purpose }),
-    text: `${purpose === "open" ? "Open" : "Confirm"} your sol.new passkey wallet ${short}:\n\n${url}\n\nYou’ll confirm with Face ID / fingerprint. Link expires in 7 days.\nUnsubscribe: ${SITE_URL}/unsubscribe`,
+    text: `${purpose === "open" ? "Open" : "Confirm"} your sol.new passkey wallet ${short}:\n\n${url}\n\nYou’ll confirm with Face ID / fingerprint. Link expires in 24 hours and works once.\nUnsubscribe: ${SITE_URL}/unsubscribe`,
     listUnsubscribe: true,
     tags: [
       { name: "category", value: "magic-link" },

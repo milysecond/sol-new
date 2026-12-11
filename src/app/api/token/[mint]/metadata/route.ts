@@ -1,23 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ed25519 } from "@noble/curves/ed25519";
 import bs58 from "bs58";
-import { initDb, getTokenByMint, getMetadata, updateMetadata } from "@/lib/db";
+import { consumeOnce, initDb, getTokenByMint, getMetadata, updateMetadata } from "@/lib/db";
+import { metadataUpdateMessage, validateMetadataUpdates } from "@/lib/metadata-update";
+import { clientIpFrom, enforceRateLimits, ipRule } from "@/lib/rate-limit";
 import { notifyEvent } from "@/lib/notify";
 import { redactRpcError } from "@/lib/redact-error";
-
-// Fields the user is allowed to edit. Name and symbol are locked on-chain
-// for tokens minted via DBC (immutable update authority), so we refuse them.
-const EDITABLE_KEYS = new Set([
-  "description",
-  "image",
-  "website",
-  "twitter",
-  "telegram",
-  "instagram",
-  "github",
-  "youtube",
-  "tiktok",
-]);
 
 const MAX_AGE_MS = 5 * 60 * 1000;
 
@@ -57,7 +45,9 @@ export async function PATCH(
   req: NextRequest,
   ctx: { params: Promise<{ mint: string }> }
 ) {
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  const ip = clientIpFrom(req.headers);
+  const limited = await enforceRateLimits([ipRule(req.headers, "token-meta-edit", 20, 3600)]);
+  if (limited) return limited;
   try {
     const { mint } = await ctx.params;
     const body = await req.json();
@@ -68,7 +58,11 @@ export async function PATCH(
       updates?: Record<string, unknown>;
     };
 
-    if (typeof signer !== "string" || typeof signature !== "string" || typeof nonce !== "number" || !updates || typeof updates !== "object") {
+    if (
+      typeof signer !== "string" || typeof signature !== "string" || typeof nonce !== "number" ||
+      !Number.isSafeInteger(nonce) || !updates || typeof updates !== "object" || Array.isArray(updates) ||
+      signer.length > 64 || signature.length > 128
+    ) {
       return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
     }
     if (Math.abs(Date.now() - nonce) > MAX_AGE_MS) {
@@ -84,9 +78,23 @@ export async function PATCH(
       return NextResponse.json({ error: "Only the creator wallet can edit this token" }, { status: 403 });
     }
 
-    const message = `sol.new:update-metadata:${mint}:${nonce}`;
-    const ok = ed25519.verify(bs58.decode(signature), new TextEncoder().encode(message), bs58.decode(signer));
-    if (!ok) return NextResponse.json({ error: "Bad signature" }, { status: 401 });
+    // v2 message binds a hash of `updates` (audit M-6). Legacy unbound
+    // signatures are rejected — they could be replayed with any fields.
+    const message = await metadataUpdateMessage(mint, nonce, updates);
+    let ok = false;
+    try {
+      ok = ed25519.verify(bs58.decode(signature), new TextEncoder().encode(message), bs58.decode(signer));
+    } catch {
+      ok = false;
+    }
+    if (!ok) return NextResponse.json({ error: "Bad signature — refresh the page and try again" }, { status: 401 });
+
+    const validated = validateMetadataUpdates(updates);
+    if (!validated.ok) return NextResponse.json({ error: validated.error }, { status: 400 });
+
+    // Single use: record the signature until it would have expired anyway.
+    const fresh = await consumeOnce("meta-edit", signature, Math.ceil((nonce + MAX_AGE_MS) / 1000) + 60);
+    if (!fresh) return NextResponse.json({ error: "This edit was already submitted" }, { status: 409 });
 
     if (!token.metadata_uri) {
       return NextResponse.json({ error: "This token doesn't have editable metadata" }, { status: 400 });
@@ -103,16 +111,11 @@ export async function PATCH(
     }
     const current = JSON.parse(currentRaw) as Record<string, unknown>;
 
-    // Apply edits — only allowed keys, only string values, with sane bounds.
-    const next = { ...current };
-    for (const [k, v] of Object.entries(updates)) {
-      if (!EDITABLE_KEYS.has(k)) continue;
-      if (v === null || v === "") {
-        delete (next as Record<string, unknown>)[k];
-        continue;
-      }
-      if (typeof v !== "string" || v.length > 500) continue;
-      (next as Record<string, unknown>)[k] = v;
+    // Apply validated edits — allowed keys only, https-only links (audit M-6).
+    const next: Record<string, unknown> = { ...current };
+    for (const [k, v] of Object.entries(validated.updates)) {
+      if (v === null) delete next[k];
+      else next[k] = v;
     }
 
     const nextJson = JSON.stringify(next);

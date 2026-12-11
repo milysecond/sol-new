@@ -11,34 +11,14 @@ import {
   subscribeToMailingList,
 } from "@/lib/resend";
 import { redactRpcError } from "@/lib/redact-error";
+import { enforceRateLimits, ipRule } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/** Simple in-memory rate limit: max 8 subscribes per IP per hour. */
-const hits = new Map<string, { count: number; resetAt: number }>();
+/** Turso-backed limits (audit M-2): 8/hr per IP; plus 3/hr per email once parsed. */
 const LIMIT = 8;
-const WINDOW_MS = 60 * 60 * 1000;
-
-function clientIp(request: NextRequest): string {
-  return (
-    request.headers.get("cf-connecting-ip") ||
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    request.headers.get("x-real-ip") ||
-    "unknown"
-  );
-}
-
-function rateLimited(ip: string): boolean {
-  const now = Date.now();
-  const entry = hits.get(ip);
-  if (!entry || now > entry.resetAt) {
-    hits.set(ip, { count: 1, resetAt: now + WINDOW_MS });
-    return false;
-  }
-  entry.count += 1;
-  return entry.count > LIMIT;
-}
+const WINDOW_SEC = 60 * 60;
 
 export async function POST(request: NextRequest) {
   if (!resendConfigured()) {
@@ -48,13 +28,10 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const ip = clientIp(request);
-  if (rateLimited(ip)) {
-    return NextResponse.json(
-      { error: "Too many requests. Try again later." },
-      { status: 429 }
-    );
-  }
+  const ipLimited = await enforceRateLimits([ipRule(request.headers, "subscribe", LIMIT, WINDOW_SEC)], {
+    failClosed: true,
+  });
+  if (ipLimited) return ipLimited;
 
   let body: {
     email?: string;
@@ -87,6 +64,12 @@ export async function POST(request: NextRequest) {
       { status: 400 }
     );
   }
+
+  const emailLimited = await enforceRateLimits(
+    [{ key: `subscribe:email:${email}`, limit: 3, windowSec: WINDOW_SEC }],
+    { failClosed: true },
+  );
+  if (emailLimited) return emailLimited;
 
   const firstName =
     (typeof body.firstName === "string" && body.firstName) ||

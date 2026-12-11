@@ -5,6 +5,7 @@ import type { Connection, PublicKey } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync, unpackAccount, unpackMint } from "@solana/spl-token";
 import { metadataPda } from "@/lib/create-token/token";
 import { decodeMetadata, emptyBalance, formatRawAmount, tokenProgramFor, type HolderBalance, type TokenState } from "@/lib/manage-token/token";
+import { isSafeFetchUrl, safeFetchJson } from "@/lib/safe-fetch";
 
 export class NotAMintError extends Error {}
 
@@ -60,8 +61,8 @@ export function httpsUri(uri: string): string | null {
   try {
     const p = new URL(u);
     if (p.protocol !== "https:") return null;
-    // No IP literals / localhost (SSRF hygiene).
-    if (/^(localhost|\d+\.\d+\.\d+\.\d+|\[.*\])$/i.test(p.hostname)) return null;
+    // No IP literals / private or internal hosts (SSRF hygiene, audit M-5).
+    if (!isSafeFetchUrl(p.toString())) return null;
     return p.toString();
   } catch {
     return null;
@@ -73,17 +74,9 @@ export async function loadOffchain(uri: string): Promise<OffchainMeta | null> {
   const url = httpsUri(uri);
   if (!url) return null;
   try {
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 6000);
-    const res = await fetch(url, { signal: ctrl.signal, headers: { Accept: "application/json" }, redirect: "follow" });
-    if (!res.ok) {
-      clearTimeout(t);
-      return null;
-    }
-    const buf = await res.arrayBuffer();
-    clearTimeout(t);
-    if (buf.byteLength > MAX_JSON_BYTES) return null;
-    const j = JSON.parse(new TextDecoder().decode(buf)) as Record<string, unknown>;
+    // Streamed byte cap + manual, re-validated redirects (audit M-5).
+    const j = await safeFetchJson<Record<string, unknown>>(url, { maxBytes: MAX_JSON_BYTES, timeoutMs: 6000 });
+    if (!j || typeof j !== "object" || Array.isArray(j)) return null;
     const ext = (j.extensions && typeof j.extensions === "object" ? j.extensions : {}) as Record<string, unknown>;
     const pick = (k: string) => str(j[k], 200) || str(ext[k], 200);
     return {
