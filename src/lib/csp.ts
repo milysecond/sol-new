@@ -9,7 +9,7 @@
  */
 
 /** Pages that hold or derive keys, or carry link secrets. */
-export const WALLET_PATH_PREFIXES = ["/claim", "/create", "/gift", "/ring", "/wallet", "/magic"] as const;
+export const WALLET_PATH_PREFIXES = ["/claim", "/create", "/gift", "/manage", "/ring", "/wallet", "/magic"] as const;
 
 export function isWalletPath(pathname: string): boolean {
   const p = (pathname || "/").toLowerCase();

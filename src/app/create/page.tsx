@@ -411,6 +411,13 @@ export default function CreateTokenPage() {
                   <Plus size={15} /> Create another
                 </button>
               </div>
+              <Link
+                href={`/manage/${done.mint}`}
+                data-testid="create-manage-link"
+                className="rounded-2xl border border-black/10 dark:border-white/15 font-semibold min-h-[48px] flex items-center justify-center text-sm"
+              >
+                Manage token
+              </Link>
             </div>
           </PageTransition>
         </main>
@@ -448,7 +455,10 @@ export default function CreateTokenPage() {
               <AnimatedIcon icon={Sparkles} size={26} className="text-orange-500" />
               <h1 className="text-2xl font-bold tracking-tight">Create a token</h1>
               <p className="text-xs sm:text-sm text-gray-500 dark:text-white/50">
-                No bonding curve, no LP. Free: sol.new pays.
+                No bonding curve, no LP. Free: sol.new pays.{" "}
+                <Link href="/manage" className="underline underline-offset-2" data-testid="create-manage-header">
+                  Manage a token
+                </Link>
               </p>
             </div>
 
