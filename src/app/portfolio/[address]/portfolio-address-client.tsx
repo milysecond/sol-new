@@ -1,5 +1,6 @@
 "use client";
 
+import { AddressInput } from "@/components/address-input";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Search } from "lucide-react";
@@ -95,11 +96,14 @@ export function PortfolioAddressClient({ address }: { address: string }) {
                   size={14}
                   className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
                 />
-                <input
+                <AddressInput
                   value={input}
-                  onChange={(e) => setInput(e.target.value)}
+                  onValueChange={setInput}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") void lookup();
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void lookup();
+                    }
                   }}
                   placeholder="wallet or name.sol / .bonk / .sns / .skr"
                   className="w-full pl-9 pr-3 py-2.5 min-h-[44px] rounded-xl bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 text-sm font-mono"

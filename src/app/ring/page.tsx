@@ -1,5 +1,7 @@
 "use client";
 
+import { AddressInput } from "@/components/address-input";
+import { isValidSolanaAddress } from "@/lib/solana-address";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
@@ -72,14 +74,7 @@ const TABS: { id: Tab; label: string; icon: typeof Send }[] = [
 const ring = () => import("@/lib/ring/session");
 
 function isAddress(s: string): boolean {
-  const v = s.trim();
-  if (v.length < 32 || v.length > 44) return false;
-  try {
-    new PublicKey(v);
-    return true;
-  } catch {
-    return false;
-  }
+  return isValidSolanaAddress(s);
 }
 
 const fmt = fmtRing;
@@ -816,12 +811,12 @@ function SendPanel({ ctx }: { ctx: Ctx }) {
     <>
       <h2 className="font-semibold">Send privately</h2>
       <AssetToggle value={asset} onChange={setAsset} disabled={Boolean(busy)} />
-      <input
+      <AddressInput
         className={`${RING_FIELD} font-mono text-sm`}
         placeholder="Recipient Solana address"
         value={to}
         disabled={Boolean(busy)}
-        onChange={(e) => setTo(e.target.value.trim())}
+        onValueChange={setTo}
       />
       <RecipientNote state={recipient} />
       <AmountInput asset={asset} value={text} onChange={setText} max={max} disabled={Boolean(busy)} hint={privateHint(snap, asset, max)} />
@@ -895,12 +890,12 @@ function UnshieldPanel({ ctx }: { ctx: Ctx }) {
     <>
       <h2 className="font-semibold">Unshield to a public balance</h2>
       <AssetToggle value={asset} onChange={setAsset} disabled={Boolean(busy)} />
-      <input
+      <AddressInput
         className={`${RING_FIELD} font-mono text-sm`}
         placeholder="Destination address"
         value={to}
         disabled={Boolean(busy)}
-        onChange={(e) => setTo(e.target.value.trim())}
+        onValueChange={setTo}
       />
       <AmountInput asset={asset} value={text} onChange={setText} max={max} disabled={Boolean(busy)} hint={privateHint(snap, asset, max)} />
       <VisibilityNote kind="public">

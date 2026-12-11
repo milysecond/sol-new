@@ -1,5 +1,7 @@
 "use client";
 
+import { AddressInput } from "@/components/address-input";
+import { isValidSolanaAddress } from "@/lib/solana-address";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { EyeOff, ArrowRight, ShieldCheck, ShieldOff, Check, ExternalLink } from "lucide-react";
 import { Spinner } from "@/components/spinner";
@@ -130,7 +132,7 @@ export function PrivateSendSheet() {
   const validAmount = Number.isFinite(lamports) && lamports > 0;
   let validRecipient = mode !== "send";
   if (mode === "send" && recipient.trim().length >= 32) {
-    try { new PublicKey(recipient.trim()); validRecipient = true; } catch {}
+    validRecipient = isValidSolanaAddress(recipient);
   }
 
   const run = async () => {
@@ -248,10 +250,9 @@ export function PrivateSendSheet() {
         </p>
 
         {mode === "send" && (
-          <input
-            type="text"
+          <AddressInput
             value={recipient}
-            onChange={(e) => setRecipient(e.target.value)}
+            onValueChange={setRecipient}
             placeholder="Recipient Solana address"
             disabled={busy}
             className={inputCls}

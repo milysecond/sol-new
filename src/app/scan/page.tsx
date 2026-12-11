@@ -1,5 +1,7 @@
 "use client";
 
+import { AddressInput } from "@/components/address-input";
+import { cleanSolanaAddress } from "@/lib/solana-address";
 import { useState, useCallback, useEffect, useMemo, useRef, Suspense } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import {
@@ -660,7 +662,7 @@ function ScanInner() {
 
   const submit = (e: React.SyntheticEvent) => {
     e.preventDefault();
-    const a = input.trim();
+    const a = cleanSolanaAddress(input);
     if (!a) return;
     goAddress(a);
     void scan(a, { force: true });
@@ -689,9 +691,9 @@ function ScanInner() {
           <form onSubmit={submit} className="flex gap-2">
             <div className="flex-1 flex items-center gap-2 bg-black/[0.03] dark:bg-white/[0.03] border border-black/10 dark:border-white/10 rounded-xl px-3 focus-within:border-purple-400/50 transition">
               <Search size={16} className="text-gray-400 dark:text-white/30 shrink-0" />
-              <input
+              <AddressInput
                 value={input}
-                onChange={(e) => setInput(e.target.value)}
+                onValueChange={setInput}
                 placeholder="Wallet, token mint, or program address"
                 spellCheck={false}
                 className="flex-1 bg-transparent py-3 text-sm font-mono outline-none placeholder:text-gray-400 dark:placeholder:text-white/25"

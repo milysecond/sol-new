@@ -1,4 +1,5 @@
 "use client";
+import { AddressInput } from "@/components/address-input";
 import { cleanSolanaAddress } from "@/lib/solana-address";
 import { Coins, Rocket, Info, X, ArrowLeft, Users, Vote, Dog, Sparkles } from "lucide-react";
 import { AnimatedIcon } from "@/components/animated-icon";
@@ -1299,11 +1300,10 @@ function MetadaoForm({ onBack }: { onBack: () => void }) {
         <div className="space-y-3">
           <div>
             <label className="text-xs text-gray-500 dark:text-white/40 block mb-1.5">Your token&apos;s mint address</label>
-            <input
-              type="text"
+            <AddressInput
               placeholder="Paste mint address (e.g. So11…)"
               value={mintAddress}
-              onChange={(e) => setMintAddress(cleanSolanaAddress(e.target.value))}
+              onValueChange={setMintAddress}
               className="w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-4 py-3.5 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:border-green-400/50 transition font-mono text-sm"
             />
           </div>

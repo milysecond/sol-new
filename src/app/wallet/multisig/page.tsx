@@ -1,5 +1,7 @@
 "use client";
 
+import { AddressInput } from "@/components/address-input";
+import { cleanSolanaAddress } from "@/lib/solana-address";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ShieldCheck, ChevronRight, Search, ArrowRight } from "lucide-react";
@@ -93,7 +95,7 @@ export default function WalletMultisigPage() {
 
   const submitSearch = (e: React.FormEvent) => {
     e.preventDefault();
-    const v = search.trim();
+    const v = cleanSolanaAddress(search);
     if (isLikelyAddress(v)) router.push(`/multisig/${v}`);
   };
 
@@ -103,10 +105,9 @@ export default function WalletMultisigPage() {
         <form onSubmit={submitSearch} className="mb-3 flex gap-2">
           <div className="flex-1 relative">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 dark:text-white/30" />
-            <input
-              type="text"
+            <AddressInput
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onValueChange={setSearch}
               placeholder="View any multisig by address…"
               className="w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl pl-9 pr-3 py-2.5 text-sm font-mono placeholder:font-sans placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:border-fuchsia-400/40 transition"
             />

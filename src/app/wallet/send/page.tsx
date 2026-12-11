@@ -16,6 +16,7 @@ const PrivateSendSheet = dynamic(
 );
 import { SlideToSend } from "@/components/slide-to-send";
 import { cleanSolanaAddress } from "@/lib/solana-address";
+import { AddressInput } from "@/components/address-input";
 import { resolveRecipient, looksLikeDomain, NAME_PLACEHOLDER } from "@/lib/resolve-name";
 import {
   Connection,
@@ -407,10 +408,9 @@ export default function SendPage() {
                   To
                 </label>
                 <div className="relative">
-                  <input
-                    type="text"
+                  <AddressInput
                     value={recipient}
-                    onChange={(e) => handleRecipientChange(e.target.value)}
+                    onValueChange={(v) => handleRecipientChange(v)}
                     onPaste={(e) => {
                       e.preventDefault();
                       handleRecipientChange(e.clipboardData.getData("text"), true);
