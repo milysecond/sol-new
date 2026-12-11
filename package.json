@@ -15,6 +15,7 @@
     "test:create": "node scripts/test-create-token.mjs",
     "test:manage": "node scripts/test-manage-token.mjs",
     "test:pool": "node scripts/test-pool.mjs",
+    "test:verify-tx": "node scripts/test-verify-tx.mjs",
     "test:strangers": "node scripts/test-strangers.mjs",
     "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
     "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
