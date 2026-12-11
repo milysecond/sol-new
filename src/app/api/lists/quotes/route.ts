@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { redactRpcError } from "@/lib/redact-error";
 
 /**
  * Watchlist quotes — Jupiter (price + metadata) + RugCheck (risk).
@@ -130,7 +131,7 @@ async function safeFetchJson<T>(
     const data = (await res.json()) as T;
     return { ok: true, data };
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
+    const msg = redactRpcError(e);
     const aborted = /abort|timeout/i.test(msg);
     return { ok: false, status: aborted ? 504 : 502, message: aborted ? "timeout" : msg };
   } finally {
@@ -409,7 +410,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(
       {
         quotes: {},
-        errors: [e instanceof Error ? e.message : String(e)],
+        errors: [redactRpcError(e)],
         warnings: [],
       },
       { status: 500 },

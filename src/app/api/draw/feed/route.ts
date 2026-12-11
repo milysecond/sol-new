@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { fetchProofNetworkHistory } from "@/lib/proofnetwork";
+import { redactRpcError } from "@/lib/redact-error";
 
 /** Proxy public ProofNetwork VRF history for the /vrf UI feed. */
 export async function GET() {
@@ -14,7 +15,7 @@ export async function GET() {
       {
         success: false,
         requests: [],
-        error: e instanceof Error ? e.message : "Feed unavailable",
+        error: redactRpcError(e, "Feed unavailable"),
       },
       { status: 502 },
     );

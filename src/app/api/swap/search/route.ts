@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { jupUltraConfigured, tokenSearch } from "@/lib/jup-ultra";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +21,7 @@ export async function GET(req: NextRequest) {
     );
   } catch (e) {
     return NextResponse.json(
-      { ok: false, error: e instanceof Error ? e.message : String(e), tokens: [] },
+      { ok: false, error: redactRpcError(e), tokens: [] },
       { status: 502 }
     );
   }

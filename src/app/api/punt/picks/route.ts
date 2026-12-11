@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { initDb, savePuntPick, getWalletPuntPicks } from "@/lib/db";
 import { getPuntMatches, settleDuePicks, PICK_KEYS, type PickKey } from "@/lib/punt-data";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const dynamic = "force-dynamic";
 
@@ -59,7 +60,7 @@ export async function POST(req: NextRequest) {
     });
     return NextResponse.json({ ok: true, points: outcome?.price ? Math.round(outcome.price * 10) : 10 });
   } catch (e) {
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }
 
@@ -87,6 +88,6 @@ export async function GET(req: NextRequest) {
       })),
     });
   } catch (e) {
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }

@@ -6,6 +6,7 @@ import {
 } from "@/lib/stake-build";
 import { STAKE_VALIDATORS, MIN_STAKE_SOL } from "@/lib/stake-validators";
 import { clientIpFrom } from "@/lib/rate-limit";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const dynamic = "force-dynamic";
 
@@ -72,7 +73,7 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     console.error("[api/stake/build]", e);
     return NextResponse.json(
-      { ok: false, error: e instanceof Error ? e.message : String(e) },
+      { ok: false, error: redactRpcError(e) },
       { status: 400 }
     );
   }

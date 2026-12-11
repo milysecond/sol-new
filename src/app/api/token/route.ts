@@ -4,6 +4,7 @@ import { initDb, saveToken, getWalletTokens } from "@/lib/db";
 import { notifyTokenLaunch, notifyEvent } from "@/lib/notify";
 import { clientIpFrom, hitRateLimits } from "@/lib/rate-limit";
 import { validateTokenPost, type TokenPostInput } from "@/lib/token-input";
+import { redactRpcError } from "@/lib/redact-error";
 
 // Per-IP limit shared across Worker isolates (Turso-backed). Keyed on
 // cf-connecting-ip, which clients cannot spoof.
@@ -93,6 +94,6 @@ export async function GET(req: NextRequest) {
       headers: { "Cache-Control": "public, s-maxage=10, stale-while-revalidate=30" },
     });
   } catch (e) {
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }

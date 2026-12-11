@@ -11,6 +11,7 @@ import {
   jupBorrowPositions,
   jupBorrowOperate,
 } from "@/lib/jup-lend";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -91,7 +92,7 @@ export async function GET(req: NextRequest) {
   } catch (e) {
     console.error("[api/loan GET]", e);
     return NextResponse.json(
-      { ok: false, configured: true, error: e instanceof Error ? e.message : "Loan request failed" },
+      { ok: false, configured: true, error: redactRpcError(e, "Loan request failed") },
       { status: 502, headers: noStore }
     );
   }
@@ -212,7 +213,7 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     console.error("[api/loan POST]", e);
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "Loan request failed" },
+      { error: redactRpcError(e, "Loan request failed") },
       { status: 502, headers: noStore }
     );
   }

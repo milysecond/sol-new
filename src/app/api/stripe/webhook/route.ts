@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { creditWalletFromStripe, initDb } from "@/lib/db";
 import { CREDIT_PACK_CREDITS, creditsConfigured } from "@/lib/credits";
 import { notifyEvent } from "@/lib/notify";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -62,7 +63,7 @@ export async function POST(req: NextRequest) {
   try {
     event = stripe.webhooks.constructEvent(raw, sig, secret) as unknown as typeof event;
   } catch (e) {
-    const msg = e instanceof Error ? e.message : "bad signature";
+    const msg = redactRpcError(e, "bad signature");
     console.error("[stripe/webhook] sig", msg);
     return NextResponse.json({ error: `Webhook Error: ${msg}` }, { status: 400 });
   }

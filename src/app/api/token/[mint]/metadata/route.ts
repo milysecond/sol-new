@@ -3,6 +3,7 @@ import { ed25519 } from "@noble/curves/ed25519";
 import bs58 from "bs58";
 import { initDb, getTokenByMint, getMetadata, updateMetadata } from "@/lib/db";
 import { notifyEvent } from "@/lib/notify";
+import { redactRpcError } from "@/lib/redact-error";
 
 // Fields the user is allowed to edit. Name and symbol are locked on-chain
 // for tokens minted via DBC (immutable update authority), so we refuse them.
@@ -47,7 +48,8 @@ export async function GET(
       metadata: raw ? JSON.parse(raw) : null,
     });
   } catch (e) {
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    console.error("[token/metadata] error:", redactRpcError(e));
+    return NextResponse.json({ error: "Internal error" }, { status: 500 });
   }
 }
 
@@ -128,6 +130,7 @@ export async function PATCH(
 
     return NextResponse.json({ ok: true });
   } catch (e) {
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    console.error("[token/metadata] error:", redactRpcError(e));
+    return NextResponse.json({ error: "Internal error" }, { status: 500 });
   }
 }

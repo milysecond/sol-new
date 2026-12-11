@@ -5,6 +5,7 @@ import {
   moneygramEnv,
   moneygramMainnetEnabled,
 } from "@/lib/moneygram";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -36,7 +37,7 @@ export async function POST(_req: NextRequest) {
   } catch (e) {
     console.error("[moneygram session]", e);
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "Session failed" },
+      { error: redactRpcError(e, "Session failed") },
       { status: 502 },
     );
   }

@@ -7,6 +7,7 @@ import {
   type OnrampAsset,
 } from "@/lib/stripe";
 import { notifyEvent } from "@/lib/notify";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -134,7 +135,7 @@ export async function POST(req: NextRequest) {
       wallet,
     });
   } catch (e) {
-    const msg = e instanceof Error ? e.message : "Could not create onramp session";
+    const msg = redactRpcError(e, "Could not create onramp session");
     console.error("[stripe/onramp]", msg);
     const lower = msg.toLowerCase();
     const unsupportable =

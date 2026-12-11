@@ -18,6 +18,7 @@ import {
   SponsorRejected,
 } from "@/lib/fee-payer";
 import { clientIpFrom } from "@/lib/rate-limit";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -283,7 +284,7 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     console.error("[api/rent/close]", e);
     return NextResponse.json(
-      { ok: false, error: e instanceof Error ? e.message : "Close failed" },
+      { ok: false, error: redactRpcError(e, "Close failed") },
       { status: 502, headers: noStore },
     );
   }

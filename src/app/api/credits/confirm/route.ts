@@ -6,6 +6,7 @@ import {
   creditsConfigured,
 } from "@/lib/credits";
 import { creditWalletFromStripe, getCreditBalanceCents, initDb } from "@/lib/db";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -72,7 +73,7 @@ export async function POST(req: NextRequest) {
       balanceCredits: balanceCents,
     });
   } catch (e) {
-    const msg = e instanceof Error ? e.message : "confirm failed";
+    const msg = redactRpcError(e, "confirm failed");
     console.error("[credits/confirm]", msg);
     return NextResponse.json({ error: msg }, { status: 502 });
   }

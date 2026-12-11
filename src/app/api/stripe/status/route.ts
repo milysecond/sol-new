@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -59,7 +60,7 @@ export async function GET() {
   } catch (e) {
     return NextResponse.json({
       configured: true,
-      error: e instanceof Error ? e.message : "status fetch failed",
+      error: redactRpcError(e, "status fetch failed"),
       charges_enabled: false,
     });
   }

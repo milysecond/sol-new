@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { ReceiptData, ReceiptStatus, ReceiptType } from "@/lib/receipt";
 import { mainnetRpcEndpoints } from "@/lib/rpc-server";
+import { redactRpcError } from "@/lib/redact-error";
 
 const SYSTEM_PROGRAM = "11111111111111111111111111111111";
 const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
@@ -84,7 +85,7 @@ async function fetchParsedTransaction(
 
       return { tx: rpcData.result };
     } catch (e) {
-      lastError = e instanceof Error ? e.message : "RPC request failed";
+      lastError = redactRpcError(e, "RPC request failed");
       continue;
     }
   }

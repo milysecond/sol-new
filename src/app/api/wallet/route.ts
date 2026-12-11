@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { after } from "next/server";
 import { initDb, saveWallet, getWalletByPublicKey } from "@/lib/db";
 import { notifyEvent, requestIp } from "@/lib/notify";
+import { redactRpcError } from "@/lib/redact-error";
 
 const recentIPs = new Map<string, number[]>();
 const RATE_LIMIT = 10;
@@ -67,7 +68,7 @@ export async function POST(req: NextRequest) {
       },
       { req },
     );
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }
 

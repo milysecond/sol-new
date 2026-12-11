@@ -19,6 +19,7 @@ import {
   checkClientInstructions,
   feePayerOnlyPaysFees,
 } from "@/lib/sponsor-policy";
+import { redactRpcError } from "@/lib/redact-error";
 
 const FEE_PAYER_SECRET = process.env.SOL_FEE_PAYER_SECRET!;
 const RPC = mainnetRpcUrl();
@@ -191,6 +192,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: e.message }, { status: e.status });
     }
     console.error("swap/build exception:", e);
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }

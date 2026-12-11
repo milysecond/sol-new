@@ -10,6 +10,7 @@ import {
   resendConfigured,
   subscribeToMailingList,
 } from "@/lib/resend";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -146,7 +147,7 @@ export async function POST(request: NextRequest) {
     });
   } catch (e) {
     console.error("[subscribe]", e);
-    const msg = e instanceof Error ? e.message : "Subscribe failed";
+    const msg = redactRpcError(e, "Subscribe failed");
     // Resend duplicate email is still success for the user
     if (/already|exist/i.test(msg)) {
       return NextResponse.json({

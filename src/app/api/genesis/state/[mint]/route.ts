@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { NextResponse } from "next/server";
 import { mainnetRpcUrl } from "@/lib/rpc-server";
+import { redactRpcError } from "@/lib/redact-error";
 
 const MAINNET_RPC = mainnetRpcUrl();
 
@@ -87,6 +88,6 @@ export async function GET(_req: Request, { params }: { params: Promise<{ mint: s
     });
   } catch (e) {
     console.error("genesis/state error", e);
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }

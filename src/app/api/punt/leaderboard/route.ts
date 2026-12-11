@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { initDb, getPuntLeaderboard } from "@/lib/db";
 import { settleDuePicks } from "@/lib/punt-data";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +21,6 @@ export async function GET() {
       })),
     });
   } catch (e) {
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }

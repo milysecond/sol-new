@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { ed25519 } from "@noble/curves/ed25519";
 import bs58 from "bs58";
 import { initDb, saveProposal } from "@/lib/db";
+import { redactRpcError } from "@/lib/redact-error";
 
 const MAX_AGE_MS = 5 * 60 * 1000;
 
@@ -36,6 +37,6 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ ok: true, id });
   } catch (e) {
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }

@@ -6,6 +6,7 @@ import {
   transakEnv,
   type TransakAsset,
 } from "@/lib/transak";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -96,7 +97,7 @@ export async function POST(req: NextRequest) {
       wallet,
     });
   } catch (e) {
-    const msg = e instanceof Error ? e.message : "Could not create Transak widget";
+    const msg = redactRpcError(e, "Could not create Transak widget");
     console.error("[transak/widget]", msg);
     return NextResponse.json({ error: msg }, { status: 502 });
   }

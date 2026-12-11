@@ -31,6 +31,7 @@ import {
   verifyDepositTx,
   buildPrizeDepositInstructions,
 } from "@/lib/raffle-escrow";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -330,7 +331,7 @@ export async function POST(req: NextRequest) {
       amountRaw = uiToRaw(prizeAmountUi, decimals);
     } catch (e) {
       return NextResponse.json(
-        { error: e instanceof Error ? e.message : "Invalid amount" },
+        { error: redactRpcError(e, "Invalid amount") },
         { status: 400 },
       );
     }
@@ -476,7 +477,7 @@ export async function POST(req: NextRequest) {
     try {
       await registerRaffleEntry(raffle.id, wallet);
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = redactRpcError(e);
       if (/UNIQUE|unique/i.test(msg)) {
         return NextResponse.json({ ok: true, already: true });
       }
@@ -604,7 +605,7 @@ export async function POST(req: NextRequest) {
       });
     } catch (e) {
       return NextResponse.json(
-        { error: e instanceof Error ? e.message : "Draw failed" },
+        { error: redactRpcError(e, "Draw failed") },
         { status: 400 },
       );
     }

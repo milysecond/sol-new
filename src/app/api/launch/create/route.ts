@@ -7,6 +7,7 @@ import { notifyEvent } from "@/lib/notify";
 import { initDb, claimGroundKey } from "@/lib/db";
 
 import { mainnetRpcUrl } from "@/lib/rpc-server";
+import { redactRpcError } from "@/lib/redact-error";
 
 function heliusRpc() {
   return mainnetRpcUrl();
@@ -70,6 +71,6 @@ export async function POST(req: NextRequest) {
     });
   } catch (e: unknown) {
     console.error("launch/create error:", e);
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }

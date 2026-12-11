@@ -19,6 +19,7 @@ import {
 import { notifyEvent } from "@/lib/notify";
 
 import { mainnetRpcUrl, devnetRpcUrl } from "@/lib/rpc-server";
+import { redactRpcError } from "@/lib/redact-error";
 
 const TOKEN_METADATA_PROGRAM_ID = new PublicKey("metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s");
 
@@ -174,6 +175,6 @@ export async function POST(req: NextRequest) {
       title: 'NFT mint failed',
       fields: { error: String(e) },
     }, { req });
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { jupConfigured, jupPrices } from "@/lib/jup-portfolio";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const dynamic = "force-dynamic";
 
@@ -38,7 +39,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(
       {
         ok: false,
-        error: e instanceof Error ? e.message : String(e),
+        error: redactRpcError(e),
         prices: {},
       },
       { status: 502 }

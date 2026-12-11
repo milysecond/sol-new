@@ -4,6 +4,7 @@ import {
   sanctumSwapExecute,
   type SanctumSwapQuote,
 } from "@/lib/sanctum";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -34,7 +35,7 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     console.error("[api/lst/execute]", e);
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "Sanctum execute failed" },
+      { error: redactRpcError(e, "Sanctum execute failed") },
       { status: 502 },
     );
   }

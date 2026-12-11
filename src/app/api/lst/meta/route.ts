@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { formatApy, sanctumConfigured, sanctumGetLsts } from "@/lib/sanctum";
 import { SANCTUM_LSTS } from "@/lib/lsts";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -60,7 +61,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       configured: true,
       lsts: SANCTUM_LSTS,
-      error: e instanceof Error ? e.message : "meta failed",
+      error: redactRpcError(e, "meta failed"),
     });
   }
 }

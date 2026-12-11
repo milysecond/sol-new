@@ -5,6 +5,7 @@ import {
   moonpayConfigured,
   moonpayIsTest,
 } from "@/lib/moonpay";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -83,7 +84,7 @@ export async function POST(req: NextRequest) {
       wallet,
     });
   } catch (e) {
-    const msg = e instanceof Error ? e.message : "Could not create MoonPay URL";
+    const msg = redactRpcError(e, "Could not create MoonPay URL");
     console.error("[moonpay/widget]", msg);
     return NextResponse.json({ error: msg }, { status: 502 });
   }

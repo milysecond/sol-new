@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { redactRpcError } from "@/lib/redact-error";
 
 /**
  * Token search for watchlists — Jupiter Tokens V2 search.
@@ -126,7 +127,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(
       {
         results: [] as SearchHit[],
-        error: e instanceof Error ? e.message : String(e),
+        error: redactRpcError(e),
       },
       { status: 500 },
     );

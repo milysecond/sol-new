@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { mainnetRpcCall } from "@/lib/rpc-server";
+import { redactRpcError } from "@/lib/redact-error";
 
 const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const TOKEN_2022_PROGRAM = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
@@ -431,6 +432,6 @@ export async function GET(req: NextRequest) {
       { headers: { "Cache-Control": "public, s-maxage=15, stale-while-revalidate=60" } }
     );
   } catch (e) {
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }
