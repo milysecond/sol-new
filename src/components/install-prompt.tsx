@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import { Download, Share, Plus, X } from "lucide-react";
 
 const DISMISS_KEY = "sol.new.install-dismissed";
@@ -28,6 +29,9 @@ function isStandalone(): boolean {
 
 export function InstallPrompt() {
   const [show, setShow] = useState(false);
+  const pathname = usePathname();
+  // /create has a sticky Create button above the mobile nav; the prompt would cover it.
+  const hiddenHere = (pathname || "").startsWith("/create");
   const [ios, setIos] = useState(false);
   const [deferred, setDeferred] = useState<BeforeInstallPromptEvent | null>(null);
 
@@ -86,7 +90,7 @@ export function InstallPrompt() {
     }
   };
 
-  if (!show) return null;
+  if (!show || hiddenHere) return null;
 
   return (
     <div className="fixed left-3 right-3 bottom-24 sm:left-auto sm:right-6 sm:bottom-6 sm:max-w-sm z-[80]">
