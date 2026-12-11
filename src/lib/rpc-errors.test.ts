@@ -9,8 +9,8 @@ import { sanitizeErrorMessage, redactRpcError } from "./redact-error";
 import { parseTxSendBody, txSendRateRules, TX_SEND_MAX_B64 } from "./tx-send-input";
 import { mainnetRpcCall } from "./rpc-server";
 import { POST as txSend } from "../app/api/tx/send/route";
-// @ts-expect-error aliased to scripts/stubs/rate-limit-stub.ts by the runner
-import { stub } from "@/lib/rate-limit";
+// The runner aliases @/lib/rate-limit to this same stub (no DB in tests).
+import { stub } from "../../scripts/stubs/rate-limit-stub";
 
 const KEY = "0123abcd-4567-89ef-0123-456789abcdef";
 const URLS = [
