@@ -16,12 +16,15 @@ export function CreateCta({
   label = "Create",
   hint = "Make a token in seconds — free, no code.",
   showHint = true,
+  fullWidth = false,
 }: {
   variant?: "hero" | "app";
   className?: string;
   label?: string;
   hint?: string;
   showHint?: boolean;
+  /** Always full width (also on desktop), e.g. inside narrow onboarding columns. */
+  fullWidth?: boolean;
 }) {
   const btn =
     variant === "hero"
@@ -35,7 +38,7 @@ export function CreateCta({
       <Link
         href="/create"
         data-primary-cta="create"
-        className={`group inline-flex items-center justify-center gap-2 rounded-full font-bold transition-colors min-h-[56px] w-full sm:w-auto ${btn}`}
+        className={`group inline-flex items-center justify-center gap-2 rounded-full font-bold transition-colors min-h-[56px] w-full ${fullWidth ? "" : "sm:w-auto"} ${btn}`}
       >
         <Sparkles className="w-5 h-5" aria-hidden />
         {label}
