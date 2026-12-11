@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Copy, ExternalLink, Droplets } from "lucide-react";
 import { Connection, Transaction } from "@solana/web3.js";
 import { Navbar } from "@/components/navbar";
@@ -137,31 +137,74 @@ export default function PoolPage() {
     };
   }, [publicKey, rpc, network, balance]);
 
-  const loadInfo = useCallback(async () => {
-    if (!mint) {
-      setInfo(null);
-      return;
-    }
-    setLoadingInfo(true);
-    setInfoErr(null);
-    try {
-      const q = new URLSearchParams({ mint });
-      if (publicKey) q.set("owner", publicKey);
-      const res = await fetch(`/api/pool/info?${q}`, { cache: "no-store" });
-      const j = (await res.json().catch(() => ({}))) as Info | { ok: false; error?: string };
-      if (!res.ok || !j.ok) throw new Error((j as { error?: string }).error || "Could not load token");
-      setInfo(j);
-    } catch (e) {
-      setInfo(null);
-      setInfoErr(e instanceof Error ? e.message : "Could not load token");
-    } finally {
-      setLoadingInfo(false);
-    }
-  }, [mint, publicKey]);
+  // `background` refreshes keep the current info on screen (no "Loading…" flash)
+  // and ask the API for fresh balances (bypass its 15s cache).
+  const infoSeq = useRef(0);
+  const loadInfo = useCallback(
+    async (opts?: { background?: boolean }) => {
+      const background = !!opts?.background;
+      if (!mint) {
+        setInfo(null);
+        return;
+      }
+      const seq = ++infoSeq.current;
+      if (!background) {
+        setLoadingInfo(true);
+        setInfoErr(null);
+      }
+      try {
+        const q = new URLSearchParams({ mint });
+        if (publicKey) q.set("owner", publicKey);
+        if (background) q.set("fresh", "1");
+        const res = await fetch(`/api/pool/info?${q}`, { cache: "no-store" });
+        const j = (await res.json().catch(() => ({}))) as Info | { ok: false; error?: string };
+        if (seq !== infoSeq.current) return; // a newer load started
+        if (!res.ok || !j.ok) throw new Error((j as { error?: string }).error || "Could not load token");
+        setInfo(j);
+        if (background) setInfoErr(null);
+      } catch (e) {
+        if (seq !== infoSeq.current || background) return; // keep last good balances on a background error
+        setInfo(null);
+        setInfoErr(e instanceof Error ? e.message : "Could not load token");
+      } finally {
+        if (!background && seq === infoSeq.current) setLoadingInfo(false);
+      }
+    },
+    [mint, publicKey],
+  );
 
   useEffect(() => {
     void loadInfo();
   }, [loadInfo]);
+
+  // Wallet balances shown here ("you hold", "Balance:", % chips, balance checks)
+  // come from /api/pool/info, not the shared wallet context. Refresh them the same
+  // way the rest of the app refreshes: every 15s (the context poll interval), when
+  // the tab regains focus / becomes visible, and after a pool transaction.
+  const [tokenTick, setTokenTick] = useState(0);
+  const refreshPoolBalances = useCallback(() => {
+    void refreshBalance();
+    void loadInfo({ background: true });
+    setTokenTick((t) => t + 1);
+  }, [refreshBalance, loadInfo]);
+
+  useEffect(() => {
+    if (!publicKey || !mint) return;
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") refreshPoolBalances();
+    }, 15000);
+    const onFocus = () => refreshPoolBalances();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refreshPoolBalances();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [publicKey, mint, refreshPoolBalances]);
 
   const onMintInput = (v: string) => {
     const t = v.trim();
@@ -284,7 +327,7 @@ export default function PoolPage() {
 
       setDone({ pool: built.pool, signature, mint: info.mint, symbol: (info.symbol || "").toUpperCase(), quote, lock });
       setStatus("done");
-      void refreshBalance();
+      refreshPoolBalances();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setError(/cancel|notallowed|denied|reject/i.test(msg) ? "Cancelled. Nothing was created." : friendlyError(e, msg));
