@@ -12,6 +12,7 @@ import { PushPrompt } from "@/components/push-prompt";
 import { SiteFooter } from "@/components/site-footer";
 import { WalletBrowserTitle } from "@/components/wallet-browser-title";
 import { RouteTransition } from "@/components/route-transition";
+import { BackNav } from "@/components/back-nav";
 import { DeepLinkGuard } from "@/components/deep-link-guard";
 import { LegacyWalletNotice } from "@/components/legacy-wallet-notice";
 import { WalletPageGaGuard } from "@/components/wallet-page-ga-guard";
@@ -147,7 +148,9 @@ export default function RootLayout({
                 <div className="min-h-screen flex flex-col overflow-x-hidden">
                   <LegacyWalletNotice />
                   <div className="flex-1 flex flex-col min-h-0">
-                    <RouteTransition>{children}</RouteTransition>
+                    <BackNav>
+                      <RouteTransition>{children}</RouteTransition>
+                    </BackNav>
                   </div>
                   <SiteFooter />
                 </div>

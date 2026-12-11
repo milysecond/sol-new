@@ -13,6 +13,7 @@ import { Spinner } from "@/components/spinner";
 import { WelcomeProvider } from "@/components/welcome-message";
 import { StatsBar } from "@/components/stats-bar";
 import { HomeIconGrid } from "@/components/home-icon-grid";
+import { CreateCta } from "@/components/create-cta";
 
 function SplashScreen({ onDone }: { onDone: () => void }) {
   const [fadeOut, setFadeOut] = useState(false);
@@ -77,9 +78,9 @@ function GetStarted({
     <div className="mt-3 flex flex-col items-center gap-2 w-full max-w-xs mx-auto">
       <Link
         href="/onboard"
-        className="w-full bg-purple-500 hover:bg-purple-400 text-white font-semibold rounded-xl px-4 py-3.5 transition text-base text-center"
+        className="w-full border border-black/10 dark:border-white/15 text-gray-700 dark:text-white/80 hover:bg-black/5 dark:hover:bg-white/10 font-medium rounded-xl px-4 py-3 transition text-sm text-center"
       >
-        Get started
+        Set up a wallet
       </Link>
       <p className="text-[11px] text-gray-500 dark:text-white/40 text-center px-1 flex items-center gap-1 justify-center">
         <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>
@@ -319,6 +320,7 @@ export default function Home() {
             <p className="text-gray-500 dark:text-white/50 text-sm lg:text-base">
               <span className="md:hidden">Create anything on Solana. </span>Instant and low fees.
             </p>
+            <CreateCta variant="app" className="items-center pt-1" />
             <StatsBar />
             {!publicKey && (
               <GetStarted recover={recover} loading={loading} />

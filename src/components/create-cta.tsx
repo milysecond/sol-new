@@ -1,0 +1,47 @@
+"use client";
+
+import Link from "next/link";
+import { ArrowRight, Sparkles } from "lucide-react";
+
+/**
+ * The one primary call-to-action on the sol.new home screens: Create.
+ * Everything else next to it should be visually secondary.
+ *
+ * - `hero`: for the dark marketing splash (white pill).
+ * - `app`: for the light/dark app home (violet pill, full width on mobile).
+ */
+export function CreateCta({
+  variant = "app",
+  className = "",
+  label = "Create",
+  hint = "Make a token in seconds — free, no code.",
+  showHint = true,
+}: {
+  variant?: "hero" | "app";
+  className?: string;
+  label?: string;
+  hint?: string;
+  showHint?: boolean;
+}) {
+  const btn =
+    variant === "hero"
+      ? "bg-white text-black hover:bg-white/90 px-9 py-4 text-lg"
+      : "bg-purple-500 hover:bg-purple-400 text-white px-8 py-4 text-lg shadow-lg shadow-purple-500/25";
+  const hintCls =
+    variant === "hero" ? "text-white/45" : "text-gray-500 dark:text-white/45";
+
+  return (
+    <div className={`flex flex-col gap-2 ${className}`.trim()}>
+      <Link
+        href="/create"
+        data-primary-cta="create"
+        className={`group inline-flex items-center justify-center gap-2 rounded-full font-bold transition-colors min-h-[56px] w-full sm:w-auto ${btn}`}
+      >
+        <Sparkles className="w-5 h-5" aria-hidden />
+        {label}
+        <ArrowRight className="w-5 h-5 group-hover:translate-x-0.5 transition-transform" aria-hidden />
+      </Link>
+      {showHint && <p className={`text-xs ${hintCls}`}>{hint}</p>}
+    </div>
+  );
+}
