@@ -21,6 +21,7 @@ import { IrysBalanceError, isIrysGatewayUrl, uploadToIrys } from "@/lib/create-t
 import { MintLimitError, attachMintTx, releaseMint, reserveMint } from "@/lib/create-token/limits";
 import { buildCreateTokenInstructions, buildMetadataJson, validateCreateInput } from "@/lib/create-token/token";
 import { alertOncePerHour } from "@/lib/create-token/alerts";
+import { VanityUnavailableError, releaseVanity, reserveVanity } from "@/lib/create-token/vanity";
 
 /** Simulated dev-wallet spend is ~0.0133 SOL; refuse anything above this. */
 const MAX_DEV_SPEND_LAMPORTS = 20_000_000;
@@ -104,7 +105,19 @@ export async function POST(req: NextRequest) {
       throw new UserFacing("Metadata upload failed. Try again.");
     }
 
-    const mint = Keypair.generate();
+    // Optional pre-ground vanity mint: atomically reserved for this build.
+    let mint: Keypair;
+    const vanityMint = typeof body.vanityMint === "string" ? body.vanityMint.trim() : "";
+    if (vanityMint) {
+      try {
+        mint = await reserveVanity(vanityMint, reservation);
+      } catch (e) {
+        if (e instanceof VanityUnavailableError) throw new UserFacing(e.message);
+        throw e;
+      }
+    } else {
+      mint = Keypair.generate();
+    }
     const [mintRent, latest] = await Promise.all([
       conn.getMinimumBalanceForRentExemption(MINT_SIZE),
       conn.getLatestBlockhash("confirmed"),
@@ -169,8 +182,10 @@ export async function POST(req: NextRequest) {
       blockhash: latest.blockhash,
       lastValidBlockHeight: latest.lastValidBlockHeight,
       sponsoredLamports: spend,
+      vanity: Boolean(vanityMint),
     });
   } catch (e) {
+    await releaseVanity(reservation);
     await releaseMint(reservation);
     return fail(e instanceof UserFacing ? e.message : "Could not prepare this token. Try again.", 502);
   }

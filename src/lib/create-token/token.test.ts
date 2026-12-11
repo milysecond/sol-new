@@ -151,3 +151,40 @@ test("mainnet simulation (CREATE_SIM=1)", { skip: process.env.CREATE_SIM !== "1"
     console.log(`  flags=${JSON.stringify(flags)} payer cost=${(pre - post) / 1e9} SOL, CU=${sim.value.unitsConsumed}, txBytes=${vtx.serialize().length}`);
   }
 });
+
+test("vanity: reservation lifecycle in sqlite (node:sqlite)", async (t) => {
+  let DatabaseSync: typeof import("node:sqlite").DatabaseSync;
+  try {
+    ({ DatabaseSync } = await import("node:sqlite"));
+  } catch {
+    t.skip("node:sqlite unavailable");
+    return;
+  }
+  const d = new DatabaseSync(":memory:");
+  d.exec(`CREATE TABLE ground_keys (id INTEGER PRIMARY KEY AUTOINCREMENT, public_key TEXT UNIQUE NOT NULL, secret_key TEXT NOT NULL, prefix TEXT NOT NULL, consumed INTEGER DEFAULT 0, consumed_by TEXT, reserved_at INTEGER);
+    CREATE TABLE create_mints (id TEXT PRIMARY KEY, wallet TEXT NOT NULL, ip_hash TEXT NOT NULL, mint TEXT, signature TEXT, status TEXT NOT NULL DEFAULT 'pending', created_at INTEGER NOT NULL);
+    INSERT INTO ground_keys (public_key, secret_key, prefix) VALUES ('NEWaaa', 's', 'NEW'), ('NEWbbb', 's', 'NEW'), ('NEWccc', 's', 'NEW');`);
+  const now = Math.floor(Date.now() / 1000);
+  // atomic reserve: second claim of same key gets nothing
+  const claim = (pk: string, rid: string) =>
+    d.prepare(`UPDATE ground_keys SET consumed = 1, consumed_by = ?, reserved_at = ? WHERE public_key = ? AND consumed = 0 RETURNING public_key`).all(`create:${rid}`, now, pk);
+  assert.equal(claim("NEWaaa", "r1").length, 1);
+  assert.equal(claim("NEWaaa", "r2").length, 0);
+  assert.equal(claim("NEWbbb", "r3").length, 1);
+  // launch flows' claim can't take reserved keys
+  const launch = d.prepare(`UPDATE ground_keys SET consumed = 1, consumed_by = 'pending' WHERE id = (SELECT id FROM ground_keys WHERE prefix = ? AND consumed = 0 LIMIT 1) RETURNING public_key`).all("NEW");
+  assert.equal(launch[0]!.public_key, "NEWccc");
+  d.exec(`INSERT INTO create_mints VALUES ('r1', 'WalletA', 'ip', 'NEWaaa', 'sig', 'landed', ${now - 400}), ('r3', 'WalletB', 'ip', 'NEWbbb', 'sig', 'expired', ${now - 400});`);
+  const R = "create:";
+  d.prepare(`UPDATE ground_keys SET consumed_by = ? || COALESCE((SELECT wallet FROM create_mints m WHERE m.id = substr(ground_keys.consumed_by, ?)), 'unknown'), reserved_at = NULL
+      WHERE consumed = 1 AND consumed_by LIKE ? AND EXISTS (SELECT 1 FROM create_mints m WHERE m.id = substr(ground_keys.consumed_by, ?) AND m.status = 'landed')`).run("create-used:", R.length + 1, `${R}%`, R.length + 1);
+  d.prepare(`UPDATE ground_keys SET consumed = 0, consumed_by = NULL, reserved_at = NULL WHERE consumed = 1 AND consumed_by LIKE ?
+      AND (EXISTS (SELECT 1 FROM create_mints m WHERE m.id = substr(ground_keys.consumed_by, ?) AND m.status IN ('expired', 'failed'))
+        OR ((reserved_at IS NULL OR reserved_at <= ?) AND NOT EXISTS (SELECT 1 FROM create_mints m WHERE m.id = substr(ground_keys.consumed_by, ?) AND m.status IN ('pending', 'landed'))))`).run(`${R}%`, R.length + 1, now - 180, R.length + 1);
+  const rows = d.prepare("SELECT public_key, consumed, consumed_by FROM ground_keys ORDER BY id").all();
+  assert.deepEqual(rows.map((r) => [r.public_key, r.consumed, r.consumed_by]), [
+    ["NEWaaa", 1, "create-used:WalletA"],
+    ["NEWbbb", 0, null],
+    ["NEWccc", 1, "pending"],
+  ]);
+});

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { Check, ChevronDown, Copy, ExternalLink, ImagePlus, Plus, Sparkles } from "lucide-react";
+import { Check, ChevronDown, Copy, ExternalLink, ImagePlus, Plus, Sparkles, X } from "lucide-react";
 import { Connection, Transaction } from "@solana/web3.js";
 import { Navbar } from "@/components/navbar";
 import { PageTransition } from "@/components/page-transition";
@@ -38,6 +38,8 @@ function shortSupply(s: string): string {
   }
   return formatSupply(n);
 }
+
+const shortAddr = (a: string) => `${a.slice(0, 10)}…${a.slice(-6)}`;
 
 const IMAGE_MAX_BYTES = 96 * 1024;
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
@@ -161,6 +163,12 @@ export default function CreateTokenPage() {
   const [supply, setSupply] = useState(formatSupply(DEFAULT_SUPPLY));
   const [decimals, setDecimals] = useState(DEFAULT_DECIMALS);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [vanityMint, setVanityMint] = useState<string | null>(null);
+  const [vanityOpen, setVanityOpen] = useState(false);
+  const [vanityList, setVanityList] = useState<string[]>([]);
+  const [vanityCount, setVanityCount] = useState<number | null>(null);
+  const [vanityQuery, setVanityQuery] = useState("");
+  const [vanityLoading, setVanityLoading] = useState(false);
   const [website, setWebsite] = useState("");
   const [twitter, setTwitter] = useState("");
   const [telegram, setTelegram] = useState("");
@@ -195,6 +203,32 @@ export default function CreateTokenPage() {
   const canSubmit =
     !busy && nameBytes > 0 && nameBytes <= NAME_MAX_BYTES && symbolBytes > 0 && symbolBytes <= SYMBOL_MAX_BYTES && supplyOk && !!imageFile;
 
+  const loadVanity = useCallback(async (q: string) => {
+    setVanityLoading(true);
+    try {
+      const res = await fetch(`/api/create/vanity?limit=30${q ? `&q=${encodeURIComponent(q)}` : ""}`, { cache: "no-store" });
+      const j = (await res.json()) as { ok?: boolean; available?: number; addresses?: string[] };
+      if (j.ok) {
+        setVanityList(j.addresses || []);
+        setVanityCount(j.available ?? 0);
+      }
+    } catch {
+      /* picker just shows nothing */
+    } finally {
+      setVanityLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadVanity("");
+  }, [loadVanity]);
+
+  useEffect(() => {
+    if (!vanityOpen) return;
+    const t = setTimeout(() => void loadVanity(vanityQuery.trim()), 250);
+    return () => clearTimeout(t);
+  }, [vanityQuery, vanityOpen, loadVanity]);
+
   const reset = () => {
     setName("");
     setSymbol("");
@@ -210,7 +244,10 @@ export default function CreateTokenPage() {
     setRevokeMint(false);
     setRevokeFreeze(true);
     setLockMetadata(false);
+    setVanityMint(null);
+    setVanityQuery("");
     setDone(null);
+    void loadVanity("");
     setError(null);
     setStatus("idle");
   };
@@ -263,6 +300,7 @@ export default function CreateTokenPage() {
           revokeMint,
           revokeFreeze,
           lockMetadata,
+          vanityMint: vanityMint || undefined,
         }),
       });
       const built = (await res.json().catch(() => ({}))) as {
@@ -330,6 +368,10 @@ export default function CreateTokenPage() {
       void refreshBalance();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
+      if (/just taken/i.test(msg)) {
+        setVanityMint(null);
+        void loadVanity("");
+      }
       setError(/cancel|notallowed|denied|reject/i.test(msg) ? "Cancelled. Nothing was created." : friendlyError(e, msg));
       setStatus("error");
     }
@@ -485,6 +527,31 @@ export default function CreateTokenPage() {
               <textarea id="ct-desc" rows={2} maxLength={1000} className={`${input} resize-none`} placeholder="What's it for?" value={description} onChange={(e) => setDescription(e.target.value)} disabled={busy} />
             </div>
 
+            {(vanityCount === null || vanityCount > 0 || vanityMint) && (
+              <button
+                type="button"
+                onClick={() => setVanityOpen(true)}
+                disabled={busy}
+                data-testid="vanity-row"
+                className="w-full flex items-center gap-2 rounded-2xl border border-black/10 dark:border-white/10 px-4 py-2.5 text-left disabled:opacity-50"
+              >
+                <span className="text-sm text-gray-600 dark:text-white/60 shrink-0">Token address</span>
+                <span className="flex-1 min-w-0 text-right text-sm font-mono truncate" data-testid="vanity-value">
+                  {vanityMint ? (
+                    <>
+                      <span className="font-bold text-orange-500">{vanityMint.slice(0, 3)}</span>
+                      {shortAddr(vanityMint).slice(3)}
+                    </>
+                  ) : (
+                    <span className="font-sans text-gray-500 dark:text-white/50">
+                      Random{vanityCount ? ` · ${vanityCount.toLocaleString()} NEW… available` : ""}
+                    </span>
+                  )}
+                </span>
+                <span className="text-xs font-semibold text-orange-500 shrink-0">{vanityMint ? "Change" : "Pick"}</span>
+              </button>
+            )}
+
             <div className="rounded-2xl border border-black/10 dark:border-white/10" data-testid="advanced">
               <button
                 type="button"
@@ -615,6 +682,72 @@ export default function CreateTokenPage() {
           </div>
         </PageTransition>
       </main>
+
+      {vanityOpen && (
+        <div className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center" role="dialog" aria-modal="true" aria-label="Choose token address">
+          <button type="button" aria-label="Close" className="absolute inset-0 bg-black/50" onClick={() => setVanityOpen(false)} />
+          <div
+            data-testid="vanity-sheet"
+            className="relative w-full sm:max-w-md bg-white dark:bg-black border border-black/10 dark:border-white/10 rounded-t-2xl sm:rounded-2xl pb-[calc(1rem+env(safe-area-inset-bottom))] max-h-[min(80dvh,640px)] flex flex-col"
+          >
+            <div className="flex items-center justify-between px-4 pt-4 pb-2">
+              <div>
+                <p className="font-semibold">Token address</p>
+                <p className="text-xs text-gray-500 dark:text-white/45">
+                  Pre-made addresses starting with NEW{vanityCount !== null ? ` · ${vanityCount.toLocaleString()} available` : ""}
+                </p>
+              </div>
+              <button type="button" onClick={() => setVanityOpen(false)} aria-label="Close" className="p-2 text-gray-400">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="px-4 pb-2">
+              <input
+                className={input}
+                placeholder="Search, e.g. NEWa or pump"
+                value={vanityQuery}
+                onChange={(e) => setVanityQuery(e.target.value)}
+                autoCapitalize="none"
+                autoCorrect="off"
+                data-testid="vanity-search"
+              />
+            </div>
+            <div className="overflow-y-auto overscroll-contain px-2 pb-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setVanityMint(null);
+                  setVanityOpen(false);
+                }}
+                className={`w-full flex items-center justify-between px-3 py-3 rounded-xl text-sm ${!vanityMint ? "bg-orange-500/10" : ""}`}
+              >
+                <span>Random address</span>
+                {!vanityMint && <Check size={16} className="text-orange-500" />}
+              </button>
+              {vanityLoading && !vanityList.length && <p className="px-3 py-3 text-sm text-gray-400">Loading…</p>}
+              {!vanityLoading && !vanityList.length && <p className="px-3 py-3 text-sm text-gray-400">No matching addresses.</p>}
+              {vanityList.map((a) => (
+                <button
+                  key={a}
+                  type="button"
+                  data-testid="vanity-option"
+                  onClick={() => {
+                    setVanityMint(a);
+                    setVanityOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between gap-2 px-3 py-3 rounded-xl text-sm font-mono ${vanityMint === a ? "bg-orange-500/10" : ""}`}
+                >
+                  <span className="truncate">
+                    <span className="font-bold text-orange-500">{a.slice(0, 3)}</span>
+                    {a.slice(3)}
+                  </span>
+                  {vanityMint === a && <Check size={16} className="text-orange-500 shrink-0" />}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       <div
         data-testid="create-sticky"

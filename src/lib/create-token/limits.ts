@@ -89,6 +89,9 @@ async function resolvePending(conn: Connection, nowSec: number): Promise<void> {
     });
   }
   if (updates.length) await db.batch(updates, "write");
+  // Settle vanity reservations tied to these builds (landed → used, else released).
+  const { reconcileVanity } = await import("@/lib/create-token/vanity");
+  await reconcileVanity().catch(() => {});
 }
 
 /**
