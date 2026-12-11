@@ -180,6 +180,17 @@ export const BLOCKED_SUFFIXES = [
   "pump", "bonk", "moon", "bags", "boop", "jup", "ray", "fun", "met", "wen", "cook", "daos", "believe", "anon", "time", "dub", "pumpswap", "heaven", "sugar",
 ] as const;
 
+/**
+ * Vanity styles Sal removed from /create (11 Dec 2026): never listed and never
+ * claimable, matched case-insensitively against the pool id (CLAW, MOLT, rks, …).
+ */
+export const REMOVED_VANITY_STYLES = ["rks", "claw", "molt", "geig", "kora"] as const;
+
+export function isRemovedVanityStyle(id: string): boolean {
+  const k = id.trim().toLowerCase();
+  return (REMOVED_VANITY_STYLES as readonly string[]).includes(k);
+}
+
 export function hasBlockedSuffix(address: string): boolean {
   const a = address.toLowerCase();
   return BLOCKED_SUFFIXES.some((s) => a.endsWith(s));
@@ -281,7 +292,7 @@ export async function listCategories(): Promise<VanityCategory[]> {
   await reconcileClaims().catch(() => {});
   const claimed = await claimedByPool().catch(() => new Map<string, number>());
   const out = await Promise.all(
-    VANITY_POOLS.map(async (p) => ({
+    VANITY_POOLS.filter((p) => !isRemovedVanityStyle(p.id)).map(async (p) => ({
       id: p.id,
       label: p.label,
       kind: p.kind,
@@ -302,7 +313,9 @@ export async function reserveCategoryVanity(
   isUsedOnChain: (pk: string) => Promise<boolean>,
 ): Promise<Keypair> {
   const p = VANITY_POOLS.find((x) => x.id === category);
-  if (!p) throw new VanityUnavailableError("That address style isn't available. Pick another one.");
+  if (!p || isRemovedVanityStyle(p.id) || isRemovedVanityStyle(category)) {
+    throw new VanityUnavailableError("That address style isn't available. Pick another one.");
+  }
   await ensure();
   await reconcileVanity();
   const now = Math.floor(Date.now() / 1000);
