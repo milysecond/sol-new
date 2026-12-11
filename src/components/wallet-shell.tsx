@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useWallet } from "@/lib/wallet-context";
 import { Navbar } from "@/components/navbar";
+import { CreateCta } from "@/components/create-cta";
 import { ConnectGate } from "@/components/connect-gate";
 import { Spinner } from "@/components/spinner";
 import { FaucetFooter } from "@/components/faucet-footer";
@@ -69,6 +70,11 @@ export function WalletShell({ children }: { children: React.ReactNode }) {
     <div className="min-h-screen bg-white dark:bg-black text-gray-900 dark:text-white flex flex-col pb-20 sm:pb-0">
       <Navbar />
       <main className="flex-1 w-full min-w-0 pb-4 sm:pb-8">
+        {pathname === "/wallet/get" && (
+          <div className="mx-auto w-full max-w-2xl px-3 sm:px-6 pt-3 sm:pt-6">
+            <CreateCta variant="app" fullWidth />
+          </div>
+        )}
         <ConnectGate action="view your wallet">
           <div className="mx-auto w-full max-w-2xl px-3 sm:px-6 py-3 sm:py-6 space-y-2.5 sm:space-y-3">
             <div className="sticky top-0 z-20 flex items-center justify-between gap-2 bg-white/95 dark:bg-black/95 backdrop-blur border border-black/10 dark:border-white/10 rounded-xl px-3 py-2.5 sm:px-4 sm:py-3">

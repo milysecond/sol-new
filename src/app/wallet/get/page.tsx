@@ -210,7 +210,7 @@ export default function WalletGetPage() {
               {network === "mainnet" && (
                 <Link
                   href="/get"
-                  className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl px-4 py-3 transition cursor-pointer flex items-center justify-center gap-1.5 min-h-[48px]"
+                  className="w-full border border-black/10 dark:border-white/15 text-gray-700 dark:text-white/80 hover:bg-black/5 dark:hover:bg-white/10 font-medium rounded-xl px-4 py-3 transition cursor-pointer flex items-center justify-center gap-1.5 min-h-[48px]"
                 >
                   <DollarSign size={14} /> Get funds / credits
                 </Link>

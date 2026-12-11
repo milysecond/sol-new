@@ -16,6 +16,7 @@ import {
   LayoutGrid,
 } from "lucide-react";
 import { Navbar } from "@/components/navbar";
+import { CreateCta } from "@/components/create-cta";
 import { Spinner } from "@/components/spinner";
 import { useWallet } from "@/lib/wallet-context";
 import { friendlyError } from "@/lib/friendly-errors";
@@ -267,12 +268,13 @@ export default function OnboardPage() {
                 </li>
               ))}
             </ul>
+            <CreateCta variant="app" fullWidth className="items-center" />
             <button
               type="button"
               onClick={() => setStep(1)}
-              className="w-full min-h-[52px] rounded-2xl bg-violet-600 hover:bg-violet-500 text-white font-semibold flex items-center justify-center gap-2"
+              className="w-full min-h-[48px] rounded-2xl border border-black/10 dark:border-white/15 text-gray-700 dark:text-white/80 hover:bg-black/5 dark:hover:bg-white/10 font-medium flex items-center justify-center gap-2"
             >
-              Continue <ArrowRight className="w-4 h-4" />
+              Set up my wallet <ArrowRight className="w-4 h-4" />
             </button>
             <p className="text-[11px] text-gray-400">
               Already set up?{" "}
@@ -289,6 +291,7 @@ export default function OnboardPage() {
 
         {step === 1 && (
           <div className="space-y-6">
+            <CreateCta variant="app" fullWidth className="items-center" />
             <div className="text-center space-y-2">
               <h1 className="text-2xl font-bold tracking-tight">
                 What do you want first?
@@ -332,6 +335,7 @@ export default function OnboardPage() {
 
         {step === 2 && (
           <div className="space-y-6 text-center">
+            <CreateCta variant="app" fullWidth className="items-center" hint="Make a token in seconds — your wallet is created when you need it." />
             <div className="flex justify-center py-2">
               {busy ? (
                 <Spinner size={64} state="composing" label="Creating wallet" />
@@ -371,7 +375,7 @@ export default function OnboardPage() {
                   markOnboardDone();
                   setStep(3);
                 }}
-                className="w-full min-h-[52px] rounded-2xl bg-violet-600 hover:bg-violet-500 text-white font-semibold"
+                className="w-full min-h-[48px] rounded-2xl border border-black/10 dark:border-white/15 text-gray-700 dark:text-white/80 hover:bg-black/5 dark:hover:bg-white/10 font-medium"
               >
                 See what&apos;s next
               </button>
@@ -386,7 +390,7 @@ export default function OnboardPage() {
                       onClick={() => void unlockExisting()}
                       disabled={busy}
                       className={wallets.length > 0
-                        ? "w-full min-h-[52px] rounded-2xl bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white font-semibold flex items-center justify-center gap-2"
+                        ? "w-full min-h-[52px] rounded-2xl border border-violet-500/40 text-violet-700 dark:text-violet-300 font-semibold disabled:opacity-50 flex items-center justify-center gap-2"
                         : "w-full min-h-[52px] rounded-2xl border border-violet-500/40 text-violet-700 dark:text-violet-300 font-semibold disabled:opacity-50"}
                     >
                       {busy && <Spinner size={20} state="composing" />}
@@ -400,7 +404,7 @@ export default function OnboardPage() {
                       disabled={busy || previewHost}
                       className={wallets.length > 0
                         ? "w-full min-h-[52px] rounded-2xl border border-violet-500/40 text-violet-700 dark:text-violet-300 font-semibold disabled:opacity-50"
-                        : "w-full min-h-[52px] rounded-2xl bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white font-semibold flex items-center justify-center gap-2"}
+                        : "w-full min-h-[52px] rounded-2xl border border-violet-500/40 text-violet-700 dark:text-violet-300 font-semibold disabled:opacity-50 flex items-center justify-center gap-2"}
                     >
                       Create a new wallet
                     </button>
@@ -437,6 +441,7 @@ export default function OnboardPage() {
 
         {step === 3 && (
           <div className="space-y-6 text-center">
+            <CreateCta variant="app" fullWidth className="items-center" />
             <div className="flex justify-center">
               <div className="w-16 h-16 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
                 <Check className="w-8 h-8" />
@@ -499,7 +504,7 @@ export default function OnboardPage() {
                 <button
                   type="button"
                   onClick={() => finish()}
-                  className="w-full min-h-[52px] rounded-2xl bg-violet-600 hover:bg-violet-500 text-white font-semibold flex items-center justify-center gap-2"
+                  className="w-full min-h-[48px] rounded-2xl border border-black/10 dark:border-white/15 text-gray-700 dark:text-white/80 hover:bg-black/5 dark:hover:bg-white/10 font-medium flex items-center justify-center gap-2"
                 >
                   {goalMeta.cta} <ArrowRight className="w-4 h-4" />
                 </button>
