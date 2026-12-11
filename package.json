@@ -13,6 +13,7 @@
     "test:create": "node scripts/test-create-token.mjs",
     "test:manage": "node scripts/test-manage-token.mjs",
     "test:pool": "node scripts/test-pool.mjs",
+    "test:strangers": "node scripts/test-strangers.mjs",
     "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
     "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
     "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",

@@ -12,8 +12,8 @@ export function PushPrompt({ wallet }: { wallet?: string }) {
   const [show, setShow] = useState(false);
   const [loading, setLoading] = useState(false);
   const pathname = usePathname();
-  // /create, /manage and /pool have action buttons above the mobile nav; the prompt would cover them.
-  const hiddenHere = /^\/(create|manage|pool)(\/|$)/.test(pathname || "");
+  // /create, /manage, /pool and /strangers have action buttons above the mobile nav; the prompt would cover them.
+  const hiddenHere = /^\/(create|manage|pool|strangers)(\/|$)/.test(pathname || "");
 
   useEffect(() => {
     const p = getPushPermission();
