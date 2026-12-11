@@ -182,9 +182,10 @@ export async function POST(req: NextRequest) {
       const raw = parseUiAmount(String(body.amount ?? ""), state.decimals);
       if (raw === null) throw new UserFacing(`Enter an amount above 0 with at most ${state.decimals} decimals`);
       if (raw > mintHeadroom(BigInt(state.supply))) throw new UserFacing("That would push supply past the u64 maximum");
-      const recipient = body.recipient ? parseAddress(body.recipient, true) : owner;
-      if (!recipient) throw new UserFacing("Recipient must be a Solana wallet address");
-      const ata = getAssociatedTokenAddressSync(mint, recipient, false, programId);
+      // Off-curve recipients (Squads vaults, PDAs) may receive minted tokens.
+      const recipient = body.recipient ? parseAddress(body.recipient) : owner;
+      if (!recipient) throw new UserFacing("Recipient must be a valid Solana address");
+      const ata = getAssociatedTokenAddressSync(mint, recipient, true, programId);
       const ataInfo = await conn.getAccountInfo(ata, "confirmed").catch(() => {
         throw new UserFacing("Network busy — try again in a moment", 503);
       });

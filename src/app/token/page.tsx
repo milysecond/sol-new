@@ -1,4 +1,5 @@
 "use client";
+import { cleanSolanaAddress } from "@/lib/solana-address";
 import { Coins, Rocket, Info, X, ArrowLeft, Users, Vote, Dog, Sparkles } from "lucide-react";
 import { AnimatedIcon } from "@/components/animated-icon";
 import { PageTransition } from "@/components/page-transition";
@@ -1302,7 +1303,7 @@ function MetadaoForm({ onBack }: { onBack: () => void }) {
               type="text"
               placeholder="Paste mint address (e.g. So11…)"
               value={mintAddress}
-              onChange={(e) => setMintAddress(e.target.value.trim())}
+              onChange={(e) => setMintAddress(cleanSolanaAddress(e.target.value))}
               className="w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-4 py-3.5 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:border-green-400/50 transition font-mono text-sm"
             />
           </div>

@@ -15,6 +15,7 @@ const PrivateSendSheet = dynamic(
   { ssr: false },
 );
 import { SlideToSend } from "@/components/slide-to-send";
+import { cleanSolanaAddress } from "@/lib/solana-address";
 import { resolveRecipient, looksLikeDomain, NAME_PLACEHOLDER } from "@/lib/resolve-name";
 import {
   Connection,
@@ -164,7 +165,7 @@ export default function SendPage() {
   }, []);
 
   const handleRecipientChange = (value: string, isPaste = false) => {
-    const raw = isPaste ? value.trim() : value;
+    const raw = cleanSolanaAddress(value);
     setRecipient(raw);
     setError(null);
     setResolved(null);

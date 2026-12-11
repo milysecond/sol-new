@@ -9,6 +9,7 @@ import { PageTransition } from "@/components/page-transition";
 import { AnimatedIcon } from "@/components/animated-icon";
 import { Spinner } from "@/components/spinner";
 import { useWallet } from "@/lib/wallet-context";
+import { AddressInput } from "@/components/address-input";
 import { parseAddress } from "@/lib/manage-token/token";
 
 type Row = { name: string; symbol: string; image_url: string | null; mint_address: string };
@@ -84,17 +85,14 @@ export default function ManagePickerPage() {
                 go();
               }}
             >
-              <input
+              <AddressInput
                 className={input}
                 placeholder="Paste token mint address"
                 value={mint}
-                onChange={(e) => {
-                  setMint(e.target.value.trim());
+                onValueChange={(v) => {
+                  setMint(v);
                   setError(null);
                 }}
-                autoCapitalize="off"
-                autoCorrect="off"
-                spellCheck={false}
                 data-testid="manage-mint-input"
               />
               <button type="submit" disabled={!mint} className="shrink-0 rounded-xl bg-orange-500 disabled:opacity-40 text-white font-semibold px-4 min-h-[48px]">
