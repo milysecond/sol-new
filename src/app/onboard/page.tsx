@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { Navbar } from "@/components/navbar";
 import { CreateCta } from "@/components/create-cta";
+import { btnSecondary, btnUtility } from "@/lib/ui-buttons";
 import { Spinner } from "@/components/spinner";
 import { useWallet } from "@/lib/wallet-context";
 import { friendlyError } from "@/lib/friendly-errors";
@@ -272,20 +273,21 @@ export default function OnboardPage() {
             <button
               type="button"
               onClick={() => setStep(1)}
-              className="w-full min-h-[48px] rounded-2xl border border-black/10 dark:border-white/15 text-gray-700 dark:text-white/80 hover:bg-black/5 dark:hover:bg-white/10 font-medium flex items-center justify-center gap-2"
+              className={`${btnSecondary} w-full min-h-[48px]`}
             >
               Set up my wallet <ArrowRight className="w-4 h-4" />
             </button>
-            <p className="text-[11px] text-gray-400">
-              Already set up?{" "}
-              <button type="button" onClick={skipToApp} className="text-violet-500">
-                Open wallet
-              </button>
-              {" · "}
-              <Link href="/wallet/find" className="text-violet-500">
-                Find my wallet
-              </Link>
-            </p>
+            <div className="space-y-2">
+              <p className="text-[11px] text-gray-400">Already set up?</p>
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" onClick={skipToApp} className={`${btnUtility} w-full`}>
+                  Open wallet
+                </button>
+                <Link href="/wallet/find" className={`${btnUtility} w-full`}>
+                  Find my wallet
+                </Link>
+              </div>
+            </div>
           </div>
         )}
 
@@ -326,7 +328,7 @@ export default function OnboardPage() {
             <button
               type="button"
               onClick={() => setStep(0)}
-              className="w-full text-xs text-gray-400"
+              className={`${btnUtility} w-full`}
             >
               Back
             </button>

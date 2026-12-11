@@ -163,13 +163,13 @@ export function MarketingSplash({
           <div className="flex items-center gap-2">
             <Link
               href="/splash"
-              className="hidden sm:inline text-xs text-white/40 hover:text-white/70 transition"
+              className="hidden sm:inline-flex items-center justify-center min-h-[44px] px-4 rounded-full text-sm font-medium text-white/70 hover:bg-white/10 border border-white/15 touch-manipulation active:scale-[0.98] transition"
             >
               Splash
             </Link>
             <Link
               href="/"
-              className="group flex items-center gap-1.5 text-sm font-medium rounded-full border border-white/15 bg-white/5 backdrop-blur px-4 py-2 hover:bg-white/10 transition-colors"
+              className="group inline-flex items-center justify-center gap-1.5 min-h-[44px] text-sm font-semibold rounded-full bg-white text-black px-5 hover:bg-zinc-200 touch-manipulation active:scale-[0.98] transition"
             >
               Open app
               <ArrowUpRight className="w-4 h-4 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
@@ -271,7 +271,7 @@ export function MarketingSplash({
                 {publicKey ? (
                   <Link
                     href="/wallet"
-                    className="group inline-flex items-center justify-center gap-2 rounded-full border border-white/15 bg-white/5 backdrop-blur font-medium px-6 py-3.5 text-base text-white/80 hover:bg-white/10 transition-colors"
+                    className="group inline-flex items-center justify-center gap-2 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] font-semibold min-h-[52px] w-full sm:w-auto px-6 text-base text-white touch-manipulation active:scale-[0.98] transition"
                   >
                     Open your wallet
                     <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
@@ -281,7 +281,7 @@ export function MarketingSplash({
                     type="button"
                     onClick={() => connect({ createNew: true })}
                     disabled={loading}
-                    className="group inline-flex items-center justify-center gap-2 rounded-full border border-white/15 bg-white/5 backdrop-blur font-medium px-6 py-3.5 text-base text-white/80 hover:bg-white/10 transition-colors disabled:opacity-60 cursor-pointer"
+                    className="group inline-flex items-center justify-center gap-2 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] font-semibold min-h-[52px] w-full sm:w-auto px-6 text-base text-white touch-manipulation active:scale-[0.98] transition disabled:opacity-60 cursor-pointer"
                   >
                     {loading ? (
                       <>
@@ -297,7 +297,7 @@ export function MarketingSplash({
                 )}
                 <a
                   href="#products"
-                  className="inline-flex items-center justify-center gap-2 rounded-full px-5 py-3.5 text-base font-medium text-white/60 hover:text-white transition-colors"
+                  className="inline-flex items-center justify-center gap-2 rounded-full min-h-[52px] w-full sm:w-auto px-6 text-base font-semibold text-white/70 hover:text-white hover:bg-white/10 touch-manipulation active:scale-[0.98] transition"
                 >
                   Explore what you can build
                 </a>
@@ -424,7 +424,7 @@ export function MarketingSplash({
             {publicKey ? (
               <Link
                 href="/"
-                className="group inline-flex items-center gap-2 rounded-full bg-white text-black font-semibold px-8 py-4 text-base hover:bg-white/90 transition-colors"
+                className="group inline-flex items-center justify-center gap-2 rounded-full bg-white text-black font-bold min-h-[52px] w-full sm:w-auto px-8 text-base hover:bg-zinc-200 touch-manipulation active:scale-[0.98] transition"
               >
                 Open your wallet{" "}
                 <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
@@ -434,7 +434,7 @@ export function MarketingSplash({
                 type="button"
                 onClick={() => connect({ createNew: true })}
                 disabled={loading}
-                className="group inline-flex items-center gap-2 rounded-full bg-white text-black font-semibold px-8 py-4 text-base hover:bg-white/90 transition-colors disabled:opacity-60 cursor-pointer"
+                className="group inline-flex items-center justify-center gap-2 rounded-full bg-white text-black font-bold min-h-[52px] w-full sm:w-auto px-8 text-base hover:bg-zinc-200 touch-manipulation active:scale-[0.98] transition disabled:opacity-60 cursor-pointer"
               >
                 {loading ? (
                   <>
@@ -450,7 +450,7 @@ export function MarketingSplash({
             )}
             <Link
               href="/"
-              className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-8 py-4 text-base text-white/80 hover:bg-white/10 transition-colors"
+              className="inline-flex items-center justify-center gap-2 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] font-semibold min-h-[52px] w-full sm:w-auto px-8 text-base text-white touch-manipulation active:scale-[0.98] transition"
             >
               Enter the app
             </Link>

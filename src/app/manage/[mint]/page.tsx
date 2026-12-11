@@ -32,6 +32,7 @@ import {
 } from "@/lib/manage-token/token";
 import { jupiterBuyUrl, sendTokenHref } from "@/lib/manage-token/links";
 import { IMAGE_TYPES, requestBuild, signSendConfirm, uploadLogo } from "@/lib/manage-token/client";
+import { btnSecondary, btnUtility } from "@/lib/ui-buttons";
 
 type Offchain = { image: string; description: string; website: string; twitter: string; telegram: string; discord: string };
 type PublicToken = Omit<TokenState, "metadata"> & {
@@ -398,12 +399,12 @@ export default function ManageTokenPage() {
       <main className="flex-1 w-full max-w-md mx-auto px-4 pt-4 sm:pt-8 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:pb-12">
         <PageTransition>
           <div className="space-y-4">
-            <div className="flex items-center justify-between text-xs text-gray-500 dark:text-white/50">
-              <Link href="/manage" className="inline-flex items-center gap-1" data-testid="manage-back">
+            <div className="flex items-center justify-between gap-2 text-xs text-gray-500 dark:text-white/50">
+              <Link href="/manage" className={btnUtility} data-testid="manage-back">
                 <ArrowLeft size={13} /> All tokens
               </Link>
               {hosted && (
-                <Link href={`/token/${mintParam}`} className="underline underline-offset-2" data-testid="manage-token-page">
+                <Link href={`/token/${mintParam}`} className={btnUtility} data-testid="manage-token-page">
                   Token page
                 </Link>
               )}
@@ -416,7 +417,7 @@ export default function ManageTokenPage() {
             ) : loadError && !token ? (
               <div className={`${card} text-center`} data-testid="manage-error">
                 <p className="text-sm">{loadError}</p>
-                <Link href="/manage" className="text-sm underline">
+                <Link href="/manage" className={`${btnSecondary} mt-3`}>
                   Try another address
                 </Link>
               </div>
@@ -463,14 +464,14 @@ export default function ManageTokenPage() {
                     target="_blank"
                     rel="noopener noreferrer"
                     data-testid="manage-buy-jupiter"
-                    className="rounded-2xl border border-black/10 dark:border-white/15 font-semibold min-h-[44px] flex items-center justify-center text-sm"
+                    className={`${btnSecondary} text-sm`}
                   >
                     Buy on Jupiter
                   </a>
                   <Link
                     href={sendTokenHref(token.mint)}
                     data-testid="manage-send"
-                    className="rounded-2xl border border-black/10 dark:border-white/15 font-semibold min-h-[44px] flex items-center justify-center text-sm"
+                    className={`${btnSecondary} text-sm`}
                   >
                     Send
                   </Link>
@@ -478,7 +479,7 @@ export default function ManageTokenPage() {
                 <Link
                   href={`/pool?mint=${encodeURIComponent(token.mint)}`}
                   data-testid="manage-create-lp"
-                  className="rounded-2xl border border-orange-400/40 text-orange-600 dark:text-orange-300 font-semibold min-h-[44px] flex items-center justify-center text-sm"
+                  className="inline-flex rounded-full border border-orange-400/40 text-orange-600 dark:text-orange-300 font-semibold min-h-[48px] items-center justify-center text-sm touch-manipulation active:scale-[0.98] transition hover:bg-orange-500/10"
                 >
                   Create LP on Meteora
                 </Link>

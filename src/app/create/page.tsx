@@ -26,6 +26,7 @@ import {
   normalizeSupply,
   rawSupply,
 } from "@/lib/create-token/token";
+import { btnPrimary, btnSecondary, btnUtility } from "@/lib/ui-buttons";
 
 /** "1,000,000,000" → "1B", "2,500,000" → "2.5M" (display only). */
 function shortSupply(s: string): string {
@@ -401,7 +402,7 @@ export default function CreateTokenPage() {
                     href={l.href}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex items-center justify-between rounded-xl border border-black/10 dark:border-white/10 px-4 py-3 hover:border-orange-400/50"
+                    className="flex items-center justify-between rounded-full border border-black/10 dark:border-white/15 px-5 min-h-[48px] touch-manipulation active:scale-[0.99] transition hover:border-orange-400/50"
                   >
                     {l.label}
                     <ExternalLink size={14} className="text-gray-400" />
@@ -410,21 +411,21 @@ export default function CreateTokenPage() {
               </div>
               <Link
                 href={`/pool?mint=${done.mint}`}
-                className="rounded-2xl border border-orange-400/40 text-orange-600 dark:text-orange-300 font-semibold min-h-[48px] flex items-center justify-center text-sm"
+                className="rounded-full border border-orange-400/40 text-orange-600 dark:text-orange-300 font-semibold min-h-[48px] flex items-center justify-center text-sm touch-manipulation active:scale-[0.98] transition hover:bg-orange-500/10"
               >
                 Create LP on Meteora
               </Link>
               <div className="grid grid-cols-2 gap-2">
                 <Link
                   href={`/portfolio/${done.owner}`}
-                  className="rounded-2xl bg-orange-500 text-white font-semibold min-h-[48px] flex items-center justify-center text-sm"
+                  className={`${btnPrimary} text-sm`}
                 >
                   View in Portfolio
                 </Link>
                 <button
                   type="button"
                   onClick={reset}
-                  className="rounded-2xl border border-black/10 dark:border-white/15 font-semibold min-h-[48px] flex items-center justify-center gap-1.5 text-sm"
+                  className={`${btnSecondary} min-h-[48px] text-sm`}
                 >
                   <Plus size={15} /> Create another
                 </button>
@@ -433,7 +434,7 @@ export default function CreateTokenPage() {
                 <Link
                   href={`/manage/${done.mint}`}
                   data-testid="create-manage-link"
-                  className="rounded-2xl border border-black/10 dark:border-white/15 font-semibold min-h-[48px] flex items-center justify-center text-sm"
+                  className={`${btnSecondary} min-h-[48px] px-2 text-sm`}
                 >
                   Manage token
                 </Link>
@@ -442,14 +443,14 @@ export default function CreateTokenPage() {
                   target="_blank"
                   rel="noopener noreferrer"
                   data-testid="create-buy-jupiter"
-                  className="rounded-2xl border border-black/10 dark:border-white/15 font-semibold min-h-[48px] flex items-center justify-center text-sm text-center leading-tight"
+                  className={`${btnSecondary} min-h-[48px] px-2 text-sm text-center leading-tight`}
                 >
                   Buy on Jupiter
                 </a>
                 <Link
                   href={sendTokenHref(done.mint)}
                   data-testid="create-send"
-                  className="rounded-2xl border border-black/10 dark:border-white/15 font-semibold min-h-[48px] flex items-center justify-center text-sm"
+                  className={`${btnSecondary} min-h-[48px] px-2 text-sm`}
                 >
                   Send
                 </Link>
@@ -492,7 +493,7 @@ export default function CreateTokenPage() {
               <h1 className="text-2xl font-bold tracking-tight">Create a token</h1>
               <p className="text-xs sm:text-sm text-gray-500 dark:text-white/50">
                 No bonding curve, no LP. Free: sol.new pays.{" "}
-                <Link href="/manage" className="underline underline-offset-2" data-testid="create-manage-header">
+                <Link href="/manage" className={`${btnUtility} !min-h-[36px] ml-1 align-middle`} data-testid="create-manage-header">
                   Manage a token
                 </Link>
               </p>

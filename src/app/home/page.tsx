@@ -9,6 +9,7 @@ import { HomeIconGrid } from "@/components/home-icon-grid";
 import { FaucetFooter } from "@/components/faucet-footer";
 import { CreateCta } from "@/components/create-cta";
 import { MarketingSplash } from "@/components/marketing-splash";
+import { btnSecondary, btnUtility } from "@/lib/ui-buttons";
 
 export default function HomePage() {
   const { publicKey, connect, loading } = useWallet();
@@ -52,29 +53,20 @@ export default function HomePage() {
               type="button"
               onClick={() => void connect()}
               disabled={loading}
-              className="w-full sm:w-auto min-h-[44px] px-5 rounded-2xl border border-black/10 dark:border-white/15 text-gray-700 dark:text-white/80 hover:bg-black/5 dark:hover:bg-white/10 font-medium disabled:opacity-50"
+              className={`${btnSecondary} w-full sm:w-auto`}
             >
               {loading ? "Connecting…" : "Connect wallet"}
             </button>
           )}
           <HomeIconGrid />
-          <div className="flex flex-wrap gap-3 text-sm">
-            <Link
-              href="/wallet/get"
-              className="text-violet-600 dark:text-violet-400 font-medium hover:underline"
-            >
+          <div className="grid grid-cols-1 sm:flex sm:flex-wrap gap-2.5">
+            <Link href="/wallet/get" className={`${btnSecondary} w-full sm:w-auto`}>
               Open wallet →
             </Link>
-            <Link
-              href="/get"
-              className="text-gray-500 hover:text-violet-500 font-medium"
-            >
+            <Link href="/get" className={`${btnUtility} w-full sm:w-auto`}>
               Get funds
             </Link>
-            <Link
-              href="/whats-new"
-              className="text-gray-500 hover:text-violet-500 font-medium"
-            >
+            <Link href="/whats-new" className={`${btnUtility} w-full sm:w-auto`}>
               What&apos;s new
             </Link>
           </div>

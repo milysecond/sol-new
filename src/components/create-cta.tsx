@@ -28,8 +28,8 @@ export function CreateCta({
 }) {
   const btn =
     variant === "hero"
-      ? "bg-white text-black hover:bg-white/90 px-9 py-4 text-lg"
-      : "bg-purple-500 hover:bg-purple-400 text-white px-8 py-4 text-lg shadow-lg shadow-purple-500/25";
+      ? "bg-white text-black hover:bg-zinc-200"
+      : "bg-black text-white hover:bg-zinc-800 dark:bg-white dark:text-black dark:hover:bg-zinc-200";
   const hintCls =
     variant === "hero" ? "text-white/45" : "text-gray-500 dark:text-white/45";
 
@@ -38,7 +38,7 @@ export function CreateCta({
       <Link
         href="/create"
         data-primary-cta="create"
-        className={`group inline-flex items-center justify-center gap-2 rounded-full font-bold transition-colors min-h-[56px] w-full ${fullWidth ? "" : "sm:w-auto"} ${btn}`}
+        className={`group inline-flex items-center justify-center gap-2 rounded-full font-bold touch-manipulation select-none active:scale-[0.98] transition min-h-[52px] px-7 text-base w-full ${fullWidth ? "" : "sm:w-auto"} ${btn}`}
       >
         <Sparkles className="w-5 h-5" aria-hidden />
         {label}

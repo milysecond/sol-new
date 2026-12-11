@@ -15,6 +15,7 @@ import { useNetwork } from "@/lib/network";
 import { addressPath, EXPLORER_LABEL } from "@/lib/explorer";
 import { CopyableAddress } from "@/components/copyable-address";
 import { copyAddress as writeAddress } from "@/lib/copy-text";
+import { btnSecondary, btnUtility } from "@/lib/ui-buttons";
 
 function QrModal({
   open,
@@ -160,7 +161,7 @@ export default function WalletGetPage() {
                     <button
                       type="button"
                       onClick={copyAddress}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-gray-600 dark:text-white/60 hover:text-gray-900 dark:hover:text-white transition min-h-[36px] px-1 -ml-1"
+                      className={`${btnUtility} text-xs`}
                     >
                       {copied ? (
                         <>
@@ -174,7 +175,7 @@ export default function WalletGetPage() {
                     </button>
                     <Link
                       href={addressPath(receivePk)}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-gray-600 dark:text-white/60 hover:text-gray-900 dark:hover:text-white transition min-h-[36px]"
+                      className={`${btnUtility} text-xs`}
                     >
                       <ExternalLink size={13} /> {EXPLORER_LABEL}
                     </Link>
@@ -191,7 +192,7 @@ export default function WalletGetPage() {
                   type="button"
                   onClick={() => void handleAirdrop()}
                   disabled={airdropping}
-                  className="w-full bg-yellow-500/20 hover:bg-yellow-500/30 border border-yellow-500/30 text-yellow-700 dark:text-yellow-300 font-semibold rounded-xl px-4 py-3 transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5 min-h-[48px]"
+                  className="w-full bg-yellow-500/20 hover:bg-yellow-500/30 border border-yellow-500/30 text-yellow-700 dark:text-yellow-300 font-semibold rounded-full px-5 transition cursor-pointer touch-manipulation active:scale-[0.98] disabled:opacity-50 flex items-center justify-center gap-1.5 min-h-[48px]"
                 >
                   <Droplets size={14} />
                   {airdropping ? (
@@ -210,7 +211,7 @@ export default function WalletGetPage() {
               {network === "mainnet" && (
                 <Link
                   href="/get"
-                  className="w-full border border-black/10 dark:border-white/15 text-gray-700 dark:text-white/80 hover:bg-black/5 dark:hover:bg-white/10 font-medium rounded-xl px-4 py-3 transition cursor-pointer flex items-center justify-center gap-1.5 min-h-[48px]"
+                  className={`${btnSecondary} w-full min-h-[48px]`}
                 >
                   <DollarSign size={14} /> Get funds / credits
                 </Link>
