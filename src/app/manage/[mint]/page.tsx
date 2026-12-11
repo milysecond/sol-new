@@ -23,6 +23,7 @@ import {
   parseUiAmount,
   type TokenState,
 } from "@/lib/manage-token/token";
+import { jupiterBuyUrl, sendTokenHref } from "@/lib/manage-token/links";
 import { IMAGE_TYPES, requestBuild, signSendConfirm, uploadLogo } from "@/lib/manage-token/client";
 
 type Offchain = { image: string; description: string; website: string; twitter: string; telegram: string; discord: string };
@@ -321,6 +322,25 @@ export default function ManageTokenPage() {
                     <span className="text-gray-500 dark:text-white/50">Metadata</span>
                     <span className="font-semibold">{!md ? "None" : md.isMutable ? "Editable" : "Locked"}</span>
                   </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <a
+                    href={jupiterBuyUrl(token.mint)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="manage-buy-jupiter"
+                    className="rounded-2xl border border-black/10 dark:border-white/15 font-semibold min-h-[44px] flex items-center justify-center text-sm"
+                  >
+                    Buy on Jupiter
+                  </a>
+                  <Link
+                    href={sendTokenHref(token.mint)}
+                    data-testid="manage-send"
+                    className="rounded-2xl border border-black/10 dark:border-white/15 font-semibold min-h-[44px] flex items-center justify-center text-sm"
+                  >
+                    Send
+                  </Link>
                 </div>
 
                 {/* Wallet / capability status */}

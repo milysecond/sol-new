@@ -14,6 +14,7 @@ import { useImagePaste } from "@/lib/use-image-paste";
 import { getPasskeyKeypair } from "@/lib/passkey-wallet";
 import { broadcastSignedTx } from "@/lib/broadcast-tx";
 import { friendlyError } from "@/lib/friendly-errors";
+import { jupiterBuyUrl, sendTokenHref } from "@/lib/manage-token/links";
 import {
   DEFAULT_DECIMALS,
   DEFAULT_SUPPLY,
@@ -411,13 +412,31 @@ export default function CreateTokenPage() {
                   <Plus size={15} /> Create another
                 </button>
               </div>
-              <Link
-                href={`/manage/${done.mint}`}
-                data-testid="create-manage-link"
-                className="rounded-2xl border border-black/10 dark:border-white/15 font-semibold min-h-[48px] flex items-center justify-center text-sm"
-              >
-                Manage token
-              </Link>
+              <div className="grid grid-cols-3 gap-2">
+                <Link
+                  href={`/manage/${done.mint}`}
+                  data-testid="create-manage-link"
+                  className="rounded-2xl border border-black/10 dark:border-white/15 font-semibold min-h-[48px] flex items-center justify-center text-sm"
+                >
+                  Manage token
+                </Link>
+                <a
+                  href={jupiterBuyUrl(done.mint)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="create-buy-jupiter"
+                  className="rounded-2xl border border-black/10 dark:border-white/15 font-semibold min-h-[48px] flex items-center justify-center text-sm text-center leading-tight"
+                >
+                  Buy on Jupiter
+                </a>
+                <Link
+                  href={sendTokenHref(done.mint)}
+                  data-testid="create-send"
+                  className="rounded-2xl border border-black/10 dark:border-white/15 font-semibold min-h-[48px] flex items-center justify-center text-sm"
+                >
+                  Send
+                </Link>
+              </div>
             </div>
           </PageTransition>
         </main>
