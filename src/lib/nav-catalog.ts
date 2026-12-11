@@ -130,6 +130,16 @@ export const NAV_ITEMS: NavItem[] = [
     home: true,
   },
   {
+    href: "/create",
+    label: "Token creator",
+    title: "Token creator",
+    desc: "Just a token, no curve",
+    icon: Sparkles,
+    color: "text-orange-500 dark:text-orange-400",
+    category: "create",
+    home: false,
+  },
+  {
     href: "/float",
     label: "Float",
     title: "Float",

@@ -516,6 +516,18 @@ function StylePicker({ onSelect }: { onSelect: (s: Exclude<Style, "pick">) => vo
           })}
         </div>
 
+        <Link
+          href="/create"
+          className="flex items-center gap-3 p-4 rounded-2xl border border-orange-400/30 bg-orange-500/5 hover:border-orange-400/60 transition"
+        >
+          <Sparkles size={22} className="text-orange-500 shrink-0" />
+          <span className="flex-1 min-w-0">
+            <span className="block font-bold text-gray-900 dark:text-white">Just a token, no curve</span>
+            <span className="block text-xs text-gray-500 dark:text-white/40 mt-0.5">Name, ticker, logo, supply, socials. No LP.</span>
+          </span>
+          <span className="text-xs font-mono text-orange-500">Free</span>
+        </Link>
+
         <TopTokensBrowse />
         <ExampleTokens />
       </div>
