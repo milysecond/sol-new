@@ -11,6 +11,7 @@ import {
   TOKEN_2022_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
   createAssociatedTokenAccountIdempotentInstruction,
+  createBurnCheckedInstruction,
   createMintToInstruction,
   createSetAuthorityInstruction,
   getAssociatedTokenAddressSync,
@@ -21,8 +22,8 @@ export const U64_MAX = (BigInt(1) << BigInt(64)) - BigInt(1);
 export const MANAGE_CU_LIMIT = 100_000;
 export const MANAGE_CU_PRICE_MICROLAMPORTS = 50_000; // 0.000005 SOL priority at the cap
 
-export type ManageAction = "update" | "mint" | "revokeMint" | "revokeFreeze" | "lock";
-export const MANAGE_ACTIONS: readonly ManageAction[] = ["update", "mint", "revokeMint", "revokeFreeze", "lock"];
+export type ManageAction = "update" | "mint" | "revokeMint" | "revokeFreeze" | "lock" | "burn";
+export const MANAGE_ACTIONS: readonly ManageAction[] = ["update", "mint", "revokeMint", "revokeFreeze", "lock", "burn"];
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -316,6 +317,8 @@ export function canDo(cap: Capabilities, action: ManageAction): boolean {
       return cap.revokeFreeze;
     case "lock":
       return cap.lock;
+    case "burn":
+      return true; // any holder; the balance check decides
   }
 }
 
@@ -331,6 +334,8 @@ export function denyReason(state: AuthorityView, action: ManageAction): string {
       return state.mintAuthority ? "Your wallet isn't this token's mint authority." : "Minting is already disabled.";
     case "revokeFreeze":
       return state.freezeAuthority ? "Your wallet isn't this token's freeze authority." : "Freeze authority is already revoked.";
+    case "burn":
+      return "Your wallet doesn't hold this token";
   }
 }
 
@@ -424,5 +429,60 @@ export function buildUpdateMetadataInstructions(opts: {
   return [
     ...budget(),
     updateMetadataInstruction(opts.metadata, opts.authority, encodeUpdateMetadataV2({ data: opts.data, isMutable: opts.lock ? false : null })),
+  ];
+}
+
+/* ------------------------------------------------------------------ */
+/* Burn (any holder; no authority needed)                              */
+/* ------------------------------------------------------------------ */
+
+export type HolderBalance = {
+  /** null when the wallet has no token account for this mint. */
+  account: string | null;
+  raw: string;
+  ui: string;
+  frozen: boolean;
+};
+
+export function emptyBalance(): HolderBalance {
+  return { account: null, raw: "0", ui: "0", frozen: false };
+}
+
+/** Check a burn amount against the holder's raw balance. */
+export function validateBurn(
+  amount: string,
+  decimals: number,
+  balance: HolderBalance | null | undefined,
+): { ok: true; raw: bigint } | { ok: false; error: string } {
+  const raw = parseUiAmount(amount, decimals);
+  if (raw === null) return { ok: false, error: `Enter an amount above 0 with at most ${decimals} decimals` };
+  if (!balance || !balance.account) return { ok: false, error: "Your wallet doesn't hold this token" };
+  if (balance.frozen) return { ok: false, error: "Your token account is frozen" };
+  const have = BigInt(balance.raw || "0");
+  if (have <= BigInt(0)) return { ok: false, error: "Your wallet doesn't hold this token" };
+  if (raw > have) return { ok: false, error: `Not enough tokens: you have ${formatRawAmount(have, decimals)}` };
+  return { ok: true, raw };
+}
+
+/** pct% of a raw balance, rounded down (exact BigInt). 100% = the whole balance. */
+export function percentOfRaw(raw: bigint | string, pct: number): bigint {
+  const v = typeof raw === "bigint" ? raw : BigInt(raw || "0");
+  if (!Number.isInteger(pct) || pct <= 0) return BigInt(0);
+  if (pct >= 100) return v;
+  return (v * BigInt(pct)) / BigInt(100);
+}
+
+/** BurnChecked from the holder's ATA, signed by the holder. Sponsored: fee payer is the dev wallet. */
+export function buildBurnInstructions(opts: {
+  owner: PublicKey;
+  mint: PublicKey;
+  ownerAta: PublicKey;
+  rawAmount: bigint;
+  decimals: number;
+  programId: PublicKey;
+}): TransactionInstruction[] {
+  return [
+    ...budget(),
+    createBurnCheckedInstruction(opts.ownerAta, opts.mint, opts.owner, opts.rawAmount, opts.decimals, [], opts.programId),
   ];
 }

@@ -6,7 +6,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { Connection } from "@solana/web3.js";
 import { mainnetRpcUrl } from "@/lib/rpc-server";
 import { clientIpFrom, hitRateLimits } from "@/lib/rate-limit";
-import { NotAMintError, loadOffchain, loadTokenState } from "@/lib/manage-token/chain";
+import { NotAMintError, loadHolderBalance, loadOffchain, loadTokenState } from "@/lib/manage-token/chain";
+import { tokenProgramFor, type HolderBalance } from "@/lib/manage-token/token";
 import { parseAddress } from "@/lib/manage-token/token";
 
 export const runtime = "nodejs";
@@ -27,6 +28,13 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ mint
   try {
     const state = await loadTokenState(new Connection(mainnetRpcUrl(), "confirmed"), mint);
     const offchain = state.metadata?.uri ? await loadOffchain(state.metadata.uri) : null;
+    let balance: HolderBalance | null = null;
+    const owner = parseAddress(req.nextUrl.searchParams.get("owner"), true);
+    const programId = tokenProgramFor(state.programId);
+    if (owner && programId) {
+      // Best effort: a balance read failure shouldn't hide the token itself.
+      balance = await loadHolderBalance(new Connection(mainnetRpcUrl(), "confirmed"), mint, owner, programId, state.decimals).catch(() => null);
+    }
     const md = state.metadata;
     return NextResponse.json(
       {
@@ -43,6 +51,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ mint
             : null,
         },
         offchain,
+        balance,
       },
       { headers: { "Cache-Control": "no-store" } },
     );
