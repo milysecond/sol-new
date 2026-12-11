@@ -3,23 +3,23 @@ import crypto from "crypto";
 import { initDb, saveMetadata } from "@/lib/db";
 import { notifyEvent } from "@/lib/notify";
 import { redactRpcError } from "@/lib/redact-error";
+import { clientIpFrom, hitRateLimits } from "@/lib/rate-limit";
 
-const recentIPs = new Map<string, number[]>();
 const RATE_LIMIT = 10;
 const WINDOW_MS = 60_000;
 
-function isRateLimited(ip: string): boolean {
-  const now = Date.now();
-  const ts = (recentIPs.get(ip) || []).filter((t) => now - t < WINDOW_MS);
-  if (ts.length >= RATE_LIMIT) return true;
-  ts.push(now);
-  recentIPs.set(ip, ts);
-  return false;
+/** Turso-backed per-IP limit (audit M-2); fails closed on a store error. */
+async function isRateLimited(ip: string): Promise<boolean> {
+  try {
+    return Boolean(await hitRateLimits([{ key: `metadata:ip:${ip}`, limit: RATE_LIMIT, windowSec: WINDOW_MS / 1000 }]));
+  } catch {
+    return true;
+  }
 }
 
 export async function POST(req: NextRequest) {
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-  if (isRateLimited(ip)) return NextResponse.json({ error: "Too many requests" }, { status: 429 });
+  const ip = clientIpFrom(req.headers);
+  if (await isRateLimited(ip)) return NextResponse.json({ error: "Too many requests" }, { status: 429 });
 
   try {
     const body = (await req.json()) as { name?: unknown; symbol?: unknown; creator?: unknown } & Record<string, unknown>;

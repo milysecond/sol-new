@@ -7,6 +7,7 @@
  */
 import { createHash } from "node:crypto";
 import { db } from "@/lib/db";
+import { clientIpFrom } from "@/lib/client-ip";
 
 export type RateRule = {
   /** Logical bucket, e.g. "sponsor:ip:1.2.3.4" */
@@ -71,11 +72,36 @@ export async function hitRateLimits(rules: RateRule[], nowMs = Date.now()): Prom
   return over;
 }
 
+export { clientIpFrom, normalizeIpForRateLimit } from "@/lib/client-ip";
+
 /**
- * Client IP for rate limiting. Only trusts `cf-connecting-ip`, which Cloudflare
- * sets (and overwrites) on every request to the Worker. `x-forwarded-for` and
- * `x-real-ip` are client-controlled and must not be used for limits.
+ * Route helper: count one hit against `rules` and return a 429 response when
+ * any is over its limit (null = allowed). On a rate-limit store error it fails
+ * open by default (UX routes) or closed with a 503 when `failClosed` is set
+ * (anything that spends money, signs, or sends email).
  */
-export function clientIpFrom(headers: Headers): string {
-  return headers.get("cf-connecting-ip")?.trim() || "no-cf-ip";
+export async function enforceRateLimits(
+  rules: RateRule[],
+  opts: { failClosed?: boolean; message?: string } = {},
+): Promise<Response | null> {
+  let over: RateRule | null = null;
+  try {
+    over = await hitRateLimits(rules);
+  } catch (e) {
+    console.warn("[rate-limit] store error", e instanceof Error ? e.name : "error");
+    if (opts.failClosed) {
+      return Response.json({ error: "Service busy. Try again shortly." }, { status: 503 });
+    }
+    return null;
+  }
+  if (!over) return null;
+  return Response.json(
+    { error: opts.message ?? "Too many requests. Try again later." },
+    { status: 429, headers: { "Retry-After": String(Math.min(over.windowSec, 3600)) } },
+  );
+}
+
+/** Shorthand: one per-IP bucket for `scope`. */
+export function ipRule(headers: Headers, scope: string, limit: number, windowSec: number): RateRule {
+  return { key: `${scope}:ip:${clientIpFrom(headers)}`, limit, windowSec };
 }

@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getTokenByMint } from "@/lib/db";
 import { getOnChainCreatedAt, formatAge } from "@/lib/onchain-age";
 import { mainnetRpcUrl } from "@/lib/rpc-server";
+import { safeFetchJson } from "@/lib/safe-fetch";
+import { enforceRateLimits, ipRule } from "@/lib/rate-limit";
 import { TOKEN_LIMITS, capText, isValidPubkey, safeImageUrl } from "@/lib/token-input";
 
 export const runtime = "nodejs";
@@ -12,9 +14,12 @@ export const dynamic = "force-dynamic";
  * but **age always from chain** (oldest signature), never Turso created_at.
  */
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ mint: string }> },
 ) {
+  // Turso-backed per-IP limit (audit M-8). Fails open: read-only.
+  const limited = await enforceRateLimits([ipRule(req.headers, "token:get", 120, 60)]);
+  if (limited) return limited;
   const { mint: raw } = await params;
   const mint = raw?.trim() || "";
   if (!mint) {
@@ -63,17 +68,12 @@ export async function GET(
         metadataUri = metadataUri || (safeImageUrl(ext.uri) ?? null);
       }
       if (metadataUri && !imageUrl) {
-        const meta = await fetch(metadataUri, { signal: AbortSignal.timeout(5_000) })
-          .then((r) =>
-            r.ok
-              ? (r.json() as Promise<{
-                  image?: string;
-                  description?: string;
-                  name?: string;
-                }>)
-              : null,
-          )
-          .catch(() => null);
+        // SSRF-safe: https only, no private hosts, manual redirects, 64 KB cap (audit M-5).
+        const meta = await safeFetchJson<{
+          image?: string;
+          description?: string;
+          name?: string;
+        }>(metadataUri, { timeoutMs: 5_000 });
         const metaImage = safeImageUrl(meta?.image);
         if (metaImage) imageUrl = metaImage;
         const metaDesc = capText(meta?.description, TOKEN_LIMITS.description);

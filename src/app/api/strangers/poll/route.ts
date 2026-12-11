@@ -17,6 +17,9 @@ export async function GET(req: NextRequest) {
       await ensureStrangersTables(strangersDb);
       return ok({ state: "idle", onlineCount: await onlineCount(strangersDb, Date.now()) });
     }
+    // Authenticated polls write (heartbeat), so cap them (audit M-8). Normal
+    // 1s (chatting) polling is ~60/min; 120/session and 300/IP leave headroom.
+    await limit(req, "poll", 300, 120, creds);
     const sp = req.nextUrl.searchParams;
     const r = await poll(strangersDb, { ...creds, afterId: sp.get("afterId"), afterSignalId: sp.get("afterSignalId") });
     return ok(r);

@@ -102,6 +102,11 @@ export function checkSponsoredTransaction(
   const signers = new Set<string>();
   const ataOwners = new Set<string>();
   let ataCreates = 0;
+  /** Fee-payer-funded ATAs → owner/mint (audit M-3). */
+  const sponsoredAtas = new Map<string, { owner: string; mint: string; n: number }>();
+  /** TransferChecked destinations → { mint, authority, amount }. */
+  const transfersIn: { dst: string; mint: string; authority: string; amount: bigint }[] = [];
+  const closedAccounts = new Set<string>();
   let cuLimit: number | null = null;
   let cuPrice: bigint | null = null;
   let nonBudgetIxs = 0;
@@ -165,6 +170,12 @@ export function checkSponsoredTransaction(
         const authIdx = ix.accountKeyIndexes[3]!;
         if (!isSigner(authIdx)) return fail(`Instruction ${n}: token authority must sign`);
         signers.add(keys[authIdx]!.toBase58());
+        transfersIn.push({
+          dst: acct(2)!.toBase58(),
+          mint: acct(1)!.toBase58(),
+          authority: keys[authIdx]!.toBase58(),
+          amount: readU64(data, 1),
+        });
       } else if (kind === TOKEN_CLOSE_ACCOUNT) {
         // [account, destination, authority]
         if (data.length !== 1 || ix.accountKeyIndexes.length !== 3) {
@@ -173,6 +184,7 @@ export function checkSponsoredTransaction(
         const authIdx = ix.accountKeyIndexes[2]!;
         if (!isSigner(authIdx)) return fail(`Instruction ${n}: close authority must sign`);
         signers.add(keys[authIdx]!.toBase58());
+        closedAccounts.add(acct(0)!.toBase58());
       } else {
         return fail(`Instruction ${n}: token instruction ${kind} not allowed`);
       }
@@ -203,12 +215,26 @@ export function checkSponsoredTransaction(
       if (payer.equals(feePayer)) {
         ataCreates++;
         if (ataCreates > SPONSOR_LIMITS.maxAtaCreates) return fail("Too many sponsored token accounts");
+        sponsoredAtas.set(ata.toBase58(), { owner: owner.toBase58(), mint: mint.toBase58(), n });
       }
       ataOwners.add(owner.toBase58());
       continue;
     }
 
     return fail(`Instruction ${n}: program ${program.toBase58()} is not allowed`);
+  }
+
+  // ── Sponsored ATA rent must buy a real delivery (audit M-3) ──
+  // Every fee-payer-funded ATA must receive a non-zero TransferChecked of its own
+  // mint in this tx, from an authority other than the ATA owner (the gift key →
+  // recipient shape), and must not be closed in the same tx. Blocks "create empty
+  // ATAs on sol.new's dime, close them for the rent".
+  for (const [ataKey, info] of sponsoredAtas) {
+    if (closedAccounts.has(ataKey)) return fail(`Instruction ${info.n}: sponsored token account is closed in the same transaction`);
+    const funded = transfersIn.some(
+      (t) => t.dst === ataKey && t.mint === info.mint && t.amount > BigInt(0) && t.authority !== info.owner,
+    );
+    if (!funded) return fail(`Instruction ${info.n}: sponsored token account must receive a token transfer in the same transaction`);
   }
 
   // Priority fee bound: price × (explicit limit, or the runtime default).

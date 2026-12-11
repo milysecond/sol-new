@@ -2,24 +2,24 @@ import { NextRequest, NextResponse } from "next/server";
 import { initDb, saveNft, getWalletNfts } from "@/lib/db";
 import { notifyEvent } from "@/lib/notify";
 import { redactRpcError } from "@/lib/redact-error";
+import { clientIpFrom, hitRateLimits } from "@/lib/rate-limit";
 
 // Rate limit
-const recentIPs = new Map<string, number[]>();
 const RATE_LIMIT = 5;
 const WINDOW_MS = 60_000;
 
-function isRateLimited(ip: string): boolean {
-  const now = Date.now();
-  const timestamps = (recentIPs.get(ip) || []).filter(t => now - t < WINDOW_MS);
-  if (timestamps.length >= RATE_LIMIT) return true;
-  timestamps.push(now);
-  recentIPs.set(ip, timestamps);
-  return false;
+/** Turso-backed per-IP limit (audit M-2); fails closed on a store error. */
+async function isRateLimited(ip: string): Promise<boolean> {
+  try {
+    return Boolean(await hitRateLimits([{ key: `nft:ip:${ip}`, limit: RATE_LIMIT, windowSec: WINDOW_MS / 1000 }]));
+  } catch {
+    return true;
+  }
 }
 
 export async function POST(req: NextRequest) {
-  const ip = req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip") || "unknown";
-  if (isRateLimited(ip)) {
+  const ip = clientIpFrom(req.headers);
+  if (await isRateLimited(ip)) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 });
   }
 

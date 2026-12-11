@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { initDb, saveWallet, upsertWalletEmail } from "@/lib/db";
+import { consumeMagicLinkToken, initDb, saveWallet, upsertWalletEmail } from "@/lib/db";
 import {
   isValidWalletPubkey,
   magicLinkConfigured,
+  magicTokenHash,
   verifyMagicLink,
 } from "@/lib/magic-link";
+import { enforceRateLimits, ipRule } from "@/lib/rate-limit";
 import { parseEmail } from "@/lib/resend";
 
 export const runtime = "nodejs";
@@ -22,6 +24,9 @@ export async function POST(request: NextRequest) {
       { status: 503 }
     );
   }
+
+  const limited = await enforceRateLimits([ipRule(request.headers, "magic-confirm", 20, 3600)]);
+  if (limited) return limited;
 
   let body: {
     token?: string;
@@ -60,6 +65,14 @@ export async function POST(request: NextRequest) {
   }
 
   await initDb();
+  // Single use (audit M-1): the first confirm wins; replays are rejected.
+  const fresh = await consumeMagicLinkToken(await magicTokenHash(body.token), claims.exp);
+  if (!fresh) {
+    return NextResponse.json(
+      { error: "This link was already used. Request a new one." },
+      { status: 409 }
+    );
+  }
   await saveWallet(body.wallet);
   await upsertWalletEmail({
     email,

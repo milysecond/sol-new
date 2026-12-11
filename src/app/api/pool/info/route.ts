@@ -10,6 +10,13 @@ import { mainnetRpcUrl } from "@/lib/rpc-server";
 import { getAssetBatch } from "@/lib/helius-das";
 import { fetchPoolInfo } from "@/lib/pool/build";
 import { WSOL_MINT, isMintAddress, meteoraPoolUrl } from "@/lib/pool/damm";
+import { clientIpFrom, enforceRateLimits } from "@/lib/rate-limit";
+import { TtlCache } from "@/lib/ttl-cache";
+
+/** 15s in-isolate caches (audit M-8): repeated reads don't hammer RPC/DAS. */
+const infoCache = new TtlCache<Awaited<ReturnType<typeof fetchPoolInfo>>>(15_000);
+const assetCache = new TtlCache<Awaited<ReturnType<typeof getAssetBatch>>>(30_000);
+const priceCache = new TtlCache<number | null>(30_000, 1);
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +35,13 @@ async function solUsd(): Promise<number | null> {
 }
 
 export async function GET(req: NextRequest) {
+  // Turso-backed per-IP limit (audit M-8): ~2/s sustained is plenty for the form.
+  const ip = clientIpFrom(req.headers);
+  const limited = await enforceRateLimits([
+    { key: `pool:info:ip:${ip}`, limit: 60, windowSec: 60 },
+    { key: `pool:info:ip:${ip}`, limit: 600, windowSec: 3600 },
+  ]);
+  if (limited) return limited;
   const mint = req.nextUrl.searchParams.get("mint")?.trim() || "";
   const ownerRaw = req.nextUrl.searchParams.get("owner")?.trim() || "";
   if (!isMintAddress(mint)) {
@@ -37,9 +51,9 @@ export async function GET(req: NextRequest) {
   const conn = new Connection(mainnetRpcUrl(), "confirmed");
   try {
     const [info, assets, sol] = await Promise.all([
-      fetchPoolInfo(conn, owner, mint),
-      getAssetBatch([mint]).catch(() => []),
-      solUsd(),
+      infoCache.get(`${mint}:${owner ?? ""}`, () => fetchPoolInfo(conn, owner, mint)),
+      assetCache.get(mint, () => getAssetBatch([mint])).catch(() => []),
+      priceCache.get("sol", () => solUsd()),
     ]);
     const a = assets[0];
     return NextResponse.json(

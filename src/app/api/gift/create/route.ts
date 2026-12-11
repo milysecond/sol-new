@@ -18,20 +18,20 @@ import {
   type GiftToken,
 } from "@/lib/gift-link";
 import { redactRpcError } from "@/lib/redact-error";
+import { clientIpFrom, hitRateLimits } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
-const recentIPs = new Map<string, number[]>();
 const RATE_LIMIT = 30;
 const WINDOW_MS = 60_000;
 
-function isRateLimited(ip: string): boolean {
-  const now = Date.now();
-  const timestamps = (recentIPs.get(ip) || []).filter((t) => now - t < WINDOW_MS);
-  if (timestamps.length >= RATE_LIMIT) return true;
-  timestamps.push(now);
-  recentIPs.set(ip, timestamps);
-  return false;
+/** Turso-backed per-IP limit (audit M-2); fails closed on a store error. */
+async function isRateLimited(ip: string): Promise<boolean> {
+  try {
+    return Boolean(await hitRateLimits([{ key: `gift-create:ip:${ip}`, limit: RATE_LIMIT, windowSec: WINDOW_MS / 1000 }]));
+  } catch {
+    return true;
+  }
 }
 
 function isPubkeyish(s: unknown): s is string {
@@ -75,9 +75,8 @@ async function resolveMintMeta(
  * decimals/programId optional for SPL (auto-resolved on-chain if omitted)
  */
 export async function POST(req: NextRequest) {
-  const ip =
-    req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip") || "unknown";
-  if (isRateLimited(ip)) {
+  const ip = clientIpFrom(req.headers);
+  if (await isRateLimited(ip)) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 });
   }
 

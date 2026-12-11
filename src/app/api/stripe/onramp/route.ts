@@ -8,21 +8,21 @@ import {
 } from "@/lib/stripe";
 import { notifyEvent } from "@/lib/notify";
 import { redactRpcError } from "@/lib/redact-error";
+import { clientIpFrom, hitRateLimits } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const noStore = { "Cache-Control": "no-store" };
 
-const recentIPs = new Map<string, number[]>();
 
-function rateLimited(ip: string): boolean {
-  const now = Date.now();
-  const ts = (recentIPs.get(ip) || []).filter((t) => now - t < 60_000);
-  if (ts.length >= 12) return true;
-  ts.push(now);
-  recentIPs.set(ip, ts);
-  return false;
+/** Turso-backed per-IP limit (audit M-2); fails open on a store error. */
+async function rateLimited(ip: string): Promise<boolean> {
+  try {
+    return Boolean(await hitRateLimits([{ key: `stripe-onramp:ip:${ip}`, limit: 12, windowSec: 60 }]));
+  } catch {
+    return false;
+  }
 }
 
 function clientIp(req: NextRequest): string | undefined {
@@ -59,7 +59,7 @@ export async function GET() {
  */
 export async function POST(req: NextRequest) {
   const ip = clientIp(req) || "unknown";
-  if (rateLimited(ip)) {
+  if (await rateLimited(clientIpFrom(req.headers))) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 });
   }
 

@@ -13,19 +13,19 @@ import {
 } from "@/lib/bridge";
 import { notifyEvent } from "@/lib/notify";
 import { resendConfigured, sendEmail, SITE_URL } from "@/lib/resend";
+import { clientIpFrom, hitRateLimits } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const recentIPs = new Map<string, number[]>();
 
-function rateLimited(ip: string): boolean {
-  const now = Date.now();
-  const ts = (recentIPs.get(ip) || []).filter((t) => now - t < 60_000);
-  if (ts.length >= 8) return true;
-  ts.push(now);
-  recentIPs.set(ip, ts);
-  return false;
+/** Turso-backed per-IP limit (audit M-2); fails open on a store error. */
+async function rateLimited(ip: string): Promise<boolean> {
+  try {
+    return Boolean(await hitRateLimits([{ key: `bridge-kyc:ip:${ip}`, limit: 8, windowSec: 60 }]));
+  } catch {
+    return false;
+  }
 }
 
 const noStore = { "Cache-Control": "no-store" };
@@ -168,8 +168,8 @@ export async function GET(req: NextRequest) {
  * Customer must open tos_link (Bridge terms) AND kyc_link (Persona) themselves.
  */
 export async function POST(req: NextRequest) {
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-  if (rateLimited(ip)) {
+  const ip = clientIpFrom(req.headers);
+  if (await rateLimited(ip)) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 });
   }
   if (!bridgeConfigured()) {

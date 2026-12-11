@@ -8,8 +8,56 @@ import {
   Connection,
 } from "@solana/web3.js";
 import { notifyEvent } from "@/lib/notify";
-import { devnetRpcEndpoints } from "@/lib/rpc-server";
+import { devnetRpcEndpoints, mainnetRpcEndpoints } from "@/lib/rpc-server";
 import { redactRpcError } from "@/lib/redact-error";
+import { consumeOnce } from "@/lib/db";
+import { enforceRateLimits, ipRule } from "@/lib/rate-limit";
+
+const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]+$/;
+
+/** Ask an RPC whether a blockhash is still valid on that cluster. null = couldn't tell. */
+async function blockhashValidOn(endpoints: string[], blockhash: string): Promise<boolean | null> {
+  for (const url of endpoints) {
+    try {
+      const conn = new Connection(url, "confirmed");
+      const r = await conn.isBlockhashValid(blockhash, { commitment: "confirmed" });
+      return Boolean(r.value);
+    } catch {
+      /* next */
+    }
+  }
+  return null;
+}
+
+/**
+ * The faucet key must only ever sign devnet transactions (audit M-7). A
+ * client-supplied blockhash is accepted only when a devnet RPC confirms it, or
+ * — if the Worker can't reach devnet (public devnet blocks CF IPs) — when
+ * mainnet positively says it is NOT a mainnet blockhash. Anything else: refuse.
+ */
+async function isDevnetBlockhash(blockhash: string): Promise<boolean> {
+  if (!BASE58_RE.test(blockhash) || blockhash.length < 32 || blockhash.length > 44) return false;
+  const onDevnet = await blockhashValidOn(devnetRpcEndpoints(), blockhash);
+  if (onDevnet === true) return true;
+  if (onDevnet === false) return false;
+  const onMainnet = await blockhashValidOn(mainnetRpcEndpoints(), blockhash);
+  return onMainnet === false;
+}
+
+/** Confirmed on devnet with no error? null = couldn't reach devnet. */
+async function devnetSignatureConfirmed(signature: string): Promise<boolean | null> {
+  for (const url of devnetRpcEndpoints()) {
+    try {
+      const conn = new Connection(url, "confirmed");
+      const st = await conn.getSignatureStatuses([signature]);
+      const v = st.value[0];
+      return Boolean(v && !v.err && (v.confirmationStatus === "confirmed" || v.confirmationStatus === "finalized"));
+    } catch {
+      /* next */
+    }
+  }
+  return null;
+}
 
 const AIRDROP_AMOUNT = 0.1 * LAMPORTS_PER_SOL;
 
@@ -123,6 +171,10 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  // Turso-backed per-IP limit (audit M-7). One claim takes up to 3 calls
+  // (try → sign → report), so 6/hr ≈ 2 claims/hr. Fails closed.
+  const ipLimited = await enforceRateLimits([ipRule(req.headers, "airdrop", 6, 3600)], { failClosed: true });
+  if (ipLimited) return ipLimited;
   try {
     const body = (await req.json()) as {
       address?: string;
@@ -144,9 +196,19 @@ export async function POST(req: NextRequest) {
 
     const faucet = getFaucetKeypair();
 
-    // Client confirmed broadcast
-    if (body.signature && body.signature.length >= 64 && !body.blockhash) {
-      void notifyEvent(
+    // Client reports its broadcast. Only notify for a signature that is
+    // actually confirmed on devnet, once (audit M-7).
+    if (typeof body.signature === "string" && !body.blockhash) {
+      const sig = body.signature.trim();
+      if (sig.length < 64 || sig.length > 100 || !BASE58_RE.test(sig)) {
+        return NextResponse.json({ ok: false, error: "Invalid signature" }, { status: 400 });
+      }
+      const confirmed = await devnetSignatureConfirmed(sig);
+      if (confirmed === false) {
+        return NextResponse.json({ ok: false, error: "Signature not confirmed on devnet" }, { status: 400 });
+      }
+      const first = confirmed === true && (await consumeOnce("airdrop-notify", sig, Date.now() / 1000 + 86_400).catch(() => false));
+      if (first) void notifyEvent(
         {
           kind: "airdrop",
           emoji: "💧",
@@ -154,7 +216,7 @@ export async function POST(req: NextRequest) {
           fields: {
             recipient: address,
             amount: 0.1,
-            signature: body.signature,
+            signature: sig,
             method: "client_broadcast",
           },
         },
@@ -162,15 +224,26 @@ export async function POST(req: NextRequest) {
       );
       return NextResponse.json({
         ok: true,
-        signature: body.signature,
+        signature: sig,
         amount: 0.1,
         method: "client_broadcast",
-        explorer: `/receipt/${body.signature}`,
+        explorer: `/receipt/${sig}`,
       });
     }
 
+    // Per-recipient cap ≈ 2 airdrops/day. A claim can hit this twice (server
+    // try, then the client-blockhash sign), so the bucket allows 4.
+    const recipientLimited = await enforceRateLimits(
+      [{ key: `airdrop:to:${recipient.toBase58()}`, limit: 4, windowSec: 86_400 }],
+      { failClosed: true, message: "This wallet already got today's devnet SOL. Try again tomorrow." },
+    );
+
     // Client provides blockhash → we sign → client broadcasts
     if (body.blockhash) {
+      if (recipientLimited) return recipientLimited;
+      if (typeof body.blockhash !== "string" || !(await isDevnetBlockhash(body.blockhash))) {
+        return NextResponse.json({ ok: false, error: "Blockhash is not a current devnet blockhash" }, { status: 400 });
+      }
       const tx = new Transaction().add(
         SystemProgram.transfer({
           fromPubkey: faucet.publicKey,
@@ -193,6 +266,8 @@ export async function POST(req: NextRequest) {
         amount: 0.1,
       });
     }
+
+    if (recipientLimited) return recipientLimited;
 
     // Try server-side first
     const sent = await tryServerSend(recipient, faucet);

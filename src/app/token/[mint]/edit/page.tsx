@@ -15,6 +15,7 @@ import { getPasskeyKeypair } from "@/lib/passkey-wallet";
 import { useImagePaste } from "@/lib/use-image-paste";
 import { ed25519 } from "@noble/curves/ed25519";
 import bs58 from "bs58";
+import { metadataUpdateMessage } from "@/lib/metadata-update";
 
 type TokenView = {
   name: string;
@@ -259,7 +260,8 @@ export default function EditTokenMetadataPage() {
 
       const { keypair } = await getPasskeyKeypair();
       const nonce = Date.now();
-      const message = `sol.new:update-metadata:${token.mint_address}:${nonce}`;
+      // v2: signature binds a hash of exactly these updates (audit M-6).
+      const message = await metadataUpdateMessage(token.mint_address, nonce, updates);
       const sig = ed25519.sign(new TextEncoder().encode(message), keypair.secretKey.slice(0, 32));
 
       const res = await fetch(`/api/token/${token.mint_address}/metadata`, {

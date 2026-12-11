@@ -10,6 +10,7 @@ import {
 } from "@solana/web3.js";
 import { redactRpcError } from "@/lib/redact-error";
 import { validatePromoCode, redeemPromoCode, initDb } from "@/lib/db";
+import { clientIpFrom, hitRateLimits } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -22,22 +23,21 @@ const FUND_AMOUNTS: Record<string, number> = {
 };
 
 // Per-isolate rate limit (defense in depth; promo redeem is the real control)
-const recentIPs = new Map<string, number[]>();
 const RATE_LIMIT = 5;
 const WINDOW_MS = 60_000;
 
-function isRateLimited(ip: string): boolean {
-  const now = Date.now();
-  const timestamps = (recentIPs.get(ip) || []).filter((t) => now - t < WINDOW_MS);
-  if (timestamps.length >= RATE_LIMIT) return true;
-  timestamps.push(now);
-  recentIPs.set(ip, timestamps);
-  return false;
+/** Turso-backed per-IP limit (audit M-2); fails closed on a store error. */
+async function isRateLimited(ip: string): Promise<boolean> {
+  try {
+    return Boolean(await hitRateLimits([{ key: `promo-fund:ip:${ip}`, limit: RATE_LIMIT, windowSec: WINDOW_MS / 1000 }]));
+  } catch {
+    return true;
+  }
 }
 
 export async function POST(req: NextRequest) {
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-  if (isRateLimited(ip)) {
+  const ip = clientIpFrom(req.headers);
+  if (await isRateLimited(ip)) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 });
   }
 

@@ -585,7 +585,14 @@ export async function getWalletByPublicKey(publicKey: string) {
   };
 }
 
-/** Upsert email ↔ wallet link (verified only after passkey proof on /magic). */
+/**
+ * Upsert email ↔ wallet link (verified only after passkey proof on /magic).
+ *
+ * A verified binding is never replaced by an unverified request (audit M-1):
+ * anyone can POST an email + their own wallet, so an unverified write may only
+ * create a row or replace another *unverified* one. Re-binding a verified email
+ * to a new wallet requires `verified: true` (i.e. a consumed magic link).
+ */
 export async function upsertWalletEmail(opts: {
   email: string;
   wallet: string;
@@ -601,7 +608,8 @@ export async function upsertWalletEmail(opts: {
             wallet = excluded.wallet,
             credential_id = NULL,
             verified = CASE WHEN excluded.verified = 1 THEN 1 ELSE wallet_emails.verified END,
-            verified_at = CASE WHEN excluded.verified = 1 THEN datetime('now') ELSE wallet_emails.verified_at END`,
+            verified_at = CASE WHEN excluded.verified = 1 THEN datetime('now') ELSE wallet_emails.verified_at END
+          WHERE excluded.verified = 1 OR wallet_emails.verified = 0`,
     args: [
       email,
       opts.wallet,
@@ -609,6 +617,43 @@ export async function upsertWalletEmail(opts: {
       verified,
     ],
   });
+}
+
+let usedNoncesReady: Promise<unknown> | null = null;
+
+/**
+ * Record a one-time key (magic-link token hash, signed-request signature, …).
+ * Returns true the first time and false on any replay. `expiresAt` is unix
+ * seconds; expired rows are pruned opportunistically. Used by audit M-1 / M-6.
+ */
+export async function consumeOnce(scope: string, key: string, expiresAt: number): Promise<boolean> {
+  usedNoncesReady ??= db
+    .execute(
+      `CREATE TABLE IF NOT EXISTS used_nonces (
+        k TEXT PRIMARY KEY,
+        expires_at INTEGER NOT NULL
+      )`,
+    )
+    .catch((e) => {
+      usedNoncesReady = null;
+      throw e;
+    });
+  await usedNoncesReady;
+  const r = await db.execute({
+    sql: "INSERT INTO used_nonces (k, expires_at) VALUES (?, ?) ON CONFLICT(k) DO NOTHING",
+    args: [`${scope}:${key}`, Math.floor(expiresAt)],
+  });
+  if (Math.random() < 0.02) {
+    void db
+      .execute({ sql: "DELETE FROM used_nonces WHERE expires_at < ?", args: [Math.floor(Date.now() / 1000) - 3600] })
+      .catch(() => {});
+  }
+  return r.rowsAffected === 1;
+}
+
+/** Single-use magic links (audit M-1). `tokenHash` = SHA-256 hex of the JWT. */
+export function consumeMagicLinkToken(tokenHash: string, expiresAt: number): Promise<boolean> {
+  return consumeOnce("magic", tokenHash, expiresAt);
 }
 
 export async function getWalletEmail(email: string) {
@@ -777,6 +822,15 @@ export async function savePushSubscription(data: {
             topics = excluded.topics`,
     args: [data.endpoint, data.p256dh || null, data.auth || null, data.type || "web", data.wallet || null, data.topics || "tx,launch"],
   });
+}
+
+/** How many push endpoints are bound to a wallet (caps notification fan-out — audit M-5). */
+export async function countPushSubscriptionsForWallet(wallet: string, excludeEndpoint?: string): Promise<number> {
+  const r = await db.execute({
+    sql: "SELECT COUNT(*) AS n FROM push_subscriptions WHERE wallet = ? AND endpoint != ?",
+    args: [wallet, excludeEndpoint ?? ""],
+  });
+  return Number(r.rows[0]?.n ?? 0);
 }
 
 export async function deletePushSubscription(endpoint: string) {
@@ -965,7 +1019,10 @@ export async function createPromoCode(opts: { code?: string; uses?: number; desc
 
 function randomCode(): string {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  return Array.from({ length: 8 }, () => chars[Math.floor(Math.random() * chars.length)]).join("");
+  // CSPRNG (audit M-2). 32 chars → 256 % 32 === 0, so `b % 32` is unbiased.
+  const bytes = new Uint8Array(10);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => chars[b % chars.length]).join("");
 }
 
 // ─── VRF / Fair draws ─────────────────────────────────────────────────────────

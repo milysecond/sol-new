@@ -60,16 +60,16 @@ function ataCreate(payer: PublicKey, owner: PublicKey, m = mint, prog = TOKEN_PR
     data: Buffer.from([1]),
   });
 }
-function transferChecked(src: PublicKey, dst: PublicKey, authority: PublicKey, prog = TOKEN_PROGRAM) {
+function transferChecked(src: PublicKey, dst: PublicKey, authority: PublicKey, prog = TOKEN_PROGRAM, m = mint, amount = BigInt(1_000_000)) {
   return new TransactionInstruction({
     programId: prog,
     keys: [
       { pubkey: src, isSigner: false, isWritable: true },
-      { pubkey: mint, isSigner: false, isWritable: false },
+      { pubkey: m, isSigner: false, isWritable: false },
       { pubkey: dst, isSigner: false, isWritable: true },
       { pubkey: authority, isSigner: true, isWritable: false },
     ],
-    data: Buffer.from([12, ...u64(BigInt(1_000_000)), 6]),
+    data: Buffer.from([12, ...u64(amount), 6]),
   });
 }
 function closeAccount(account: PublicKey, dest: PublicKey, authority: PublicKey, prog = TOKEN_PROGRAM) {
@@ -130,7 +130,7 @@ test("allows the gift-claim sweep with SPL + Token-2022 tokens", () => {
     transferChecked(ata(gift.publicKey, mint), ata(user, mint), gift.publicKey),
     closeAccount(ata(gift.publicKey, mint), user, gift.publicKey),
     ataCreate(feePayer.publicKey, user, m22, TOKEN_2022_PROGRAM),
-    transferChecked(ata(gift.publicKey, m22, TOKEN_2022_PROGRAM), ata(user, m22, TOKEN_2022_PROGRAM), gift.publicKey, TOKEN_2022_PROGRAM),
+    transferChecked(ata(gift.publicKey, m22, TOKEN_2022_PROGRAM), ata(user, m22, TOKEN_2022_PROGRAM), gift.publicKey, TOKEN_2022_PROGRAM, m22),
     closeAccount(ata(gift.publicKey, m22, TOKEN_2022_PROGRAM), user, gift.publicKey, TOKEN_2022_PROGRAM),
     SystemProgram.transfer({ fromPubkey: gift.publicKey, toPubkey: user, lamports: 2_000_000 }),
   ]);
@@ -164,6 +164,53 @@ test("reports user signers and ATA owners for rate limiting", () => {
 });
 
 // ── Rejected: drains and abuse ────────────────────────────────────────────
+
+test("M-3: rejects a sponsored ATA that receives no tokens (create-then-close rent drain)", () => {
+  reject([ataCreate(feePayer.publicKey, attacker), SystemProgram.transfer({ fromPubkey: gift.publicKey, toPubkey: attacker, lamports: 1 })], /must receive a token transfer/);
+});
+
+test("M-3: rejects a sponsored ATA closed in the same tx", () => {
+  const atk = Keypair.generate();
+  reject([
+    ataCreate(feePayer.publicKey, atk.publicKey),
+    transferChecked(ata(gift.publicKey, mint), ata(atk.publicKey, mint), gift.publicKey),
+    closeAccount(ata(atk.publicKey, mint), atk.publicKey, atk.publicKey),
+  ], /closed in the same transaction/);
+});
+
+test("M-3: rejects zero-amount, wrong-mint, or self-funded transfers into a sponsored ATA", () => {
+  const atk = Keypair.generate();
+  const other = Keypair.generate().publicKey;
+  reject([
+    ataCreate(feePayer.publicKey, user),
+    transferChecked(ata(gift.publicKey, mint), ata(user, mint), gift.publicKey, TOKEN_PROGRAM, mint, BigInt(0)),
+  ], /must receive a token transfer/);
+  reject([
+    ataCreate(feePayer.publicKey, user),
+    transferChecked(ata(gift.publicKey, other), ata(user, mint), gift.publicKey, TOKEN_PROGRAM, other),
+  ], /must receive a token transfer/);
+  reject([
+    ataCreate(feePayer.publicKey, atk.publicKey),
+    transferChecked(Keypair.generate().publicKey, ata(atk.publicKey, mint), atk.publicKey),
+  ], /must receive a token transfer/);
+});
+
+test("M-3: rejects only the unfunded ATA when one of several is unfunded", () => {
+  const m2 = Keypair.generate().publicKey;
+  reject([
+    ataCreate(feePayer.publicKey, user),
+    transferChecked(ata(gift.publicKey, mint), ata(user, mint), gift.publicKey),
+    ataCreate(feePayer.publicKey, user, m2),
+  ], /Instruction 2: sponsored token account must receive/);
+});
+
+test("M-3: an ATA the user pays for themselves needs no transfer", () => {
+  const owner = Keypair.generate();
+  allow([
+    ataCreate(owner.publicKey, owner.publicKey),
+    closeAccount(Keypair.generate().publicKey, owner.publicKey, owner.publicKey),
+  ]);
+});
 
 test("rejects a System transfer out of the fee payer (the original drain)", () => {
   reject([SystemProgram.transfer({ fromPubkey: feePayer.publicKey, toPubkey: attacker, lamports: 1 })], /fee payer/);
