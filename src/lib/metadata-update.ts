@@ -14,6 +14,7 @@ export const EDITABLE_METADATA_KEYS = [
   "website",
   "twitter",
   "telegram",
+  "discord",
   "instagram",
   "github",
   "youtube",
@@ -22,7 +23,7 @@ export const EDITABLE_METADATA_KEYS = [
 export type EditableMetadataKey = (typeof EDITABLE_METADATA_KEYS)[number];
 
 /** Fields that must be https URLs. */
-const URL_ONLY = new Set<string>(["image", "website", "youtube"]);
+const URL_ONLY = new Set<string>(["image", "website", "youtube", "discord"]);
 /** Fields that may be an https URL or a plain @handle. */
 const URL_OR_HANDLE = new Set<string>(["twitter", "telegram", "instagram", "github", "tiktok"]);
 const MAX_LEN = 500;

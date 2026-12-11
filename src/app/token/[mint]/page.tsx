@@ -234,7 +234,7 @@ export default function LaunchPage() {
 
           {publicKey && publicKey === token.wallet && (
             <Link
-              href={`/token/${token.mint_address}/edit`}
+              href={`/manage/${token.mint_address}`}
               className="flex items-center justify-center gap-2 w-full bg-orange-500/10 hover:bg-orange-500/15 border border-orange-400/30 text-orange-500 dark:text-orange-400 rounded-xl px-4 py-2.5 transition cursor-pointer"
             >
               <Pencil className="w-4 h-4" />
