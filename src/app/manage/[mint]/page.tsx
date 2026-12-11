@@ -342,6 +342,13 @@ export default function ManageTokenPage() {
                     Send
                   </Link>
                 </div>
+                <Link
+                  href={`/pool?mint=${encodeURIComponent(token.mint)}`}
+                  data-testid="manage-create-lp"
+                  className="rounded-2xl border border-orange-400/40 text-orange-600 dark:text-orange-300 font-semibold min-h-[44px] flex items-center justify-center text-sm"
+                >
+                  Create LP on Meteora
+                </Link>
 
                 {/* Wallet / capability status */}
                 {!publicKey ? (

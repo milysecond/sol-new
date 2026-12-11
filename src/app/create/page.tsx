@@ -397,6 +397,12 @@ export default function CreateTokenPage() {
                   </a>
                 ))}
               </div>
+              <Link
+                href={`/pool?mint=${done.mint}`}
+                className="rounded-2xl border border-orange-400/40 text-orange-600 dark:text-orange-300 font-semibold min-h-[48px] flex items-center justify-center text-sm"
+              >
+                Create LP on Meteora
+              </Link>
               <div className="grid grid-cols-2 gap-2">
                 <Link
                   href={`/portfolio/${done.owner}`}
