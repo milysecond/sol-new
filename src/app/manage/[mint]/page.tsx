@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { AlertTriangle, ArrowLeft, Check, ChevronDown, Copy, ExternalLink, ImagePlus, Lock, ShieldCheck } from "lucide-react";
+import { AlertTriangle, Flame, ArrowLeft, Check, ChevronDown, Copy, ExternalLink, ImagePlus, Lock, ShieldCheck } from "lucide-react";
 import type { Keypair } from "@solana/web3.js";
 import { Navbar } from "@/components/navbar";
 import { PageTransition } from "@/components/page-transition";
@@ -15,12 +15,15 @@ import { getPasskeyKeypair } from "@/lib/passkey-wallet";
 import { friendlyError } from "@/lib/friendly-errors";
 import { NAME_MAX_BYTES, SYMBOL_MAX_BYTES } from "@/lib/create-token/token";
 import {
+  type HolderBalance,
   type ManageAction,
   capabilitiesFor,
   formatRawAmount,
   mintHeadroom,
   parseAddress,
   parseUiAmount,
+  percentOfRaw,
+  validateBurn,
   type TokenState,
 } from "@/lib/manage-token/token";
 import { jupiterBuyUrl, sendTokenHref } from "@/lib/manage-token/links";
@@ -120,6 +123,9 @@ export default function ManageTokenPage() {
 
   const [token, setToken] = useState<PublicToken | null>(null);
   const [offchain, setOffchain] = useState<Offchain | null>(null);
+  const [balance, setBalance] = useState<HolderBalance | null>(null);
+  const [burnAmount, setBurnAmount] = useState("");
+  const [confirmBurn, setConfirmBurn] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -156,11 +162,18 @@ export default function ManageTokenPage() {
     }
     setLoading(true);
     try {
-      const res = await fetch(`/api/manage/token/${mintParam}`, { cache: "no-store" });
-      const j = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; token?: PublicToken; offchain?: Offchain | null };
+      const res = await fetch(`/api/manage/token/${mintParam}${publicKey ? `?owner=${encodeURIComponent(publicKey)}` : ""}`, { cache: "no-store" });
+      const j = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        token?: PublicToken;
+        offchain?: Offchain | null;
+        balance?: HolderBalance | null;
+      };
       if (!res.ok || !j.ok || !j.token) throw new Error(j.error || "Couldn't load this token");
       setToken(j.token);
       setOffchain(j.offchain ?? null);
+      setBalance(j.balance ?? null);
       setLoadError(null);
       const md = j.token.metadata;
       const oc = j.offchain;
@@ -178,7 +191,7 @@ export default function ManageTokenPage() {
     } finally {
       setLoading(false);
     }
-  }, [mintParam, mintValid]);
+  }, [mintParam, mintValid, publicKey]);
 
   useEffect(() => {
     void load();
@@ -202,11 +215,11 @@ export default function ManageTokenPage() {
   const cap = token ? capabilitiesFor(token, publicKey) : null;
   const anyCap = !!cap && Object.values(cap).some(Boolean);
 
-  const run = async (action: ManageAction, payload: Record<string, unknown>, doneText: string, opts?: { logo?: File | null }) => {
-    if (!publicKey || busy) return;
+  const run = async (action: ManageAction, payload: Record<string, unknown>, doneText: string, opts?: { logo?: File | null }): Promise<boolean> => {
+    if (!publicKey || busy) return false;
     if (network !== "mainnet") {
       setError("Switch to mainnet to manage a token.");
-      return;
+      return false;
     }
     setError(null);
     setSuccess(null);
@@ -232,12 +245,14 @@ export default function ManageTokenPage() {
       const built = await requestBuild(body);
       const signature = await signSendConfirm(built, { passkey, rpc, rotateMainnetRpc, onStage: stage });
       setSuccess({ text: doneText, signature });
+      return true;
       setConfirming(null);
       if (action === "mint") setAmount("");
       await load();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setError(/cancel|notallowed|denied|reject/i.test(msg) ? "Cancelled. Nothing changed." : friendlyError(e, msg));
+      return false;
     } finally {
       setBusy(null);
     }
@@ -265,6 +280,12 @@ export default function ManageTokenPage() {
 
   const label_ = (a: ManageAction, idle: string) => (busy?.action === a ? STAGE_LABEL[busy.stage] : idle);
   const image = imagePreview || offchain?.image || "";
+
+  const heldRaw = balance?.account ? BigInt(balance.raw || "0") : BigInt(0);
+  const holdsToken = heldRaw > BigInt(0);
+  const burnCheck = token && burnAmount ? validateBurn(burnAmount, token.decimals, balance) : null;
+  const canBurn = !!burnCheck?.ok && !busy;
+  const sym = md?.symbol ? `$${md.symbol}` : "tokens";
 
   return (
     <div className="min-h-dvh bg-white dark:bg-black text-gray-900 dark:text-white flex flex-col">
@@ -543,6 +564,64 @@ export default function ManageTokenPage() {
                   </section>
                 )}
 
+                {/* Burn */}
+                {publicKey && (
+                  <section className={card} data-testid="manage-burn">
+                    <div className="flex items-center gap-2">
+                      <Flame size={15} className="text-orange-500" />
+                      <h2 className="flex-1 text-sm font-semibold">Burn tokens</h2>
+                      <span className="text-xs text-gray-500 dark:text-white/50" data-testid="manage-burn-balance">
+                        Balance: <span className="font-mono">{balance?.ui ?? "0"}</span>
+                      </span>
+                    </div>
+                    {holdsToken ? (
+                      <>
+                        <input
+                          className={`${input} font-mono`}
+                          inputMode="decimal"
+                          placeholder="Amount to burn"
+                          value={burnAmount}
+                          onChange={(e) => setBurnAmount(e.target.value.replace(/[^\d.,]/g, ""))}
+                          disabled={!!busy}
+                          aria-label="Amount to burn"
+                        />
+                        <div className="grid grid-cols-4 gap-2">
+                          {([10, 25, 50, 100] as const).map((pct) => (
+                            <button
+                              key={pct}
+                              type="button"
+                              disabled={!!busy}
+                              data-testid={`manage-burn-${pct}`}
+                              onClick={() => setBurnAmount(formatRawAmount(percentOfRaw(heldRaw, pct), token.decimals))}
+                              className="rounded-xl border border-black/10 dark:border-white/15 py-2 text-xs font-semibold disabled:opacity-40"
+                            >
+                              {pct === 100 ? "Max" : `${pct}%`}
+                            </button>
+                          ))}
+                        </div>
+                        {burnCheck && !burnCheck.ok && <p className="text-xs text-red-500" data-testid="manage-burn-error">{burnCheck.error}</p>}
+                        {balance?.frozen && <p className="text-xs text-red-500">Your token account is frozen.</p>}
+                        <button
+                          type="button"
+                          disabled={!canBurn}
+                          data-testid="manage-burn-submit"
+                          onClick={() => {
+                            setError(null);
+                            setConfirmBurn(true);
+                          }}
+                          className="w-full rounded-2xl border border-red-500/40 text-red-600 dark:text-red-400 font-semibold min-h-[48px] text-sm disabled:opacity-40"
+                        >
+                          {label_("burn", "Burn")}
+                        </button>
+                      </>
+                    ) : (
+                      <p className="text-xs text-gray-500 dark:text-white/50" data-testid="manage-burn-zero">
+                        You hold 0 of this token, so there&apos;s nothing to burn.
+                      </p>
+                    )}
+                  </section>
+                )}
+
                 {/* Danger zone */}
                 {(cap?.revokeMint || cap?.revokeFreeze || cap?.lock) && (
                   <section className="rounded-2xl border border-red-500/25" data-testid="manage-danger">
@@ -581,6 +660,46 @@ export default function ManageTokenPage() {
           </div>
         </PageTransition>
       </main>
+
+      {/* Burn confirmation */}
+      {confirmBurn && token && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 px-3 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-0" role="dialog" aria-modal="true" data-testid="manage-burn-confirm">
+          <div className="w-full max-w-sm rounded-3xl bg-white dark:bg-zinc-900 p-5 space-y-4">
+            <div className="flex items-center gap-2">
+              <Flame size={18} className="text-red-500" />
+              <h3 className="font-bold">
+                Burn {burnCheck?.ok ? formatRawAmount(burnCheck.raw, token.decimals) : burnAmount} {sym}?
+              </h3>
+            </div>
+            <p className="text-sm text-gray-600 dark:text-white/60">
+              These tokens are destroyed and the total supply drops by the same amount. <span className="font-semibold">This can&apos;t be undone.</span>
+            </p>
+            {error && <p className="text-sm text-red-500">{error}</p>}
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={() => setConfirmBurn(false)} disabled={!!busy} className="rounded-2xl border border-black/10 dark:border-white/15 font-semibold min-h-[48px] text-sm">
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!!busy || !burnCheck?.ok}
+                data-testid="manage-burn-confirm-submit"
+                onClick={() =>
+                  void run("burn", { amount: burnAmount }, `Burned ${burnCheck?.ok ? formatRawAmount(burnCheck.raw, token.decimals) : burnAmount} ${sym}`).then((ok) => {
+                    if (ok) {
+                      setConfirmBurn(false);
+                      setBurnAmount("");
+                    }
+                  })
+                }
+                className="rounded-2xl bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white font-semibold min-h-[48px] text-sm flex items-center justify-center gap-1.5 px-2"
+              >
+                {busy && <Spinner size={14} className="w-3.5 h-3.5" />}
+                {busy ? STAGE_LABEL[busy.stage] : "Burn forever"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Irreversible-action confirmation */}
       {confirming && token && (

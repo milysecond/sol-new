@@ -2,9 +2,9 @@
  * Server-side reads for /manage: SPL mint + Metaplex metadata + off-chain JSON.
  */
 import type { Connection, PublicKey } from "@solana/web3.js";
-import { unpackMint } from "@solana/spl-token";
+import { getAssociatedTokenAddressSync, unpackAccount, unpackMint } from "@solana/spl-token";
 import { metadataPda } from "@/lib/create-token/token";
-import { decodeMetadata, tokenProgramFor, type TokenState } from "@/lib/manage-token/token";
+import { decodeMetadata, emptyBalance, formatRawAmount, tokenProgramFor, type HolderBalance, type TokenState } from "@/lib/manage-token/token";
 
 export class NotAMintError extends Error {}
 
@@ -96,5 +96,19 @@ export async function loadOffchain(uri: string): Promise<OffchainMeta | null> {
     };
   } catch {
     return null;
+  }
+}
+
+/** The holder's associated token account balance for this mint (classic SPL or Token-2022). */
+export async function loadHolderBalance(conn: Connection, mint: PublicKey, owner: PublicKey, programId: PublicKey, decimals: number): Promise<HolderBalance> {
+  const ata = getAssociatedTokenAddressSync(mint, owner, false, programId);
+  const info = await conn.getAccountInfo(ata, "confirmed");
+  if (!info) return emptyBalance();
+  try {
+    const a = unpackAccount(ata, info, programId);
+    if (!a.mint.equals(mint) || !a.owner.equals(owner)) return emptyBalance();
+    return { account: ata.toBase58(), raw: a.amount.toString(), ui: formatRawAmount(a.amount, decimals), frozen: a.isFrozen };
+  } catch {
+    return emptyBalance();
   }
 }

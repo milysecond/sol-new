@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Connection, Keypair, PublicKey, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
-import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { buildCreateTokenInstructions, metadataPda, validateCreateInput } from "../create-token/token";
 import {
+  MANAGE_ACTIONS,
   U64_MAX,
   buildMintMoreInstructions,
   buildRevokeInstructions,
@@ -13,7 +14,12 @@ import {
   decodeMetadata,
   denyReason,
   encodeUpdateMetadataV2,
+  buildBurnInstructions,
+  emptyBalance,
   formatRawAmount,
+  percentOfRaw,
+  validateBurn,
+  type HolderBalance,
   mintHeadroom,
   nextDataV2,
   parseAddress,
@@ -249,4 +255,97 @@ test("mainnet simulation (MANAGE_SIM=1)", { skip: process.env.MANAGE_SIM !== "1"
   assert.equal(after.symbol, "RNM");
   assert.equal(after.isMutable, false);
   console.log(`  manage sim ok: CU=${sim.value.unitsConsumed}, txBytes=${vtx.serialize().length}`);
+});
+
+/* ------------------------------------------------------------------ */
+/* Burn                                                                */
+/* ------------------------------------------------------------------ */
+
+test("burn: non-authority holders are allowed", () => {
+  const holder = Keypair.generate().publicKey.toBase58();
+  const revoked = { mintAuthority: null, freezeAuthority: null, metadata: { updateAuthority: holder, isMutable: false } };
+  const cap = capabilitiesFor(revoked, holder);
+  assert.ok(Object.values(cap).every((v) => !v));
+  assert.equal(canDo(cap, "burn"), true);
+  assert.ok(MANAGE_ACTIONS.includes("burn"));
+});
+
+test("burn: validation + BigInt math", () => {
+  const bal = (raw: string, frozen = false): HolderBalance => ({ account: Keypair.generate().publicKey.toBase58(), raw, ui: "", frozen });
+  const ok = validateBurn("1.5", 6, bal("2000000"));
+  assert.ok(ok.ok && ok.raw === BigInt(1_500_000));
+  const all = validateBurn("2", 6, bal("2000000"));
+  assert.ok(all.ok && all.raw === BigInt(2_000_000));
+  const over = validateBurn("2.000001", 6, bal("2000000"));
+  assert.ok(!over.ok && /Not enough/.test(over.error));
+  const none = validateBurn("1", 6, emptyBalance());
+  assert.ok(!none.ok && /doesn't hold/.test(none.error));
+  const missing = validateBurn("1", 6, null);
+  assert.ok(!missing.ok);
+  const frozen = validateBurn("1", 6, bal("2000000", true));
+  assert.ok(!frozen.ok && /frozen/.test(frozen.error));
+  for (const bad of ["0", "", "-1", "1e3", "0.0000001", "abc"]) assert.equal(validateBurn(bad, 6, bal("2000000")).ok, false);
+  // large balances beyond Number precision stay exact
+  const big = "18446744073709551615";
+  const b = validateBurn(big, 0, bal(big));
+  assert.ok(b.ok && b.raw === U64_MAX);
+  assert.equal(validateBurn("18446744073709551615", 0, bal("18446744073709551614")).ok, false);
+});
+
+test("burn: percentage chips round down exactly", () => {
+  assert.equal(percentOfRaw(BigInt(1000), 10), BigInt(100));
+  assert.equal(percentOfRaw("999", 25), BigInt(249));
+  assert.equal(percentOfRaw(BigInt(7), 50), BigInt(3));
+  assert.equal(percentOfRaw("12345", 100), BigInt(12345));
+  assert.equal(percentOfRaw(U64_MAX, 50), U64_MAX / BigInt(2));
+  assert.equal(percentOfRaw(BigInt(5), 10), BigInt(0));
+  assert.equal(percentOfRaw("5", 0), BigInt(0));
+});
+
+test("burn: BurnChecked instruction for SPL Token and Token-2022", () => {
+  const owner = Keypair.generate().publicKey;
+  const mint = Keypair.generate().publicKey;
+  for (const programId of [TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID]) {
+    const ata = Keypair.generate().publicKey;
+    const ixs = buildBurnInstructions({ owner, mint, ownerAta: ata, rawAmount: BigInt("12345678901234567"), decimals: 6, programId });
+    assert.equal(ixs.length, 3);
+    const burn = ixs[2]!;
+    assert.ok(burn.programId.equals(programId));
+    assert.equal(burn.data[0], 15); // BurnChecked
+    assert.equal(Buffer.from(burn.data).readBigUInt64LE(1), BigInt("12345678901234567"));
+    assert.equal(burn.data[9], 6); // decimals
+    assert.ok(burn.keys[0]!.pubkey.equals(ata) && burn.keys[0]!.isWritable);
+    assert.ok(burn.keys[1]!.pubkey.equals(mint) && burn.keys[1]!.isWritable);
+    assert.ok(burn.keys[2]!.pubkey.equals(owner) && burn.keys[2]!.isSigner);
+  }
+});
+
+test("burn: mainnet simulation, create then burn (MANAGE_SIM=1)", { skip: process.env.MANAGE_SIM !== "1" }, async () => {
+  const conn = new Connection(process.env.SIM_RPC || "https://api.mainnet-beta.solana.com", "confirmed");
+  const payer = new PublicKey(process.env.SIM_PAYER || "35SEA3BKkK6478u9ZhBDqSZCzhK1VBFY3QV2Rp6HqTf6");
+  const owner = Keypair.generate().publicKey;
+  const mint = Keypair.generate().publicKey;
+  // revokeMint: the holder can still burn after mint authority is gone.
+  const r = validateCreateInput({ name: "Sol New", symbol: "SNEW", description: "", imageUrl: IMG, supply: "1000", decimals: 6, revokeMint: true });
+  assert.ok(r.ok);
+  if (!r.ok) return;
+  const create = buildCreateTokenInstructions({ payer, owner, mint, input: r.value, rawAmount: r.rawAmount, metadataUri: IMG, mintRentLamports: await conn.getMinimumBalanceForRentExemption(82) });
+  const ata = getAssociatedTokenAddressSync(mint, owner, false, TOKEN_PROGRAM_ID);
+  const burn = buildBurnInstructions({ owner, mint, ownerAta: ata, rawAmount: percentOfRaw(r.rawAmount, 50), programId: TOKEN_PROGRAM_ID, decimals: 6 }).slice(2);
+  const { blockhash } = await conn.getLatestBlockhash();
+  const vtx = new VersionedTransaction(new TransactionMessage({ payerKey: payer, recentBlockhash: blockhash, instructions: [...create, ...burn] }).compileToLegacyMessage());
+  const pre = await conn.getBalance(payer);
+  const sim = await conn.simulateTransaction(vtx, {
+    sigVerify: false,
+    replaceRecentBlockhash: true,
+    accounts: { encoding: "base64", addresses: [payer.toBase58(), mint.toBase58(), ata.toBase58()] },
+  });
+  if (sim.value.err) console.log(sim.value.logs);
+  assert.equal(sim.value.err, null);
+  const [payerPost, mintPost, ataPost] = sim.value.accounts!;
+  // Mint supply (offset 36, u64 LE) and holder balance (offset 64) are both halved from 1000 * 10^6.
+  const u64 = (b64: string, off: number) => Buffer.from(b64, "base64").readBigUInt64LE(off);
+  assert.equal(u64(mintPost!.data[0], 36), r.rawAmount / BigInt(2));
+  assert.equal(u64(ataPost!.data[0], 64), r.rawAmount / BigInt(2));
+  console.log(`  burn sim ok: payer cost=${(pre - payerPost!.lamports) / 1e9} SOL (create included), CU=${sim.value.unitsConsumed}, txBytes=${vtx.serialize().length}`);
 });

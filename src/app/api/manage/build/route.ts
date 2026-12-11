@@ -10,7 +10,7 @@
  * can't alter it without invalidating the dev signature.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { Connection, Transaction, VersionedTransaction } from "@solana/web3.js";
+import { Connection, PublicKey, Transaction, VersionedTransaction } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import bs58 from "bs58";
 import { mainnetRpcUrl } from "@/lib/rpc-server";
@@ -20,10 +20,11 @@ import { DEV_ALERT_LAMPORTS, devWalletConfigured, loadDevWallet } from "@/lib/cr
 import { IrysBalanceError, isIrysGatewayUrl, uploadToIrys } from "@/lib/create-token/irys";
 import { alertOncePerHour } from "@/lib/create-token/alerts";
 import { buildMetadataJson, metadataPda, validateCreateInput } from "@/lib/create-token/token";
-import { NotAMintError, loadOffchain, loadTokenState } from "@/lib/manage-token/chain";
+import { NotAMintError, loadHolderBalance, loadOffchain, loadTokenState } from "@/lib/manage-token/chain";
 import {
   MANAGE_ACTIONS,
   type ManageAction,
+  buildBurnInstructions,
   buildMintMoreInstructions,
   buildRevokeInstructions,
   buildUpdateMetadataInstructions,
@@ -36,6 +37,7 @@ import {
   parseAddress,
   parseUiAmount,
   tokenProgramFor,
+  validateBurn,
   validateNameSymbol,
 } from "@/lib/manage-token/token";
 
@@ -119,8 +121,11 @@ export async function POST(req: NextRequest) {
     }
 
     // On-chain authority check BEFORE anything is spent or signed.
-    const cap = capabilitiesFor(state, ownerStr);
-    if (!canDo(cap, action)) throw new UserFacing(denyReason(state, action), 403);
+    // Burn is exempt: any holder may burn their own tokens, even if mint authority is revoked.
+    if (action !== "burn") {
+      const cap = capabilitiesFor(state, ownerStr);
+      if (!canDo(cap, action)) throw new UserFacing(denyReason(state, action), 403);
+    }
     const programId = tokenProgramFor(state.programId);
     if (!programId) throw new UserFacing("Unsupported token program");
 
@@ -146,7 +151,22 @@ export async function POST(req: NextRequest) {
     let ixs;
     let metadataUri: string | undefined;
 
-    if (action === "mint") {
+    if (action === "burn") {
+      const balance = await loadHolderBalance(conn, mint, owner, programId, state.decimals).catch(() => {
+        throw new UserFacing("Network busy — try again in a moment", 503);
+      });
+      const b = validateBurn(String(body.amount ?? ""), state.decimals, balance);
+      if (!b.ok) throw new UserFacing(b.error);
+      ixs = buildBurnInstructions({
+        owner,
+        mint,
+        ownerAta: new PublicKey(balance.account!),
+        rawAmount: b.raw,
+        decimals: state.decimals,
+        programId,
+      });
+      fields.amount = formatRawAmount(b.raw, state.decimals);
+    } else if (action === "mint") {
       const raw = parseUiAmount(String(body.amount ?? ""), state.decimals);
       if (raw === null) throw new UserFacing(`Enter an amount above 0 with at most ${state.decimals} decimals`);
       if (raw > mintHeadroom(BigInt(state.supply))) throw new UserFacing("That would push supply past the u64 maximum");
