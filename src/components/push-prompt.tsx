@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Bell, BellOff, X } from "lucide-react";
+import { usePathname } from "next/navigation";
 import { getPushPermission, subscribePush, unsubscribePush, touchPushSubscription, type PushPermission } from "@/lib/push-client";
 
 const DISMISS_KEY = "sol.new.push-dismissed";
@@ -10,6 +11,9 @@ export function PushPrompt({ wallet }: { wallet?: string }) {
   const [permission, setPermission] = useState<PushPermission>("default");
   const [show, setShow] = useState(false);
   const [loading, setLoading] = useState(false);
+  const pathname = usePathname();
+  // /create has a sticky Create button above the mobile nav; the prompt would cover it.
+  const hiddenHere = (pathname || "").startsWith("/create");
 
   useEffect(() => {
     const p = getPushPermission();
@@ -65,7 +69,7 @@ export function PushPrompt({ wallet }: { wallet?: string }) {
     );
   }
 
-  if (!show) return null;
+  if (!show || hiddenHere) return null;
 
   return (
     <div className="fixed left-3 right-3 bottom-24 sm:left-auto sm:right-6 sm:bottom-6 sm:max-w-sm z-[80]">

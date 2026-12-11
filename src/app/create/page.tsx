@@ -25,6 +25,20 @@ import {
   rawSupply,
 } from "@/lib/create-token/token";
 
+/** "1,000,000,000" → "1B", "2,500,000" → "2.5M" (display only). */
+function shortSupply(s: string): string {
+  const n = normalizeSupply(s);
+  if (n === null) return "?";
+  for (const [zeros, suffix] of [[12, "T"], [9, "B"], [6, "M"], [3, "K"]] as const) {
+    if (n.length > zeros) {
+      const head = n.slice(0, n.length - zeros);
+      const frac = n.slice(n.length - zeros, n.length - zeros + 1);
+      return `${head}${frac !== "0" ? `.${frac}` : ""}${suffix}`;
+    }
+  }
+  return formatSupply(n);
+}
+
 const IMAGE_MAX_BYTES = 96 * 1024;
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
@@ -146,7 +160,7 @@ export default function CreateTokenPage() {
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [supply, setSupply] = useState(formatSupply(DEFAULT_SUPPLY));
   const [decimals, setDecimals] = useState(DEFAULT_DECIMALS);
-  const [showSocials, setShowSocials] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [website, setWebsite] = useState("");
   const [twitter, setTwitter] = useState("");
   const [telegram, setTelegram] = useState("");
@@ -382,6 +396,19 @@ export default function CreateTokenPage() {
     );
   }
 
+  const advancedSummary = [
+    `${shortSupply(supply)} supply`,
+    `${decimals} decimals`,
+    revokeMint ? "Fixed supply" : "Mintable",
+    lockMetadata ? "Locked" : "Mutable",
+    revokeFreeze ? null : "Freezable",
+    [website, twitter, telegram, discord].filter((x) => x.trim()).length
+      ? `${[website, twitter, telegram, discord].filter((x) => x.trim()).length} socials`
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
   const primaryLabel = !publicKey ? (walletLoading ? "Connecting…" : "Connect wallet to create") : STATUS_LABEL[status];
   const onPrimary = () => {
     if (!publicKey) void connect();
@@ -392,24 +419,25 @@ export default function CreateTokenPage() {
   return (
     <div className="min-h-dvh bg-white dark:bg-black text-gray-900 dark:text-white flex flex-col">
       <Navbar />
-      <main className="flex-1 w-full max-w-md mx-auto px-4 pt-5 sm:pt-8 pb-[calc(10rem+env(safe-area-inset-bottom))] sm:pb-12">
+      <main className="flex-1 w-full max-w-md mx-auto px-4 pt-4 sm:pt-8 pb-[calc(10rem+env(safe-area-inset-bottom))] sm:pb-12">
         <PageTransition>
-          <div className="space-y-5">
-            <div className="text-center space-y-1.5">
-              <AnimatedIcon icon={Sparkles} size={32} className="text-orange-500" />
-              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Create a token</h1>
-              <p className="text-sm text-gray-500 dark:text-white/50">
-                Just a token. No bonding curve, no LP. Free: sol.new pays the network costs.
+          <div className="space-y-4">
+            <div className="text-center space-y-1">
+              <AnimatedIcon icon={Sparkles} size={26} className="text-orange-500" />
+              <h1 className="text-2xl font-bold tracking-tight">Create a token</h1>
+              <p className="text-xs sm:text-sm text-gray-500 dark:text-white/50">
+                No bonding curve, no LP. Free: sol.new pays.
               </p>
             </div>
 
-            <div className="flex gap-4 items-start">
+            <div className="space-y-4">
+            <div className="flex gap-3 items-start">
               <button
                 type="button"
                 onClick={() => fileRef.current?.click()}
                 disabled={busy}
                 data-testid="image-picker"
-                className="h-24 w-24 shrink-0 rounded-2xl border-2 border-dashed border-black/15 dark:border-white/15 flex flex-col items-center justify-center overflow-hidden bg-black/[0.03] dark:bg-white/[0.03] disabled:opacity-50"
+                className="h-[5.75rem] w-[5.75rem] shrink-0 rounded-2xl border-2 border-dashed border-black/15 dark:border-white/15 flex flex-col items-center justify-center overflow-hidden bg-black/[0.03] dark:bg-white/[0.03] disabled:opacity-50"
               >
                 {imagePreview ? (
                   // eslint-disable-next-line @next/next/no-img-element
@@ -432,7 +460,7 @@ export default function CreateTokenPage() {
                   e.target.value = "";
                 }}
               />
-              <div className="flex-1 min-w-0 space-y-3">
+              <div className="flex-1 min-w-0 space-y-2">
                 <div>
                   <label className={label} htmlFor="ct-name">Name</label>
                   <input id="ct-name" className={input} placeholder="My Token" value={name} maxLength={NAME_MAX_BYTES} onChange={(e) => setName(e.target.value)} disabled={busy} />
@@ -452,13 +480,27 @@ export default function CreateTokenPage() {
                 </div>
               </div>
             </div>
-            <p className="text-[11px] text-gray-400 -mt-3">PNG, JPG, GIF or WebP. Large stills are resized for you.</p>
-
             <div>
               <label className={label} htmlFor="ct-desc">Description <span className="font-normal text-gray-400">(optional)</span></label>
-              <textarea id="ct-desc" rows={3} maxLength={1000} className={`${input} resize-none`} placeholder="What's it for?" value={description} onChange={(e) => setDescription(e.target.value)} disabled={busy} />
+              <textarea id="ct-desc" rows={2} maxLength={1000} className={`${input} resize-none`} placeholder="What's it for?" value={description} onChange={(e) => setDescription(e.target.value)} disabled={busy} />
             </div>
 
+            <div className="rounded-2xl border border-black/10 dark:border-white/10" data-testid="advanced">
+              <button
+                type="button"
+                onClick={() => setShowAdvanced((v) => !v)}
+                className="w-full flex items-center gap-2 px-4 py-3 text-left"
+                aria-expanded={showAdvanced}
+                data-testid="advanced-toggle"
+              >
+                <span className="flex-1 min-w-0">
+                  <span className="block text-sm font-medium">Advanced options</span>
+                  <span className="block text-[11px] text-gray-500 dark:text-white/45 truncate" data-testid="advanced-summary">{advancedSummary}</span>
+                </span>
+                <ChevronDown size={16} className={`shrink-0 text-gray-400 transition ${showAdvanced ? "rotate-180" : ""}`} />
+              </button>
+              {showAdvanced && (
+              <div className="px-4 pb-4 space-y-4 border-t border-black/5 dark:border-white/5 pt-4">
             <div className="grid grid-cols-[1fr_auto] gap-3">
               <div className="min-w-0">
                 <label className={label} htmlFor="ct-supply">Total supply</label>
@@ -512,18 +554,9 @@ export default function CreateTokenPage() {
               </p>
             )}
 
-            <div className="rounded-2xl border border-black/10 dark:border-white/10">
-              <button
-                type="button"
-                onClick={() => setShowSocials((v) => !v)}
-                className="w-full flex items-center justify-between px-4 py-3 text-sm font-medium"
-                aria-expanded={showSocials}
-              >
-                Socials <span className="text-xs font-normal text-gray-400 ml-1.5 mr-auto">optional</span>
-                <ChevronDown size={16} className={`transition ${showSocials ? "rotate-180" : ""}`} />
-              </button>
-              {showSocials && (
-                <div className="px-4 pb-4 space-y-3">
+            <div className="space-y-3">
+              <p className="text-xs font-semibold text-gray-600 dark:text-white/60">Socials <span className="font-normal text-gray-400">(optional)</span></p>
+                <div className="space-y-3">
                   {[
                     { id: "website", label: "Website", v: website, set: setWebsite, ph: "https://…" },
                     { id: "twitter", label: "X / Twitter", v: twitter, set: setTwitter, ph: "@handle or https://x.com/…" },
@@ -536,7 +569,6 @@ export default function CreateTokenPage() {
                     </div>
                   ))}
                 </div>
-              )}
             </div>
 
             <div className="rounded-2xl border border-black/10 dark:border-white/10 px-4 divide-y divide-black/5 dark:divide-white/5">
@@ -544,11 +576,14 @@ export default function CreateTokenPage() {
               <Toggle testId="toggle-revoke-freeze" checked={revokeFreeze} onChange={setRevokeFreeze} disabled={busy} title="Revoke freeze authority" desc="Nobody can freeze holders. Most DEXs require this." />
               <Toggle testId="toggle-lock-metadata" checked={lockMetadata} onChange={setLockMetadata} disabled={busy} title="Lock metadata" desc="Name, logo and links can never change. Off = you can edit them." />
             </div>
-
-            <div className="rounded-2xl bg-orange-500/5 border border-orange-500/15 px-4 py-3 text-xs text-gray-600 dark:text-white/60 space-y-1">
-              <p><b>Cost: free.</b> sol.new pays ~0.013 SOL in rent and network fees. One free token per wallet per day.</p>
-              <p>You get the full supply, and your wallet is the token&apos;s authority.</p>
+              </div>
+              )}
             </div>
+
+            </div>
+            <p className="text-center text-[11px] text-gray-500 dark:text-white/45">
+              Free: sol.new pays the network fees · 1 free token per wallet per day
+            </p>
 
             {network !== "mainnet" && (
               <p className="text-xs text-amber-600 dark:text-amber-400">Token creation runs on mainnet. Switch network in the menu.</p>
@@ -564,9 +599,6 @@ export default function CreateTokenPage() {
                 </button>
               </p>
             )}
-            <p className="text-center text-xs text-gray-400">
-              Want a bonding curve instead? <Link href="/token" className="underline">Launch on a curve</Link>
-            </p>
 
             <div className="hidden sm:block">
               <button
