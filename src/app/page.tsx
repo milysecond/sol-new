@@ -14,6 +14,7 @@ import { WelcomeProvider } from "@/components/welcome-message";
 import { StatsBar } from "@/components/stats-bar";
 import { HomeIconGrid } from "@/components/home-icon-grid";
 import { CreateCta } from "@/components/create-cta";
+import { btnSecondary } from "@/lib/ui-buttons";
 
 function SplashScreen({ onDone }: { onDone: () => void }) {
   const [fadeOut, setFadeOut] = useState(false);
@@ -78,7 +79,7 @@ function GetStarted({
     <div className="mt-3 flex flex-col items-center gap-2 w-full max-w-xs mx-auto">
       <Link
         href="/onboard"
-        className="w-full border border-black/10 dark:border-white/15 text-gray-700 dark:text-white/80 hover:bg-black/5 dark:hover:bg-white/10 font-medium rounded-xl px-4 py-3 transition text-sm text-center"
+        className={`${btnSecondary} w-full min-h-[48px]`}
       >
         Set up a wallet
       </Link>
@@ -230,7 +231,7 @@ function NewsWidget() {
         <span className="text-sm font-semibold flex-1 text-gray-900 dark:text-white">News</span>
         <a
           href="/news"
-          className="text-[11px] text-sky-500 hover:text-sky-600 dark:hover:text-sky-400 transition mr-1"
+          className="inline-flex items-center justify-center min-h-[36px] px-3.5 rounded-full text-xs font-semibold text-sky-600 dark:text-sky-400 bg-sky-500/10 hover:bg-sky-500/20 touch-manipulation active:scale-[0.97] transition mr-1"
         >
           See all
         </a>

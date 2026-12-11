@@ -56,19 +56,19 @@ export function BackNav({ children }: { children: React.ReactNode }) {
           data-back-nav="fallback"
           className="sticky top-0 z-[80] border-b border-black/10 dark:border-white/10 bg-white/90 dark:bg-black/90 backdrop-blur-md safe-top"
         >
-          <div className="mx-auto w-full max-w-5xl px-3 sm:px-6 h-11 flex items-center justify-between gap-2">
+          <div className="mx-auto w-full max-w-5xl px-3 sm:px-6 h-14 flex items-center justify-between gap-2">
             <button
               type="button"
               onClick={() => goBack(router)}
               aria-label="Go back"
-              className="inline-flex items-center gap-1 h-9 pl-2 pr-3 rounded-full text-sm font-medium text-gray-600 dark:text-white/70 hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition cursor-pointer"
+              className="inline-flex items-center justify-center gap-1 min-h-[40px] pl-3 pr-4 rounded-full text-sm font-semibold text-gray-900 dark:text-white bg-black/[0.04] hover:bg-black/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.12] border border-black/10 dark:border-white/15 touch-manipulation select-none active:scale-[0.97] transition cursor-pointer"
             >
               <ArrowLeft size={18} strokeWidth={2.25} />
               Back
             </button>
             <Link
               href="/"
-              className="inline-flex items-center gap-2 h-9 px-2 rounded-xl text-sm font-bold tracking-tight text-gray-900 dark:text-white"
+              className="inline-flex items-center justify-center gap-2 min-h-[40px] pl-2.5 pr-4 rounded-full text-sm font-bold tracking-tight text-gray-900 dark:text-white bg-black/[0.04] hover:bg-black/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.12] border border-black/10 dark:border-white/15 touch-manipulation select-none active:scale-[0.97] transition"
               aria-label="sol.new home"
             >
               <img src="/icon-192.png" alt="" className="w-6 h-6 rounded-md" />

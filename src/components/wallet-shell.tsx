@@ -116,7 +116,7 @@ export function WalletShell({ children }: { children: React.ReactNode }) {
                 <button
                   type="button"
                   onClick={copyAddress}
-                  className="p-2.5 min-h-[40px] min-w-[40px] flex items-center justify-center bg-black/5 dark:bg-white/5 hover:bg-black/10 dark:hover:bg-white/10 border border-black/10 dark:border-white/10 rounded-lg transition"
+                  className="p-2.5 min-h-[44px] min-w-[44px] flex items-center justify-center touch-manipulation active:scale-95 bg-black/[0.04] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.12] border border-black/10 dark:border-white/15 rounded-full transition"
                   title="Copy address"
                   aria-label="Copy address"
                 >
@@ -129,7 +129,7 @@ export function WalletShell({ children }: { children: React.ReactNode }) {
                 {publicKey && (
                   <Link
                     href={addressPath(publicKey)}
-                    className="p-2.5 min-h-[40px] min-w-[40px] flex items-center justify-center bg-black/5 dark:bg-white/5 hover:bg-black/10 dark:hover:bg-white/10 border border-black/10 dark:border-white/10 rounded-lg transition"
+                    className="p-2.5 min-h-[44px] min-w-[44px] flex items-center justify-center touch-manipulation active:scale-95 bg-black/[0.04] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.12] border border-black/10 dark:border-white/15 rounded-full transition"
                     title={EXPLORER_LABEL}
                     aria-label={EXPLORER_LABEL}
                   >
@@ -139,7 +139,7 @@ export function WalletShell({ children }: { children: React.ReactNode }) {
               </div>
             </div>
 
-            <div className="flex gap-1 overflow-x-auto pb-0.5 -mx-0.5 px-0.5">
+            <div className="flex gap-1.5 overflow-x-auto pb-1 -mx-0.5 px-0.5">
               {tabs.map((t) => (
                 <button
                   key={t.id}
@@ -152,9 +152,9 @@ export function WalletShell({ children }: { children: React.ReactNode }) {
                     }
                     router.push(t.path);
                   }}
-                  className={`flex-1 min-w-[2.85rem] flex flex-col items-center gap-0.5 px-1 py-1.5 sm:py-2 rounded-xl text-[10px] sm:text-[11px] transition cursor-pointer active:scale-95 ${
+                  className={`flex-1 min-w-[3.25rem] min-h-[48px] flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 rounded-full text-[10px] sm:text-[11px] font-semibold touch-manipulation select-none transition cursor-pointer active:scale-95 ${
                     activeTab === t.id
-                      ? "bg-fuchsia-500/20 text-fuchsia-300 border border-fuchsia-400/50"
+                      ? "bg-black text-white dark:bg-white dark:text-black border border-transparent"
                       : "bg-black/5 dark:bg-white/5 text-gray-500 dark:text-white/50 border border-black/10 dark:border-white/10"
                   }`}
                 >
