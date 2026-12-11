@@ -7,7 +7,7 @@ import { useWallet } from "@/lib/wallet-context";
 
 /**
  * Site-wide public footer. Keep links stable and crawlable.
- * Skipped on /home and /welcome (marketing splash has its own footer).
+ * Skipped on /home and /welcome (marketing splash has its own footer) and /strangers.
  */
 export function SiteFooter() {
   const pathname = usePathname();
@@ -25,7 +25,8 @@ export function SiteFooter() {
     }
   }, [publicKey]);
 
-  if (pathname === "/home" || pathname === "/welcome") return null;
+  // /strangers is a full-height chat.
+  if (pathname === "/home" || pathname === "/welcome" || pathname === "/strangers") return null;
 
   return (
     <footer className="border-t border-black/10 dark:border-white/10 mt-auto">
