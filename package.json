@@ -18,6 +18,7 @@
     "test:verify-tx": "node scripts/test-verify-tx.mjs",
     "test:strangers": "node scripts/test-strangers.mjs",
     "test:mediums": "node scripts/test-mediums.mjs",
+    "test:back-nav": "node scripts/test-back-nav.mjs",
     "test:pass2": "node scripts/test-pass2.mjs",
     "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
     "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
