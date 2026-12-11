@@ -23,6 +23,12 @@ export default function ManagePickerPage() {
   const [list, setList] = useState<{ wallet: string; rows: Row[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Legacy links: /manage?mint=<address> opens that token's editor.
+  useEffect(() => {
+    const m = new URLSearchParams(window.location.search).get("mint")?.trim();
+    if (m && parseAddress(m)) router.replace(`/manage/${m}`);
+  }, [router]);
+
   useEffect(() => {
     if (!publicKey) return;
     let live = true;
