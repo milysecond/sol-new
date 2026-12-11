@@ -5,6 +5,7 @@
  */
 import { Connection, Transaction, type Keypair } from "@solana/web3.js";
 import { broadcastSignedTx } from "@/lib/broadcast-tx";
+import { verifyManageTx, type ManageExpect } from "@/lib/verify-tx";
 
 export const IMAGE_MAX_BYTES = 96 * 1024;
 export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
@@ -67,9 +68,10 @@ export async function requestBuild(payload: Record<string, unknown>): Promise<Bu
 /** Sign (passkey keypair or injected wallet), send, confirm. Returns the signature. */
 export async function signSendConfirm(
   built: BuiltTx,
-  opts: { passkey: Keypair | null; rpc: string; rotateMainnetRpc?: () => string; onStage?: (s: "signing" | "sending" | "confirming") => void },
+  opts: { passkey: Keypair | null; /** What the user asked for; the tx is checked against it before anything is signed. */ expect: ManageExpect; rpc: string; rotateMainnetRpc?: () => string; onStage?: (s: "signing" | "sending" | "confirming") => void },
 ): Promise<string> {
   const tx = Transaction.from(Buffer.from(built.transaction!, "base64"));
+  verifyManageTx(tx, opts.expect); // throws "Blocked unsafe transaction: …" before any signature
   let signed: Transaction;
   if (opts.passkey) {
     tx.partialSign(opts.passkey);

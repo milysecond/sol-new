@@ -5,6 +5,8 @@ export function friendlyError(e: unknown, fallback = "Something went wrong. Plea
   const msg = e instanceof Error ? e.message : typeof e === "string" ? e : "";
   if (!msg) return fallback;
 
+  if (msg.startsWith("Blocked unsafe transaction")) return msg;
+
   const m = msg.toLowerCase();
 
   // Passkey / WebAuthn cancellation

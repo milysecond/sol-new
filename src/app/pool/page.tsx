@@ -11,6 +11,7 @@ import { useWallet } from "@/lib/wallet-context";
 import { useNetwork } from "@/lib/network";
 import { getPasskeyKeypair } from "@/lib/passkey-wallet";
 import { broadcastSignedTx } from "@/lib/broadcast-tx";
+import { verifyPoolTx } from "@/lib/verify-tx";
 import { friendlyError } from "@/lib/friendly-errors";
 import { fetchWalletTokens, NATIVE_SOL_MINT, USDC_MAINNET, type WalletToken } from "@/lib/wallet-tokens";
 import {
@@ -254,6 +255,8 @@ export default function PoolPage() {
       if (typeof built.estimatedRentLamports === "number") setRentLamports(built.estimatedRentLamports);
 
       const tx = Transaction.from(Buffer.from(built.transaction, "base64"));
+      // Never sign a server-built tx we have not checked against what the user asked for.
+      verifyPoolTx(tx, { user: publicKey, baseMint: info.mint, quote, quoteRaw: quoteRaw!, lockLiquidity: lock });
       let signed: Transaction;
       if (passkey) {
         tx.partialSign(passkey);

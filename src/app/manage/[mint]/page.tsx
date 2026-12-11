@@ -243,7 +243,22 @@ export default function ManageTokenPage() {
       }
       stage("building");
       const built = await requestBuild(body);
-      const signature = await signSendConfirm(built, { passkey, rpc, rotateMainnetRpc, onStage: stage });
+      const wantsAmount = action === "mint" || action === "burn";
+      const rawAmount = wantsAmount && token ? parseUiAmount(String(payload.amount ?? ""), token.decimals) ?? undefined : undefined;
+      const signature = await signSendConfirm(built, {
+        passkey,
+        expect: {
+          user: publicKey,
+          mint: mintParam,
+          action,
+          rawAmount,
+          recipient: typeof payload.recipient === "string" && payload.recipient.trim() ? payload.recipient.trim() : undefined,
+          decimals: token?.decimals,
+        },
+        rpc,
+        rotateMainnetRpc,
+        onStage: stage,
+      });
       setSuccess({ text: doneText, signature });
       return true;
       setConfirming(null);

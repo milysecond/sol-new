@@ -13,6 +13,7 @@ import { useNetwork } from "@/lib/network";
 import { useImagePaste } from "@/lib/use-image-paste";
 import { getPasskeyKeypair } from "@/lib/passkey-wallet";
 import { broadcastSignedTx } from "@/lib/broadcast-tx";
+import { verifyCreateTx } from "@/lib/verify-tx";
 import { friendlyError } from "@/lib/friendly-errors";
 import { jupiterBuyUrl, sendTokenHref } from "@/lib/manage-token/links";
 import {
@@ -301,6 +302,16 @@ export default function CreateTokenPage() {
       if (!res.ok || !built.ok || !built.transaction || !built.mint) throw new Error(built.error || "Could not prepare token");
 
       const tx = Transaction.from(Buffer.from(built.transaction, "base64"));
+      // Never sign a server-built tx we have not checked against what the user asked for.
+      verifyCreateTx(tx, {
+        user: publicKey,
+        mint: built.mint,
+        decimals: Number(decimals),
+        rawSupply: rawSupply(supply, Number(decimals)) ?? undefined,
+        revokeMint,
+        revokeFreeze,
+        lockMetadata,
+      });
       let signed: Transaction;
       if (passkey) {
         tx.partialSign(passkey);
