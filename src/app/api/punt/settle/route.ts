@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { initDb, settleFixturePicks } from "@/lib/db";
 import { settleDuePicks, PICK_KEYS, type PickKey } from "@/lib/punt-data";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const dynamic = "force-dynamic";
 
@@ -29,6 +30,6 @@ export async function POST(req: NextRequest) {
     const settled = await settleDuePicks();
     return NextResponse.json({ ok: true, sweptFixtures: settled });
   } catch (e) {
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }

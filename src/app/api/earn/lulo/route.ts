@@ -8,6 +8,7 @@ import {
   luloGetRates,
   USDC_MINT,
 } from "@/lib/lulo";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -114,7 +115,7 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     console.error("[api/earn/lulo]", e);
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "Earn request failed" },
+      { error: redactRpcError(e, "Earn request failed") },
       { status: 502, headers: noStore },
     );
   }

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { initDb, getVrfDraw } from "@/lib/db";
+import { redactRpcError } from "@/lib/redact-error";
 
 export async function GET(
   _req: NextRequest,
@@ -40,7 +41,7 @@ export async function GET(
     });
   } catch (e) {
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "Failed" },
+      { error: redactRpcError(e, "Failed") },
       { status: 500 },
     );
   }

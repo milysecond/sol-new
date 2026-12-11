@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { AnchorProvider } from "@coral-xyz/anchor";
 import { mainnetRpcUrl } from "@/lib/rpc-server";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const runtime = "nodejs";
 
@@ -68,6 +69,6 @@ export async function POST(req: NextRequest) {
     });
   } catch (e) {
     console.error("govern/create error", e);
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }

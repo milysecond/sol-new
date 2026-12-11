@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { mainnetRpcUrl, devnetRpcUrl } from "@/lib/rpc-server";
+import { redactRpcError } from "@/lib/redact-error";
 
 const NETWORKS = {
   mainnet: mainnetRpcUrl(),
@@ -55,6 +56,6 @@ export async function POST(req: NextRequest) {
       { headers: { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300" } }
     );
   } catch (e) {
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }

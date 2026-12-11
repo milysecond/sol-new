@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { loadFloatCatalog } from "@/lib/float/catalog";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const dynamic = "force-dynamic";
 
@@ -11,7 +12,7 @@ export async function GET() {
       headers: { "Cache-Control": "public, max-age=30" },
     });
   } catch (e) {
-    const message = e instanceof Error ? e.message : "Couldn't load Float quotes";
+    const message = redactRpcError(e, "Couldn't load Float quotes");
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { jupConfigured, jupWalletSnapshot } from "@/lib/jup-portfolio";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const dynamic = "force-dynamic";
 
@@ -32,7 +33,7 @@ export async function GET(req: NextRequest) {
     );
   } catch (e) {
     return NextResponse.json(
-      { ok: false, configured: true, error: e instanceof Error ? e.message : String(e) },
+      { ok: false, configured: true, error: redactRpcError(e) },
       { status: 502 }
     );
   }

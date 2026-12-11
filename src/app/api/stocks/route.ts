@@ -5,6 +5,7 @@ import {
   sortStocks,
   type StockSort,
 } from "@/lib/stocks";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -56,7 +57,7 @@ export async function GET(req: NextRequest) {
   } catch (e) {
     console.error("[api/stocks]", e);
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "Failed to load stocks" },
+      { error: redactRpcError(e, "Failed to load stocks") },
       { status: 502, headers: { "Cache-Control": "no-store" } },
     );
   }

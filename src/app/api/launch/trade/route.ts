@@ -5,6 +5,7 @@ import { AnchorProvider } from "@coral-xyz/anchor";
 import { PumpFunSDK } from "pumpdotfun-sdk";
 
 import { mainnetRpcUrl } from "@/lib/rpc-server";
+import { redactRpcError } from "@/lib/redact-error";
 
 function heliusRpc() {
   return mainnetRpcUrl();
@@ -51,7 +52,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ ok: true, tx: serializedTx, blockhash, lastValidBlockHeight });
   } catch (e: unknown) {
-    console.error("launch/trade error:", e);
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    console.error("launch/trade error:", redactRpcError(e));
+    return NextResponse.json({ error: "Trade failed" }, { status: 500 });
   }
 }

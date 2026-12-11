@@ -6,6 +6,7 @@ import {
   SponsorRejected,
 } from "@/lib/fee-payer";
 import { clientIpFrom } from "@/lib/rate-limit";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const dynamic = "force-dynamic";
 
@@ -59,8 +60,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, ...result });
   } catch (e) {
     const status = e instanceof SponsorRejected ? e.status : 400;
+    if (!(e instanceof SponsorRejected)) console.error("[sponsor] failed:", redactRpcError(e));
     return NextResponse.json(
-      { ok: false, error: e instanceof Error ? e.message : String(e) },
+      // Policy/validation messages are kept; URLs and API keys are stripped (audit H-2).
+      { ok: false, error: redactRpcError(e, "Sponsorship failed") },
       { status }
     );
   }

@@ -3,6 +3,7 @@ import crypto from "crypto";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { initDb, saveImageRef } from "@/lib/db";
 import { notifyEvent } from "@/lib/notify";
+import { redactRpcError } from "@/lib/redact-error";
 
 const recentIPs = new Map<string, number[]>();
 const RATE_LIMIT = 3;
@@ -84,6 +85,6 @@ export async function POST(req: NextRequest) {
       title: "Image upload failed",
       fields: { ip, error: String(e) },
     }, { req });
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }

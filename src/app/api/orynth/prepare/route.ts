@@ -7,6 +7,7 @@ import {
   type OrynthPrepareBody,
 } from "@/lib/orynth";
 import { notifyEvent } from "@/lib/notify";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const dynamic = "force-dynamic";
 
@@ -139,7 +140,7 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     console.error("orynth/prepare", e);
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : String(e) },
+      { error: redactRpcError(e) },
       { status: 500 },
     );
   }

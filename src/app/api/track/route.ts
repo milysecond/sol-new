@@ -6,6 +6,7 @@ import {
   isValidWallet,
   TopLedgerError,
 } from "@/lib/topledger";
+import { redactRpcError } from "@/lib/redact-error";
 
 // GET /api/track?wallet=<base58>
 // Aggregates TopLedger's wallet analysis, PnL summary and token holdings into a
@@ -35,6 +36,6 @@ export async function GET(req: NextRequest) {
       const status = e.status === 404 ? 404 : e.status >= 500 ? 502 : e.status;
       return NextResponse.json({ error: e.message }, { status });
     }
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }

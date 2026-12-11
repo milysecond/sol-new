@@ -12,6 +12,7 @@ import {
   isUsernameTaken,
 } from "@/lib/db";
 import { isValidUsername, normalizeUsername, usernameError } from "@/lib/username";
+import { redactRpcError } from "@/lib/redact-error";
 
 const MAX_AGE_MS = 5 * 60 * 1000;
 
@@ -118,6 +119,6 @@ export async function POST(req: NextRequest) {
     const profile = await getCreatorProfile(signer);
     return NextResponse.json({ ok: true, profile });
   } catch (e) {
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }

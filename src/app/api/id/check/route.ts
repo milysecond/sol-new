@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Connection } from "@solana/web3.js";
 import { mainnetRpcUrl } from "@/lib/rpc-server";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const runtime = "nodejs";
 
@@ -29,6 +30,6 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: true, available, name, priceUsd, domainKey: pubkey.toBase58() });
   } catch (e) {
     console.error("id/check error", e);
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { initDb, getRecentTokens, countTokens } from "@/lib/db";
+import { redactRpcError } from "@/lib/redact-error";
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 60;
@@ -27,6 +28,6 @@ export async function GET(req: NextRequest) {
       { headers: { "Cache-Control": "public, s-maxage=15, stale-while-revalidate=60" } }
     );
   } catch (e) {
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }

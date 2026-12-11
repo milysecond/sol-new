@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { orynthConfigured, orynthQuote } from "@/lib/orynth";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +16,7 @@ export async function GET() {
     return NextResponse.json({ ok: true, configured: true, ...quote });
   } catch (e) {
     return NextResponse.json(
-      { ok: false, configured: true, error: e instanceof Error ? e.message : String(e) },
+      { ok: false, configured: true, error: redactRpcError(e) },
       { status: 502 },
     );
   }

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { after } from "next/server";
 import { initDb, saveClaimLink, getClaimLink, markClaimLinkClaimed } from "@/lib/db";
 import { notifyEvent } from "@/lib/notify";
+import { redactRpcError } from "@/lib/redact-error";
 
 const recentIPs = new Map<string, number[]>();
 const RATE_LIMIT = 20;
@@ -95,7 +96,7 @@ export async function POST(req: NextRequest) {
     });
     return NextResponse.json({ ok: true });
   } catch (e) {
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }
 
@@ -119,7 +120,7 @@ export async function GET(req: NextRequest) {
       claimedAt: row.claimed_at,
     });
   } catch (e) {
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }
 
@@ -173,6 +174,6 @@ export async function PATCH(req: NextRequest) {
     }
     return NextResponse.json({ ok: true, updated });
   } catch (e) {
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }

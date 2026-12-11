@@ -9,6 +9,7 @@ import {
 } from "@solana/web3.js";
 import { notifyEvent } from "@/lib/notify";
 import { devnetRpcEndpoints } from "@/lib/rpc-server";
+import { redactRpcError } from "@/lib/redact-error";
 
 const AIRDROP_AMOUNT = 0.1 * LAMPORTS_PER_SOL;
 
@@ -27,7 +28,6 @@ async function tryServerSend(
   faucet: Keypair,
 ): Promise<{ signature: string; method: string } | null> {
   for (const url of devnetRpcEndpoints()) {
-    const host = url.replace(/^https?:\/\//, "").split(/[/?]/)[0] || "rpc";
     try {
       const conn = new Connection(url, "confirmed");
       try {
@@ -40,7 +40,7 @@ async function tryServerSend(
             v?.confirmationStatus === "confirmed" ||
             v?.confirmationStatus === "finalized"
           ) {
-            return { signature: sig, method: `requestAirdrop@${host}` };
+            return { signature: sig, method: "requestAirdrop" };
           }
           await new Promise((r) => setTimeout(r, 800));
         }
@@ -75,7 +75,7 @@ async function tryServerSend(
           v?.confirmationStatus === "confirmed" ||
           v?.confirmationStatus === "finalized"
         ) {
-          return { signature: sig, method: `faucet@${host}` };
+          return { signature: sig, method: "faucet" };
         }
         if ((await conn.getBlockHeight("confirmed")) > lastValidBlockHeight) {
           break;
@@ -113,7 +113,7 @@ export async function GET() {
     return NextResponse.json(
       {
         ok: false,
-        error: e instanceof Error ? e.message : String(e),
+        error: "Faucet unavailable",
         address: null,
         balance: null,
       },
@@ -231,7 +231,7 @@ export async function POST(req: NextRequest) {
       amount: 0.1,
     });
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
+    const msg = redactRpcError(e, "Airdrop failed");
     void notifyEvent(
       {
         kind: "airdrop_error",
@@ -241,6 +241,6 @@ export async function POST(req: NextRequest) {
       },
       { req },
     );
-    return NextResponse.json({ ok: false, error: msg }, { status: 500 });
+    return NextResponse.json({ ok: false, error: "Airdrop failed" }, { status: 500 });
   }
 }

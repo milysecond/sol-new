@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { initDb, saveMultisig, getWalletMultisigs } from "@/lib/db";
 import { notifyEvent } from "@/lib/notify";
+import { redactRpcError } from "@/lib/redact-error";
 
 // Rate limit
 const recentIPs = new Map<string, number[]>();
@@ -63,7 +64,7 @@ export async function POST(req: NextRequest) {
       title: 'Multisig save failed',
       fields: { ip, error: String(e) },
     }, { req });
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }
 
@@ -75,6 +76,6 @@ export async function GET(req: NextRequest) {
     const result = await getWalletMultisigs(wallet);
     return NextResponse.json({ multisigs: result.rows });
   } catch (e) {
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }

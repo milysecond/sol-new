@@ -17,6 +17,7 @@ import {
   requestMagicblockRandomness,
 } from "@/lib/magicblock-vrf";
 import { mainnetRpcUrl } from "@/lib/rpc-server";
+import { redactRpcError } from "@/lib/redact-error";
 
 const recentIPs = new Map<string, number[]>();
 const RATE_LIMIT = 30;
@@ -231,7 +232,7 @@ export async function POST(req: NextRequest) {
       createdAt,
     });
   } catch (e) {
-    const message = e instanceof Error ? e.message : "Draw failed";
+    const message = redactRpcError(e, "Draw failed");
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
@@ -263,7 +264,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ draws });
   } catch (e) {
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "Failed" },
+      { error: redactRpcError(e, "Failed") },
       { status: 500 },
     );
   }

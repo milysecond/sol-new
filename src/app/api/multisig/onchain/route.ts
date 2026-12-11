@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { redactRpcError } from "@/lib/redact-error";
 
 const SQUADS_API = "https://v4-api.squads.so/multisigs";
 
@@ -38,6 +39,6 @@ export async function GET(req: NextRequest) {
       headers: { "Cache-Control": "public, s-maxage=30, stale-while-revalidate=60" },
     });
   } catch (e) {
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }

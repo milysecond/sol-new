@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { Connection, PublicKey, LAMPORTS_PER_SOL } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from "@solana/spl-token";
 import { mainnetRpcUrl } from "@/lib/rpc-server";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -90,7 +91,7 @@ export async function GET(req: NextRequest) {
   } catch (e) {
     console.error("[api/burn/scan]", e);
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "Scan failed" },
+      { error: redactRpcError(e, "Scan failed") },
       { status: 502, headers: noStore },
     );
   }

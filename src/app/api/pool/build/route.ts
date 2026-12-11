@@ -15,6 +15,7 @@ import { clientIpFrom, hitRateLimits } from "@/lib/rate-limit";
 import { notifyEvent } from "@/lib/notify";
 import { UserFacing, buildDammV2PoolTx, readMint } from "@/lib/pool/build";
 import { isMintAddress, jupiterBuyUrl, meteoraPoolUrl, validatePoolInput } from "@/lib/pool/damm";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const dynamic = "force-dynamic";
 
@@ -111,7 +112,7 @@ export async function POST(req: NextRequest) {
     });
   } catch (e) {
     if (e instanceof UserFacing) return fail(e.message, 400);
-    console.error("pool build failed", e instanceof Error ? e.message : String(e));
+    console.error("pool build failed", redactRpcError(e));
     return fail("Could not prepare this pool. Try again.", 502);
   }
 }

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { sanctumConfigured, sanctumSwapOrder, WSOL_MINT } from "@/lib/sanctum";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -41,7 +42,7 @@ export async function GET(req: NextRequest) {
   } catch (e) {
     console.error("[api/lst/order]", e);
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "Sanctum order failed" },
+      { error: redactRpcError(e, "Sanctum order failed") },
       { status: 502 },
     );
   }

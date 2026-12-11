@@ -13,6 +13,7 @@ import {
 import { mintCompressedNft } from "@/lib/mint-cnft";
 import { notifyEvent } from "@/lib/notify";
 import { poapBadgeDataUri, shortWalletTag } from "@/lib/poap-badge";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const runtime = "nodejs";
 
@@ -363,7 +364,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       mintSignature = minted.signature;
       metadataUri = minted.metadataUri;
     } catch (e) {
-      mintError = e instanceof Error ? e.message : String(e);
+      mintError = redactRpcError(e);
       console.error("poap mint", mintError);
       // Still record attendance off-chain if mint fails — user can retry via already path
     }
@@ -389,7 +390,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         args: [code],
       });
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = redactRpcError(e);
       if (msg.includes("UNIQUE") || msg.includes("unique")) {
         return NextResponse.json({
           ok: true,

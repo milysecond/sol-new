@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { mainnetRpcCall } from "@/lib/rpc-server";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const dynamic = "force-dynamic";
 
@@ -152,7 +153,7 @@ export async function GET(req: Request) {
     return NextResponse.json(
       {
         ok: false,
-        error: e instanceof Error ? e.message : "Rent fetch failed",
+        error: redactRpcError(e, "Rent fetch failed"),
       },
       { status: 502 },
     );

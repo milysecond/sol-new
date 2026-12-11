@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { initDb, saveNft, getWalletNfts } from "@/lib/db";
 import { notifyEvent } from "@/lib/notify";
+import { redactRpcError } from "@/lib/redact-error";
 
 // Rate limit
 const recentIPs = new Map<string, number[]>();
@@ -56,7 +57,7 @@ export async function POST(req: NextRequest) {
       title: 'NFT save failed',
       fields: { ip, error: String(e) },
     }, { req });
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }
 
@@ -70,6 +71,6 @@ export async function GET(req: NextRequest) {
       headers: { "Cache-Control": "public, s-maxage=10, stale-while-revalidate=30" },
     });
   } catch (e) {
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }

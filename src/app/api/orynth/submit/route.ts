@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { orynthConfigured, orynthStatus, orynthSubmit } from "@/lib/orynth";
 import { notifyEvent } from "@/lib/notify";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const dynamic = "force-dynamic";
 
@@ -53,7 +54,7 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     console.error("orynth/submit", e);
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : String(e) },
+      { error: redactRpcError(e) },
       { status: 500 },
     );
   }
@@ -73,7 +74,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: true, ...status });
   } catch (e) {
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : String(e) },
+      { error: redactRpcError(e) },
       { status: 502 },
     );
   }

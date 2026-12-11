@@ -8,6 +8,7 @@ import {
   creditsConfigured,
 } from "@/lib/credits";
 import { getCreditBalanceCents, initDb } from "@/lib/db";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -84,7 +85,7 @@ export async function POST(req: NextRequest) {
       currency: CREDIT_CURRENCY,
     });
   } catch (e) {
-    const msg = e instanceof Error ? e.message : "Checkout failed";
+    const msg = redactRpcError(e, "Checkout failed");
     console.error("[credits/checkout]", msg);
     return NextResponse.json({ error: msg }, { status: 502 });
   }

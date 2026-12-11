@@ -13,6 +13,7 @@ import {
   feePayerConfigured,
   payoutPrizeFromEscrow,
 } from "@/lib/raffle-escrow";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -150,7 +151,7 @@ export async function GET(req: NextRequest) {
     } catch (e) {
       results.push({
         id: r.id,
-        error: e instanceof Error ? e.message : String(e),
+        error: redactRpcError(e),
       });
     }
   }

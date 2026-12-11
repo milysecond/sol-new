@@ -11,6 +11,8 @@
  *   7. aex402 (x402 paywalled — last resort only)
  *   8. MAINNET_RPC override (primary when set)
  */
+import { redactRpcError } from "@/lib/redact-error";
+
 export const AEX402_MAINNET = "https://rpc.aex402.com";
 export const HELIUS_MAINNET_VIVIYAN =
   "https://viviyan-bkj12u-fast-mainnet.helius-rpc.com";
@@ -128,7 +130,7 @@ export async function mainnetRpcCall<T = unknown>(
         signal: AbortSignal.timeout(timeoutMs),
       });
       if (!res.ok) {
-        lastErr = new Error(`RPC HTTP ${res.status} @ ${url}`);
+        lastErr = new Error(`RPC HTTP ${res.status}`);
         if (
           res.status === 402 ||
           res.status === 429 ||
@@ -145,7 +147,7 @@ export async function mainnetRpcCall<T = unknown>(
         error?: { message?: string; code?: number };
       };
       if (j.error) {
-        const msg = j.error.message || JSON.stringify(j.error);
+        const msg = redactRpcError(j.error.message || JSON.stringify(j.error), "RPC error");
         lastErr = new Error(msg);
         if (
           isRateLimitedMessage(msg) ||
@@ -157,7 +159,8 @@ export async function mainnetRpcCall<T = unknown>(
       }
       return j.result as T;
     } catch (e) {
-      lastErr = e instanceof Error ? e : new Error(String(e));
+      // Never keep the raw error: fetch/SDK errors can embed the endpoint URL.
+      lastErr = new Error(redactRpcError(e, "RPC request failed"));
       if (isRateLimitedMessage(lastErr.message)) continue;
     }
   }

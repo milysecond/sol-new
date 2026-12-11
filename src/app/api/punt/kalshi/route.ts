@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -200,7 +201,7 @@ export async function GET(req: NextRequest) {
       typeof e === "object" && e && "status" in e
         ? Number((e as { status?: number }).status)
         : 0;
-    const msg = e instanceof Error ? e.message : "Kalshi proxy failed";
+    const msg = redactRpcError(e, "Kalshi proxy failed");
 
     // Serve stale memory if we have it
     if (memCache && memCache.markets.length > 0 && now - memCache.at < STALE_TTL_MS) {

@@ -8,6 +8,7 @@ import {
   sendAndConfirmTransaction,
   LAMPORTS_PER_SOL,
 } from "@solana/web3.js";
+import { redactRpcError } from "@/lib/redact-error";
 import { validatePromoCode, redeemPromoCode, initDb } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
@@ -117,7 +118,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ ok: true, signature, amount, qty });
   } catch (e) {
-    console.error("[promo/fund] transfer failed after redeem", e);
+    console.error("[promo/fund] transfer failed after redeem:", redactRpcError(e));
     return NextResponse.json(
       {
         error:

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { jupUltraConfigured, ultraOrder } from "@/lib/jup-ultra";
+import { redactRpcError } from "@/lib/redact-error";
 
 export const dynamic = "force-dynamic";
 
@@ -60,7 +61,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: true, configured: true, order });
   } catch (e) {
     return NextResponse.json(
-      { ok: false, error: e instanceof Error ? e.message : String(e) },
+      { ok: false, error: redactRpcError(e) },
       { status: 502 }
     );
   }
