@@ -10,6 +10,8 @@ import { PageTransition } from "@/components/page-transition";
 import { Spinner } from "@/components/spinner";
 import { useWallet } from "@/lib/wallet-context";
 import { friendlyError } from "@/lib/friendly-errors";
+import { ensureDocumentFocusForPasskey } from "@/lib/passkey-wallet";
+import { signWalletAuthWithPasskey } from "@/lib/wallet-auth-client";
 import type { PoapDrop } from "@/lib/poap";
 import { DEFAULT_GEO_RADIUS_M, isGeoLocked } from "@/lib/poap";
 
@@ -114,10 +116,13 @@ export default function PoapClaimPage() {
           typeof pos.coords.accuracy === "number" ? pos.coords.accuracy : undefined;
       }
 
+      // Audit P2-H5: prove this wallet is yours before minting to it.
+      await ensureDocumentFocusForPasskey();
+      const auth = await signWalletAuthWithPasskey("poap-claim", code, publicKey);
       const r = await fetch(`/api/poap/${encodeURIComponent(code)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ wallet: publicKey, lat, lng, accuracyM }),
+        body: JSON.stringify({ wallet: publicKey, lat, lng, accuracyM, auth }),
       });
       const d = (await r.json()) as {
         ok?: boolean;

@@ -16,6 +16,8 @@ export type PoapDrop = {
   geoLng: number | null;
   /** Radius in meters (default 200 when geo set). */
   geoRadiusM: number | null;
+  /** Set on public (redacted) drops where geoLat/geoLng are hidden. */
+  geoLocked?: boolean;
   createdAt: string;
 };
 
@@ -66,7 +68,8 @@ export function isPoapOpen(
   return { open: true };
 }
 
-export function isGeoLocked(drop: Pick<PoapDrop, "geoLat" | "geoLng">): boolean {
+export function isGeoLocked(drop: Pick<PoapDrop, "geoLat" | "geoLng"> & { geoLocked?: boolean }): boolean {
+  if (drop.geoLocked === true) return true;
   return (
     drop.geoLat != null &&
     drop.geoLng != null &&
@@ -116,10 +119,11 @@ export function checkGeoLock(
       ? Math.min(150, Math.max(25, accuracyM))
       : 40;
   if (dist > radius + slack) {
+    // No distance in the reply (audit P2-H5): repeated distances would let
+    // anyone trilaterate the hidden geo-lock center.
     return {
       ok: false,
-      reason: `Too far — you're ~${Math.round(dist)}m away (need within ${radius}m)`,
-      distanceM: dist,
+      reason: `Too far — you need to be within ${radius}m of the drop`,
     };
   }
   return { ok: true, distanceM: dist };
@@ -146,19 +150,41 @@ export function rowToDrop(r: Record<string, unknown>): PoapDrop {
   };
 }
 
-/** Public fields safe to show before claim (hide exact coords if you want — we show radius only). */
+/**
+ * Public view of a drop (audit P2-H5): never expose the exact geo-lock
+ * center. Only `geoLocked` + radius are shown.
+ */
+export function publicDrop(drop: PoapDrop): PoapDrop {
+  const locked = isGeoLocked(drop);
+  return {
+    ...drop,
+    geoLat: null,
+    geoLng: null,
+    geoLocked: locked,
+    geoRadiusM: locked ? drop.geoRadiusM ?? DEFAULT_GEO_RADIUS_M : null,
+  };
+}
+
 export function publicGeoSummary(drop: PoapDrop): {
   geoLocked: boolean;
   geoRadiusM: number | null;
-  /** Approximate center for maps — only if locked */
-  geoLat: number | null;
-  geoLng: number | null;
 } {
   const locked = isGeoLocked(drop);
   return {
     geoLocked: locked,
     geoRadiusM: locked ? drop.geoRadiusM ?? DEFAULT_GEO_RADIUS_M : null,
-    geoLat: locked ? drop.geoLat : null,
-    geoLng: locked ? drop.geoLng : null,
   };
+}
+
+/** Canonical site origin for on-chain metadata URIs — never request headers. */
+export function canonicalSiteOrigin(env: string | undefined = process.env.NEXT_PUBLIC_SITE_URL): string {
+  const fallback = "https://sol.new";
+  if (!env) return fallback;
+  try {
+    const u = new URL(env.trim());
+    if (u.protocol !== "https:" || u.username || u.password) return fallback;
+    return u.origin;
+  } catch {
+    return fallback;
+  }
 }

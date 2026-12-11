@@ -6,25 +6,24 @@ import {
   listRaffleEntries,
   isWalletEntered,
   registerRaffleEntry,
-  getAllRaffleWallets,
-  markRaffleDrawn,
-  saveVrfDraw,
   initDb,
   getFairRaffleBySlug,
   getFairRaffleById,
   listOpenFairRaffles,
   createFairRaffle,
   markRaffleFunded,
+  isDepositSigUsed,
   delayFairRaffle,
-  cancelFairRaffle,
+  claimRaffleTransition,
+  releaseRaffleClaim,
+  finishRaffleCancel,
   type FairRaffleRow,
 } from "@/lib/db";
-import { hashEntries, indexFromSeed, makeDrawId, sha256Hex } from "@/lib/vrf";
 import { mainnetRpcUrl } from "@/lib/rpc-server";
 import {
   feePayerConfigured,
   getMintDecimals,
-  payoutPrizeFromEscrow,
+  PayoutError,
   raffleEscrowPubkey,
   refundPrizeToCreator,
   uiToRaw,
@@ -33,6 +32,9 @@ import {
 } from "@/lib/raffle-escrow";
 import { redactRpcError } from "@/lib/redact-error";
 import { clientIpFrom, hitRateLimits } from "@/lib/rate-limit";
+import { drawAndPayout, raffleHasEscrowedPrize, RaffleClaimError } from "@/lib/raffle-draw";
+import { verifyWalletAuth, walletAuthFromRequest } from "@/lib/wallet-auth";
+import { envVar } from "@/lib/env-var";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -120,86 +122,45 @@ function serializeRaffle(r: FairRaffleRow, extra?: Record<string, unknown>) {
   };
 }
 
-async function runDrawAndPayout(raffle: FairRaffleRow): Promise<{
-  drawId: string;
-  winner: string;
-  winnerIndex: number;
-  payoutSig: string | null;
-  entryCount: number;
-}> {
-  const wallets = await getAllRaffleWallets(raffle.id);
-  if (wallets.length < raffle.min_entries) {
-    throw new Error(
-      `Need at least ${raffle.min_entries} entries (have ${wallets.length})`,
-    );
+function closesAtMs(r: FairRaffleRow): number | null {
+  if (!r.closes_at) return null;
+  const ms = Date.parse(r.closes_at.replace(" ", "T") + "Z");
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** Bearer RAFFLE_CRON_SECRET / CRON_SECRET (ops-only draws of the official raffle). */
+function hasCronSecret(req: NextRequest): boolean {
+  const secret = envVar("RAFFLE_CRON_SECRET") || envVar("CRON_SECRET") || "";
+  if (!secret) return false;
+  const auth = req.headers.get("authorization") || "";
+  return auth.startsWith("Bearer ") && auth.slice(7) === secret;
+}
+
+/**
+ * Audit P2-H2: creator actions need an ed25519 signature from the creator
+ * over sol.new:auth:v1:raffle-<action>:<raffleId>:<wallet>:<ts> (5-min window).
+ */
+function requireCreatorSig(
+  req: NextRequest,
+  body: Record<string, unknown>,
+  action: string,
+  raffle: FairRaffleRow,
+): NextResponse | null {
+  if (!raffle.creator_wallet || raffle.creator_wallet === "sol.new") {
+    return NextResponse.json({ error: "Not creator" }, { status: 403 });
   }
-
-  const id = makeDrawId();
-  const entriesHash = await hashEntries(wallets);
-  const { slot, blockhash } = await solanaEntropy();
-  const seed = await sha256Hex(
-    `${entriesHash}|${slot}|${blockhash}|${raffle.id}|fair-raffle-v2`,
-  );
-  const winnerIndex = indexFromSeed(seed, wallets.length);
-  const winner = wallets[winnerIndex]!;
-  const verificationHash = await sha256Hex(
-    `${seed}|${winnerIndex}|${winner}|${entriesHash}`,
-  );
-
-  await saveVrfDraw({
-    id,
-    mode: "list",
-    entries: wallets,
-    entriesHash,
-    entryCount: wallets.length,
-    winnerIndex,
-    winner,
-    seed,
-    verificationHash,
-    provider: "solana",
-    slot,
-    blockhash,
-    title: raffle.title,
-    wallet: raffle.creator_wallet,
+  const res = verifyWalletAuth({
+    action: `raffle-${action}`,
+    resource: raffle.id,
+    proof: walletAuthFromRequest(req.headers, body),
+    expectedWallet: raffle.creator_wallet,
   });
+  if (!res.ok) return NextResponse.json({ error: res.error }, { status: res.status });
+  return null;
+}
 
-  let payoutSig: string | null = null;
-  // Auto-payout when escrow funded (user raffles with deposit)
-  if (
-    raffle.deposit_sig &&
-    raffle.prize_amount_raw &&
-    feePayerConfigured() &&
-    raffle.creator_wallet !== "sol.new"
-  ) {
-    try {
-      const pay = await payoutPrizeFromEscrow({
-        winner,
-        mint: raffle.prize_mint,
-        amountRaw: BigInt(raffle.prize_amount_raw),
-        decimals: raffle.prize_decimals,
-        programId: raffle.prize_program_id || undefined,
-      });
-      payoutSig = pay.signature;
-    } catch (e) {
-      console.error("[raffle payout]", e);
-      // still mark drawn — payout can be retried
-    }
-  }
-
-  await markRaffleDrawn({
-    raffleId: raffle.id,
-    winnerWallet: winner,
-    drawId: id,
-    payoutSig,
-  });
-
-  return {
-    drawId: id,
-    winner,
-    winnerIndex,
-    payoutSig,
-    entryCount: wallets.length,
-  };
+function runDrawAndPayout(raffle: FairRaffleRow) {
+  return drawAndPayout(raffle, { entropy: solanaEntropy, seedTag: "fair-raffle-v2" });
 }
 
 /** GET ?id= | ?slug= | list=1 | wallet= */
@@ -408,30 +369,45 @@ export async function POST(req: NextRequest) {
     if (raffle.creator_wallet !== wallet) {
       return NextResponse.json({ error: "Not creator" }, { status: 403 });
     }
+    const denied = requireCreatorSig(req, body, "fund", raffle);
+    if (denied) return denied;
     if (raffle.status !== "pending_fund") {
-      return NextResponse.json({ error: "Not awaiting fund", status: raffle.status });
+      return NextResponse.json({ error: "Not awaiting fund", status: raffle.status }, { status: 409 });
     }
-    if (!depositSig || depositSig.length < 64) {
+    if (!/^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(depositSig)) {
       return NextResponse.json({ error: "depositSig required" }, { status: 400 });
+    }
+    // Audit P2-C1: one deposit signature can fund one raffle, ever.
+    if (await isDepositSigUsed(depositSig)) {
+      return NextResponse.json({ error: "Deposit already used" }, { status: 409 });
     }
     if (!raffle.prize_amount_raw) {
       return NextResponse.json({ error: "Missing prize amount" }, { status: 500 });
     }
 
     const escrow = raffleEscrowPubkey();
-    const ok = await verifyDepositTx({
-      signature: depositSig,
-      mint: raffle.prize_mint,
-      escrow,
-      amountRaw: BigInt(raffle.prize_amount_raw),
-    });
-    if (!ok) {
+    let check: Awaited<ReturnType<typeof verifyDepositTx>>;
+    try {
+      check = await verifyDepositTx({
+        signature: depositSig,
+        mint: raffle.prize_mint,
+        escrow,
+        creator: wallet,
+        amountRaw: BigInt(raffle.prize_amount_raw),
+        createdAt: raffle.created_at,
+      });
+    } catch (e) {
+      return NextResponse.json({ error: redactRpcError(e, "Could not check deposit") }, { status: 502 });
+    }
+    if (!check.ok) {
       return NextResponse.json(
-        { error: "Deposit not verified on-chain yet — wait confirm and retry" },
+        { error: `Deposit not verified: ${check.reason}. If you just sent it, wait a moment and retry.` },
         { status: 400 },
       );
     }
-    await markRaffleFunded({ id: raffleId, depositSig });
+    if (!(await markRaffleFunded({ id: raffleId, depositSig }))) {
+      return NextResponse.json({ error: "Deposit already used or raffle not awaiting fund" }, { status: 409 });
+    }
     return NextResponse.json({ ok: true, funded: true, status: "open" });
   }
 
@@ -442,6 +418,16 @@ export async function POST(req: NextRequest) {
     const slug = String(body.slug || "").trim();
     if (!validWallet(wallet)) {
       return NextResponse.json({ error: "Invalid wallet" }, { status: 400 });
+    }
+    try {
+      const over = await hitRateLimits([
+        { key: `raffle-register:ip:${ip}`, limit: 10, windowSec: 60 },
+        { key: `raffle-register:ip-day:${ip}`, limit: 100, windowSec: 86_400 },
+        { key: `raffle-register:wallet:${wallet}`, limit: 10, windowSec: 3600 },
+      ]);
+      if (over) return NextResponse.json({ error: "Too many requests" }, { status: 429 });
+    } catch {
+      return NextResponse.json({ error: "Service busy. Try again shortly." }, { status: 503 });
     }
     let raffle = raffleId
       ? await getFairRaffleById(raffleId)
@@ -498,6 +484,8 @@ export async function POST(req: NextRequest) {
     if (raffle.creator_wallet !== wallet) {
       return NextResponse.json({ error: "Not creator" }, { status: 403 });
     }
+    const denied = requireCreatorSig(req, body, "delay", raffle);
+    if (denied) return denied;
     if (raffle.status !== "open") {
       return NextResponse.json({ error: "Only open raffles" }, { status: 409 });
     }
@@ -527,45 +515,56 @@ export async function POST(req: NextRequest) {
     if (raffle.creator_wallet !== wallet) {
       return NextResponse.json({ error: "Not creator" }, { status: 403 });
     }
-    if (!["open", "pending_fund"].includes(raffle.status)) {
+    const denied = requireCreatorSig(req, body, "cancel", raffle);
+    if (denied) return denied;
+
+    // Never funded → nothing to refund.
+    if (raffle.status === "pending_fund") {
+      if (!(await claimRaffleTransition(raffleId, "pending_fund", "cancelled"))) {
+        return NextResponse.json({ error: "Cannot cancel" }, { status: 409 });
+      }
+      return NextResponse.json({ ok: true, cancelled: true, refundSig: null });
+    }
+    if (raffle.status !== "open") {
       return NextResponse.json({ error: "Cannot cancel" }, { status: 409 });
     }
 
-    let refundSig: string | null = null;
-    if (
-      raffle.status === "open" &&
-      raffle.deposit_sig &&
-      raffle.prize_amount_raw &&
-      feePayerConfigured()
-    ) {
-      try {
-        const ref = await refundPrizeToCreator({
-          creator: wallet,
-          mint: raffle.prize_mint,
-          amountRaw: BigInt(raffle.prize_amount_raw),
-          decimals: raffle.prize_decimals,
-          programId: raffle.prize_program_id || undefined,
-        });
-        refundSig = ref.signature;
-      } catch (e) {
-        return NextResponse.json(
-          {
-            error:
-              e instanceof Error
-                ? `Refund failed: ${e.message}`
-                : "Refund failed",
-          },
-          { status: 502 },
-        );
-      }
+    // Audit P2-H1: claim open → cancelling BEFORE the refund so a concurrent
+    // draw/cancel/tick can't pay out the same escrow twice.
+    if (!(await claimRaffleTransition(raffleId, "open", "cancelling"))) {
+      return NextResponse.json({ error: "Raffle is already closing" }, { status: 409 });
     }
-
-    await cancelFairRaffle({
-      id: raffleId,
-      creatorWallet: wallet,
-      refundSig,
-    });
-    return NextResponse.json({ ok: true, cancelled: true, refundSig });
+    if (!raffleHasEscrowedPrize(raffle) || !feePayerConfigured()) {
+      await finishRaffleCancel({ id: raffleId, status: "cancelled" });
+      return NextResponse.json({ ok: true, cancelled: true, refundSig: null });
+    }
+    try {
+      const ref = await refundPrizeToCreator({
+        creator: raffle.creator_wallet!,
+        mint: raffle.prize_mint,
+        amountRaw: BigInt(raffle.prize_amount_raw!),
+        decimals: raffle.prize_decimals,
+        programId: raffle.prize_program_id || undefined,
+      });
+      await finishRaffleCancel({ id: raffleId, status: "cancelled", refundSig: ref.signature });
+      return NextResponse.json({ ok: true, cancelled: true, refundSig: ref.signature });
+    } catch (e) {
+      if (e instanceof PayoutError && !e.sent) {
+        // Nothing landed on-chain → reopen so the creator can retry.
+        await releaseRaffleClaim(raffleId, "cancelling", "open").catch(() => {});
+        return NextResponse.json({ error: `Refund failed: ${redactRpcError(e)}` }, { status: 502 });
+      }
+      // Outcome unknown → park for manual review; never retry automatically.
+      await finishRaffleCancel({
+        id: raffleId,
+        status: "refund_pending",
+        refundSig: e instanceof PayoutError ? e.signature ?? null : null,
+      }).catch(() => {});
+      return NextResponse.json(
+        { error: "Refund sent but not confirmed yet — we'll check it. Don't cancel again." },
+        { status: 502 },
+      );
+    }
   }
 
   // ── draw (manual) ───────────────────────────────────────────────────
@@ -577,6 +576,26 @@ export async function POST(req: NextRequest) {
       : await getFairRaffleBySlug(slug || SLUG_DEFAULT);
     if (!raffle && !raffleId) raffle = await ensureDefaultTokenshitRaffle();
     if (!raffle) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    // Audit P2-H2: anyone may trigger a draw once closes_at has passed; an
+    // early draw (or a raffle with no end time) needs the creator's
+    // signature, or the cron secret for the official sol.new raffle.
+    const closeMs = closesAtMs(raffle);
+    const due = closeMs != null && closeMs <= Date.now();
+    if (!due) {
+      if (raffle.creator_wallet === "sol.new" || !raffle.creator_wallet) {
+        if (!hasCronSecret(req)) {
+          return NextResponse.json({ error: "Raffle has not closed yet" }, { status: 403 });
+        }
+      } else {
+        const denied = requireCreatorSig(req, body, "draw", raffle);
+        if (denied) {
+          return NextResponse.json(
+            { error: "Raffle has not closed yet — only the creator can draw early" },
+            { status: denied.status === 400 ? 400 : 403 },
+          );
+        }
+      }
+    }
     if (raffle.status !== "open") {
       return NextResponse.json(
         {
@@ -601,6 +620,9 @@ export async function POST(req: NextRequest) {
         },
       });
     } catch (e) {
+      if (e instanceof RaffleClaimError) {
+        return NextResponse.json({ error: e.message }, { status: e.status });
+      }
       return NextResponse.json(
         { error: redactRpcError(e, "Draw failed") },
         { status: 400 },
