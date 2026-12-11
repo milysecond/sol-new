@@ -153,9 +153,9 @@ test("mainnet simulation (CREATE_SIM=1)", { skip: process.env.CREATE_SIM !== "1"
 });
 
 test("vanity: reservation lifecycle in sqlite (node:sqlite)", async (t) => {
-  let DatabaseSync: typeof import("node:sqlite").DatabaseSync;
+  let DatabaseSync: new (path: string) => { exec(sql: string): void; prepare(sql: string): { all(...a: unknown[]): Record<string, unknown>[]; run(...a: unknown[]): unknown } };
   try {
-    ({ DatabaseSync } = await import("node:sqlite"));
+    ({ DatabaseSync } = (await import("node:sqlite" as string)));
   } catch {
     t.skip("node:sqlite unavailable");
     return;
@@ -182,7 +182,7 @@ test("vanity: reservation lifecycle in sqlite (node:sqlite)", async (t) => {
       AND (EXISTS (SELECT 1 FROM create_mints m WHERE m.id = substr(ground_keys.consumed_by, ?) AND m.status IN ('expired', 'failed'))
         OR ((reserved_at IS NULL OR reserved_at <= ?) AND NOT EXISTS (SELECT 1 FROM create_mints m WHERE m.id = substr(ground_keys.consumed_by, ?) AND m.status IN ('pending', 'landed'))))`).run(`${R}%`, R.length + 1, now - 180, R.length + 1);
   const rows = d.prepare("SELECT public_key, consumed, consumed_by FROM ground_keys ORDER BY id").all();
-  assert.deepEqual(rows.map((r) => [r.public_key, r.consumed, r.consumed_by]), [
+  assert.deepEqual(rows.map((r: Record<string, unknown>) => [r.public_key, r.consumed, r.consumed_by]), [
     ["NEWaaa", 1, "create-used:WalletA"],
     ["NEWbbb", 0, null],
     ["NEWccc", 1, "pending"],

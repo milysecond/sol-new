@@ -21,7 +21,7 @@ import { IrysBalanceError, isIrysGatewayUrl, uploadToIrys } from "@/lib/create-t
 import { MintLimitError, attachMintTx, releaseMint, reserveMint } from "@/lib/create-token/limits";
 import { buildCreateTokenInstructions, buildMetadataJson, validateCreateInput } from "@/lib/create-token/token";
 import { alertOncePerHour } from "@/lib/create-token/alerts";
-import { VanityUnavailableError, releaseVanity, reserveVanity } from "@/lib/create-token/vanity";
+import { VanityUnavailableError, releaseAnyVanity, reserveAnyVanity } from "@/lib/create-token/vanity";
 
 /** Simulated dev-wallet spend is ~0.0133 SOL; refuse anything above this. */
 const MAX_DEV_SPEND_LAMPORTS = 20_000_000;
@@ -110,7 +110,10 @@ export async function POST(req: NextRequest) {
     const vanityMint = typeof body.vanityMint === "string" ? body.vanityMint.trim() : "";
     if (vanityMint) {
       try {
-        mint = await reserveVanity(vanityMint, reservation);
+        mint = await reserveAnyVanity(vanityMint, reservation, async (pk) => {
+          const info = await conn.getAccountInfo(new PublicKey(pk), "confirmed");
+          return info !== null;
+        });
       } catch (e) {
         if (e instanceof VanityUnavailableError) throw new UserFacing(e.message);
         throw e;
@@ -185,7 +188,7 @@ export async function POST(req: NextRequest) {
       vanity: Boolean(vanityMint),
     });
   } catch (e) {
-    await releaseVanity(reservation);
+    await releaseAnyVanity(reservation);
     await releaseMint(reservation);
     return fail(e instanceof UserFacing ? e.message : "Could not prepare this token. Try again.", 502);
   }

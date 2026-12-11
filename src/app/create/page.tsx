@@ -41,6 +41,37 @@ function shortSupply(s: string): string {
 
 const shortAddr = (a: string) => `${a.slice(0, 10)}…${a.slice(-6)}`;
 
+/** Address with its vanity tag highlighted (prefix at the start or suffix at the end). */
+function VanityLabel({
+  address,
+  pick,
+  full = false,
+}: {
+  address: string;
+  pick: { address: string; kind: "prefix" | "suffix"; tag: string } | null;
+  full?: boolean;
+}) {
+  const shown = full ? address : shortAddr(address);
+  const tag = pick && pick.address === address ? pick.tag : "";
+  if (tag && pick?.kind === "prefix" && address.startsWith(tag)) {
+    return (
+      <>
+        <span className="font-bold text-orange-500">{tag}</span>
+        {shown.slice(tag.length)}
+      </>
+    );
+  }
+  if (tag && pick?.kind === "suffix" && address.endsWith(tag)) {
+    return (
+      <>
+        {shown.slice(0, shown.length - tag.length)}
+        <span className="font-bold text-orange-500">{tag}</span>
+      </>
+    );
+  }
+  return <>{shown}</>;
+}
+
 const IMAGE_MAX_BYTES = 96 * 1024;
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
@@ -169,6 +200,9 @@ export default function CreateTokenPage() {
   const [vanityCount, setVanityCount] = useState<number | null>(null);
   const [vanityQuery, setVanityQuery] = useState("");
   const [vanityLoading, setVanityLoading] = useState(false);
+  const [vanityCats, setVanityCats] = useState<{ id: string; label: string; kind: "prefix" | "suffix"; available: number }[]>([]);
+  const [vanityCat, setVanityCat] = useState("NEW");
+  const [vanityPick, setVanityPick] = useState<{ address: string; kind: "prefix" | "suffix"; tag: string } | null>(null);
   const [website, setWebsite] = useState("");
   const [twitter, setTwitter] = useState("");
   const [telegram, setTelegram] = useState("");
@@ -203,11 +237,20 @@ export default function CreateTokenPage() {
   const canSubmit =
     !busy && nameBytes > 0 && nameBytes <= NAME_MAX_BYTES && symbolBytes > 0 && symbolBytes <= SYMBOL_MAX_BYTES && supplyOk && !!imageFile;
 
-  const loadVanity = useCallback(async (q: string) => {
+  const loadVanity = useCallback(async (q: string, category = "NEW") => {
     setVanityLoading(true);
     try {
-      const res = await fetch(`/api/create/vanity?limit=30${q ? `&q=${encodeURIComponent(q)}` : ""}`, { cache: "no-store" });
-      const j = (await res.json()) as { ok?: boolean; available?: number; addresses?: string[] };
+      const res = await fetch(
+        `/api/create/vanity?category=${encodeURIComponent(category)}&limit=30${q ? `&q=${encodeURIComponent(q)}` : ""}`,
+        { cache: "no-store" },
+      );
+      const j = (await res.json()) as {
+        ok?: boolean;
+        available?: number;
+        addresses?: string[];
+        categories?: { id: string; label: string; kind: "prefix" | "suffix"; available: number }[];
+      };
+      if (j.ok && j.categories) setVanityCats(j.categories);
       if (j.ok) {
         setVanityList(j.addresses || []);
         setVanityCount(j.available ?? 0);
@@ -225,9 +268,9 @@ export default function CreateTokenPage() {
 
   useEffect(() => {
     if (!vanityOpen) return;
-    const t = setTimeout(() => void loadVanity(vanityQuery.trim()), 250);
+    const t = setTimeout(() => void loadVanity(vanityQuery.trim(), vanityCat), 250);
     return () => clearTimeout(t);
-  }, [vanityQuery, vanityOpen, loadVanity]);
+  }, [vanityQuery, vanityOpen, loadVanity, vanityCat]);
 
   const reset = () => {
     setName("");
@@ -245,6 +288,7 @@ export default function CreateTokenPage() {
     setRevokeFreeze(true);
     setLockMetadata(false);
     setVanityMint(null);
+    setVanityPick(null);
     setVanityQuery("");
     setDone(null);
     void loadVanity("");
@@ -537,14 +581,9 @@ export default function CreateTokenPage() {
               >
                 <span className="text-sm text-gray-600 dark:text-white/60 shrink-0">Token address</span>
                 <span className="flex-1 min-w-0 text-right text-sm font-mono truncate" data-testid="vanity-value">
-                  {vanityMint ? (
-                    <>
-                      <span className="font-bold text-orange-500">{vanityMint.slice(0, 3)}</span>
-                      {shortAddr(vanityMint).slice(3)}
-                    </>
-                  ) : (
+                  {vanityMint ? <VanityLabel address={vanityMint} pick={vanityPick} /> : (
                     <span className="font-sans text-gray-500 dark:text-white/50">
-                      Random{vanityCount ? ` · ${vanityCount.toLocaleString()} NEW… available` : ""}
+                      Random{vanityCats.length ? ` · ${vanityCats.length} styles to pick from` : ""}
                     </span>
                   )}
                 </span>
@@ -694,17 +733,39 @@ export default function CreateTokenPage() {
               <div>
                 <p className="font-semibold">Token address</p>
                 <p className="text-xs text-gray-500 dark:text-white/45">
-                  Pre-made addresses starting with NEW{vanityCount !== null ? ` · ${vanityCount.toLocaleString()} available` : ""}
+                  Pre-made addresses{vanityCats.length ? ` · ${vanityCats.length} styles` : ""}
                 </p>
               </div>
               <button type="button" onClick={() => setVanityOpen(false)} aria-label="Close" className="p-2 text-gray-400">
                 <X size={18} />
               </button>
             </div>
+            {vanityCats.length > 0 && (
+              <div className="px-4 pb-2 flex gap-1.5 overflow-x-auto overscroll-x-contain" data-testid="vanity-cats">
+                {vanityCats.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    data-testid="vanity-cat"
+                    onClick={() => {
+                      setVanityCat(c.id);
+                      setVanityList([]);
+                    }}
+                    className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-semibold font-mono transition ${
+                      vanityCat === c.id
+                        ? "border-orange-500 bg-orange-500/10 text-orange-600 dark:text-orange-400"
+                        : "border-black/10 dark:border-white/10 text-gray-600 dark:text-white/60"
+                    }`}
+                  >
+                    {c.label} <span className="font-sans font-normal opacity-60">{c.available.toLocaleString()}</span>
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="px-4 pb-2">
               <input
                 className={input}
-                placeholder="Search, e.g. NEWa or pump"
+                placeholder="Search within this style"
                 value={vanityQuery}
                 onChange={(e) => setVanityQuery(e.target.value)}
                 autoCapitalize="none"
@@ -717,6 +778,7 @@ export default function CreateTokenPage() {
                 type="button"
                 onClick={() => {
                   setVanityMint(null);
+                  setVanityPick(null);
                   setVanityOpen(false);
                 }}
                 className={`w-full flex items-center justify-between px-3 py-3 rounded-xl text-sm ${!vanityMint ? "bg-orange-500/10" : ""}`}
@@ -732,14 +794,15 @@ export default function CreateTokenPage() {
                   type="button"
                   data-testid="vanity-option"
                   onClick={() => {
+                    const c = vanityCats.find((x) => x.id === vanityCat);
                     setVanityMint(a);
+                    setVanityPick(c ? { address: a, kind: c.kind, tag: c.label.replace("…", "") } : null);
                     setVanityOpen(false);
                   }}
                   className={`w-full flex items-center justify-between gap-2 px-3 py-3 rounded-xl text-sm font-mono ${vanityMint === a ? "bg-orange-500/10" : ""}`}
                 >
                   <span className="truncate">
-                    <span className="font-bold text-orange-500">{a.slice(0, 3)}</span>
-                    {a.slice(3)}
+                    <VanityLabel address={a} pick={(() => { const c = vanityCats.find((x) => x.id === vanityCat); return c ? { address: a, kind: c.kind, tag: c.label.replace("…", "") } : null; })()} full />
                   </span>
                   {vanityMint === a && <Check size={16} className="text-orange-500 shrink-0" />}
                 </button>
