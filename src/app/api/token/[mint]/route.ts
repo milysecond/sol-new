@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getTokenByMint } from "@/lib/db";
 import { getOnChainCreatedAt, formatAge } from "@/lib/onchain-age";
 import { mainnetRpcUrl } from "@/lib/rpc-server";
+import { TOKEN_LIMITS, capText, isValidPubkey, safeImageUrl } from "@/lib/token-input";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,6 +19,9 @@ export async function GET(
   const mint = raw?.trim() || "";
   if (!mint) {
     return NextResponse.json({ error: "Missing mint" }, { status: 400 });
+  }
+  if (!isValidPubkey(mint)) {
+    return NextResponse.json({ error: "Invalid mint" }, { status: 400 });
   }
 
   const [tokenRow, createdAt] = await Promise.all([
@@ -54,9 +58,9 @@ export async function GET(
         ? info.extensions.find((e: any) => e.extension === "tokenMetadata")?.state
         : null;
       if (ext) {
-        name = name || ext.name;
-        symbol = symbol || ext.symbol;
-        metadataUri = metadataUri || ext.uri || null;
+        name = name || capText(ext.name, TOKEN_LIMITS.name) || undefined;
+        symbol = symbol || capText(ext.symbol, TOKEN_LIMITS.symbol) || undefined;
+        metadataUri = metadataUri || (safeImageUrl(ext.uri) ?? null);
       }
       if (metadataUri && !imageUrl) {
         const meta = await fetch(metadataUri, { signal: AbortSignal.timeout(5_000) })
@@ -70,9 +74,12 @@ export async function GET(
               : null,
           )
           .catch(() => null);
-        if (meta?.image) imageUrl = meta.image;
-        if (meta?.description && !description) description = meta.description;
-        if (meta?.name && !name) name = meta.name;
+        const metaImage = safeImageUrl(meta?.image);
+        if (metaImage) imageUrl = metaImage;
+        const metaDesc = capText(meta?.description, TOKEN_LIMITS.description);
+        if (metaDesc && !description) description = metaDesc;
+        const metaName = capText(meta?.name, TOKEN_LIMITS.name);
+        if (metaName && !name) name = metaName;
       }
     } catch {
       /* ignore */

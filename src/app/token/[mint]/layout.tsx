@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { safeJsonLd } from "@/lib/safe-json-ld";
+import { TOKEN_LIMITS, capText, isValidPubkey, safeImageUrl } from "@/lib/token-input";
 
 const API_BASE = process.env.NEXT_PUBLIC_BASE_URL || "https://sol.new";
 
@@ -53,16 +55,19 @@ export default async function TokenLayout({
   const { mint } = await params;
   let jsonLd: object | null = null;
   try {
+    if (!isValidPubkey(mint)) throw new Error("invalid mint");
     const res = await fetch(`${API_BASE}/api/token/${mint}`, { next: { revalidate: 60 } });
     if (res.ok) {
       const token = (await res.json()) as { name: string; symbol: string; description?: string | null; image_url?: string | null };
       jsonLd = {
         "@context": "https://schema.org",
         "@type": "Product",
-        name: token.name,
-        description: token.description ?? `${token.name} ($${token.symbol}) — Solana token launched on sol.new`,
+        name: capText(token.name, TOKEN_LIMITS.name) ?? "Token",
+        description:
+          capText(token.description, TOKEN_LIMITS.description) ??
+          `${capText(token.name, TOKEN_LIMITS.name) ?? "Token"} ($${capText(token.symbol, TOKEN_LIMITS.symbol) ?? "???"}) — Solana token launched on sol.new`,
         url: `https://sol.new/token/${mint}`,
-        image: token.image_url ?? undefined,
+        image: safeImageUrl(token.image_url) ?? undefined,
         identifier: mint,
         brand: { "@type": "Brand", name: "sol.new" },
         offers: {
@@ -80,7 +85,7 @@ export default async function TokenLayout({
       {jsonLd && (
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+          dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }}
         />
       )}
       {children}
