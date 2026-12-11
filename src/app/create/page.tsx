@@ -679,7 +679,7 @@ export default function CreateTokenPage() {
 
             </div>
             <p className="text-center text-[11px] text-gray-500 dark:text-white/45">
-              Free: sol.new pays the network fees · 1 free token per wallet per day
+              Free: sol.new pays the network fees
             </p>
 
             {network !== "mainnet" && (
