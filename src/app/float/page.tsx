@@ -1,5 +1,7 @@
 "use client";
 
+import { AddressInput } from "@/components/address-input";
+import { parseSolanaAddress } from "@/lib/solana-address";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
@@ -260,9 +262,10 @@ function FloatLaunch() {
       return;
     }
     let receiver: PublicKey;
-    try {
-      receiver = new PublicKey(feeReceiver.trim());
-    } catch {
+    const parsedReceiver = parseSolanaAddress(feeReceiver);
+    if (parsedReceiver) {
+      receiver = parsedReceiver;
+    } else {
       setError("Fee receiver must be a Solana address.");
       return;
     }
@@ -694,14 +697,14 @@ function FloatLaunch() {
 
         <div className="space-y-1.5">
           <label className="text-xs font-medium text-gray-500 dark:text-white/50">Fee receiver</label>
-          <input
+          <AddressInput
             className={`${FIELD} font-mono text-sm`}
             placeholder="Defaults to your wallet"
             value={feeReceiver}
             disabled={busy}
-            onChange={(e) => {
+            onValueChange={(v) => {
               feeTouched.current = true;
-              setFeeReceiver(e.target.value);
+              setFeeReceiver(v);
             }}
           />
           <p className="text-[11px] text-gray-400 dark:text-white/35">Gets the creator share of this coin&apos;s fees.</p>

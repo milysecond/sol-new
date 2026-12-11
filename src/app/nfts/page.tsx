@@ -1,5 +1,6 @@
 "use client";
 
+import { AddressInput } from "@/components/address-input";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
@@ -241,9 +242,9 @@ function NftsBrowseInner() {
             </div>
 
             <form onSubmit={(e) => void submit(e)} className="flex gap-2 items-stretch">
-              <input
+              <AddressInput
                 value={input}
-                onChange={(e) => setInput(e.target.value)}
+                onValueChange={setInput}
                 placeholder={NAME_PLACEHOLDER}
                 spellCheck={false}
                 autoComplete="off"

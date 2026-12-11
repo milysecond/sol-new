@@ -1,5 +1,7 @@
 "use client";
 
+import { AddressInput } from "@/components/address-input";
+import { parseSolanaAddress } from "@/lib/solana-address";
 import { useState } from "react";
 import { Navbar } from "@/components/navbar";
 import { ConnectGate } from "@/components/connect-gate";
@@ -201,7 +203,8 @@ function VerifySection({
   const handleVerify = () => {
     setErrorText(null);
     try {
-      const pk = new PublicKey(address.trim());
+      const pk = parseSolanaAddress(address);
+      if (!pk) throw new Error("Invalid address");
       const sig = bs58.decode(signature.trim());
       if (sig.length !== 64) throw new Error("A signature is 64 bytes — this one isn't. Check you copied all of it.");
       const ok = nacl.sign.detached.verify(new TextEncoder().encode(message), sig, pk.toBytes());
@@ -239,12 +242,11 @@ function VerifySection({
         className={`${inputClass} font-mono`}
       />
       <label htmlFor="verify-address" className="sr-only">Wallet address</label>
-      <input
+      <AddressInput
         id="verify-address"
-        type="text"
         placeholder="Wallet address"
         value={address}
-        onChange={(e) => { setAddress(e.target.value); setVerdict(null); }}
+        onValueChange={(v) => { setAddress(v); setVerdict(null); }}
         className={`${inputClass} font-mono`}
       />
       <button

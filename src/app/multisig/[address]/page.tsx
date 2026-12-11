@@ -1,5 +1,7 @@
 "use client";
 
+import { AddressInput } from "@/components/address-input";
+import { parseSolanaAddress } from "@/lib/solana-address";
 import { useEffect, useState } from "react";
 import { useParams, useRouter, useSearchParams, usePathname } from "next/navigation";
 import Link from "next/link";
@@ -484,9 +486,10 @@ export default function MultisigDetailPage() {
   const handleAddMember = async () => {
     if (!view) return;
     let newMemberPk: PublicKey;
-    try {
-      newMemberPk = new PublicKey(newMemberAddr.trim());
-    } catch {
+    const parsedMember = parseSolanaAddress(newMemberAddr);
+    if (parsedMember) {
+      newMemberPk = parsedMember;
+    } else {
       setSubmitError("Invalid Solana address");
       return;
     }
@@ -846,11 +849,10 @@ export default function MultisigDetailPage() {
                     This proposes adding a new wallet to the multisig. <b>{view.threshold} of {view.members.length}</b> members
                     must approve before it executes — your approval is registered automatically.
                   </p>
-                  <input
-                    type="text"
+                  <AddressInput
                     placeholder="New member wallet address"
                     value={newMemberAddr}
-                    onChange={(e) => setNewMemberAddr(e.target.value)}
+                    onValueChange={setNewMemberAddr}
                     disabled={submitting}
                     className="w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-4 py-3 font-mono text-xs focus:outline-none focus:border-fuchsia-400/50 focus:ring-1 focus:ring-fuchsia-400/25 transition"
                   />

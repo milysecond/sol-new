@@ -1,5 +1,7 @@
 "use client";
 
+import { AddressInput } from "@/components/address-input";
+import { cleanSolanaAddress } from "@/lib/solana-address";
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import {
@@ -22,7 +24,7 @@ function short(pk: string) {
 }
 
 function normAddr(s: string) {
-  return s.trim();
+  return cleanSolanaAddress(s);
 }
 
 export default function WalletFindPage() {
@@ -117,9 +119,9 @@ export default function WalletFindPage() {
             <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide">
               Looking for address? (optional)
             </label>
-            <input
+            <AddressInput
               value={target}
-              onChange={(e) => setTarget(e.target.value.trim())}
+              onValueChange={setTarget}
               placeholder="Paste full pubkey to auto-match"
               className="w-full rounded-xl border border-black/10 dark:border-white/10 bg-black/5 dark:bg-white/5 px-3 py-2.5 font-mono text-xs"
             />

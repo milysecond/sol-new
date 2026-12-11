@@ -1,5 +1,7 @@
 "use client";
 
+import { AddressInput } from "@/components/address-input";
+import { isValidSolanaAddress } from "@/lib/solana-address";
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -31,9 +33,7 @@ export default function MultisigPage() {
 
   const clusterParam = network === "devnet" ? "?cluster=devnet&hideSpam=true" : "?hideSpam=true";
 
-  const validMembers = members.filter(m => {
-    try { new PublicKey(m); return true; } catch { return false; }
-  });
+  const validMembers = members.filter((m) => isValidSolanaAddress(m));
 
   // Auto-include connected wallet
   const allMembers = publicKey && !validMembers.includes(publicKey)
@@ -279,11 +279,10 @@ export default function MultisigPage() {
                   </div>
                   {members.map((m, i) => (
                     <div key={i} className="flex gap-2">
-                      <input
-                        type="text"
+                      <AddressInput
                         placeholder={`Wallet address ${i + 2}`}
                         value={m}
-                        onChange={(e) => { const next = [...members]; next[i] = e.target.value; setMembers(next); }}
+                        onValueChange={(v) => { const next = [...members]; next[i] = v; setMembers(next); }}
                         className="flex-1 bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-4 py-3 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:border-blue-400/50 focus:ring-1 focus:ring-blue-400/25 transition font-mono text-sm"
                       />
                       {members.length > 1 && (

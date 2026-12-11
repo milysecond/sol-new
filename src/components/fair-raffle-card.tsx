@@ -1,5 +1,7 @@
 "use client";
 
+import { AddressInput } from "@/components/address-input";
+import { cleanSolanaAddress } from "@/lib/solana-address";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
@@ -125,7 +127,7 @@ export function FairRaffleCard() {
         action: "create",
         wallet: publicKey,
         title,
-        prizeMint: mint.trim(),
+        prizeMint: cleanSolanaAddress(mint),
         prizeAmount: amount.trim(),
         prizeSymbol: symbol.trim(),
         durationMinutes: durationMin,
@@ -284,9 +286,9 @@ export function FairRaffleCard() {
           </label>
           <label className="block text-xs space-y-1">
             <span className="text-gray-500">Prize mint (CA)</span>
-            <input
+            <AddressInput
               value={mint}
-              onChange={(e) => setMint(e.target.value)}
+              onValueChange={setMint}
               className="w-full rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-black px-3 py-2 text-sm font-mono"
             />
           </label>
