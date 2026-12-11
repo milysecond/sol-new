@@ -89,7 +89,9 @@ export default function SendPage() {
           const again = list.find((t) => t.mint === prev.mint);
           if (again) return again;
         }
-        return list[0] || null;
+        // /wallet/send?mint=<mint> (e.g. from /create and /manage) pre-selects that token.
+        const want = new URLSearchParams(window.location.search).get("mint");
+        return (want && list.find((t) => t.mint === want)) || list[0] || null;
       });
     } catch {
       setTokens([]);

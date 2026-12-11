@@ -30,8 +30,8 @@ function isStandalone(): boolean {
 export function InstallPrompt() {
   const [show, setShow] = useState(false);
   const pathname = usePathname();
-  // /create has a sticky Create button above the mobile nav; the prompt would cover it.
-  const hiddenHere = (pathname || "").startsWith("/create");
+  // /create and /manage have action buttons above the mobile nav; /create has a sticky Create button above the mobile nav; the prompt would cover it.
+  const hiddenHere = /^\/(create|manage)(\/|$)/.test(pathname || "");
   const [ios, setIos] = useState(false);
   const [deferred, setDeferred] = useState<BeforeInstallPromptEvent | null>(null);
 

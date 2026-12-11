@@ -14,6 +14,7 @@ import { useImagePaste } from "@/lib/use-image-paste";
 import { getPasskeyKeypair } from "@/lib/passkey-wallet";
 import { broadcastSignedTx } from "@/lib/broadcast-tx";
 import { friendlyError } from "@/lib/friendly-errors";
+import { jupiterBuyUrl, sendTokenHref } from "@/lib/manage-token/links";
 import {
   DEFAULT_DECIMALS,
   DEFAULT_SUPPLY,
@@ -411,6 +412,31 @@ export default function CreateTokenPage() {
                   <Plus size={15} /> Create another
                 </button>
               </div>
+              <div className="grid grid-cols-3 gap-2">
+                <Link
+                  href={`/manage/${done.mint}`}
+                  data-testid="create-manage-link"
+                  className="rounded-2xl border border-black/10 dark:border-white/15 font-semibold min-h-[48px] flex items-center justify-center text-sm"
+                >
+                  Manage token
+                </Link>
+                <a
+                  href={jupiterBuyUrl(done.mint)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="create-buy-jupiter"
+                  className="rounded-2xl border border-black/10 dark:border-white/15 font-semibold min-h-[48px] flex items-center justify-center text-sm text-center leading-tight"
+                >
+                  Buy on Jupiter
+                </a>
+                <Link
+                  href={sendTokenHref(done.mint)}
+                  data-testid="create-send"
+                  className="rounded-2xl border border-black/10 dark:border-white/15 font-semibold min-h-[48px] flex items-center justify-center text-sm"
+                >
+                  Send
+                </Link>
+              </div>
             </div>
           </PageTransition>
         </main>
@@ -448,7 +474,10 @@ export default function CreateTokenPage() {
               <AnimatedIcon icon={Sparkles} size={26} className="text-orange-500" />
               <h1 className="text-2xl font-bold tracking-tight">Create a token</h1>
               <p className="text-xs sm:text-sm text-gray-500 dark:text-white/50">
-                No bonding curve, no LP. Free: sol.new pays.
+                No bonding curve, no LP. Free: sol.new pays.{" "}
+                <Link href="/manage" className="underline underline-offset-2" data-testid="create-manage-header">
+                  Manage a token
+                </Link>
               </p>
             </div>
 

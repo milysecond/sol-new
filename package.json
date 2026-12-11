@@ -11,6 +11,7 @@
     "test:ring": "node scripts/test-ring.mjs",
     "test:sponsor": "node scripts/test-sponsor.mjs",
     "test:create": "node scripts/test-create-token.mjs",
+    "test:manage": "node scripts/test-manage-token.mjs",
     "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
     "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
     "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",

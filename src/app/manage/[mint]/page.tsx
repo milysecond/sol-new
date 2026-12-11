@@ -1,0 +1,616 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import { AlertTriangle, ArrowLeft, Check, ChevronDown, Copy, ExternalLink, ImagePlus, Lock, ShieldCheck } from "lucide-react";
+import type { Keypair } from "@solana/web3.js";
+import { Navbar } from "@/components/navbar";
+import { PageTransition } from "@/components/page-transition";
+import { Spinner } from "@/components/spinner";
+import { useWallet } from "@/lib/wallet-context";
+import { useNetwork } from "@/lib/network";
+import { useImagePaste } from "@/lib/use-image-paste";
+import { getPasskeyKeypair } from "@/lib/passkey-wallet";
+import { friendlyError } from "@/lib/friendly-errors";
+import { NAME_MAX_BYTES, SYMBOL_MAX_BYTES } from "@/lib/create-token/token";
+import {
+  type ManageAction,
+  capabilitiesFor,
+  formatRawAmount,
+  mintHeadroom,
+  parseAddress,
+  parseUiAmount,
+  type TokenState,
+} from "@/lib/manage-token/token";
+import { jupiterBuyUrl, sendTokenHref } from "@/lib/manage-token/links";
+import { IMAGE_TYPES, requestBuild, signSendConfirm, uploadLogo } from "@/lib/manage-token/client";
+
+type Offchain = { image: string; description: string; website: string; twitter: string; telegram: string; discord: string };
+type PublicToken = Omit<TokenState, "metadata"> & {
+  metadata: { name: string; symbol: string; uri: string; updateAuthority: string; isMutable: boolean } | null;
+};
+
+type Stage = "auth" | "uploading" | "building" | "signing" | "sending" | "confirming";
+const STAGE_LABEL: Record<Stage, string> = {
+  auth: "Confirm with Face ID…",
+  uploading: "Uploading logo…",
+  building: "Preparing…",
+  signing: "Approve in your wallet…",
+  sending: "Sending…",
+  confirming: "Confirming on Solana…",
+};
+
+const DANGER: Record<"revokeMint" | "revokeFreeze" | "lock", { title: string; desc: string; confirm: string }> = {
+  revokeMint: {
+    title: "Revoke mint authority",
+    desc: "Supply becomes fixed forever. Nobody, including you, can mint more.",
+    confirm: "Revoke mint forever",
+  },
+  revokeFreeze: {
+    title: "Revoke freeze authority",
+    desc: "Nobody can ever freeze holders' tokens. Many buyers look for this.",
+    confirm: "Revoke freeze forever",
+  },
+  lock: {
+    title: "Lock metadata",
+    desc: "Name, ticker, logo and socials can never be changed again.",
+    confirm: "Lock metadata forever",
+  },
+};
+
+const input =
+  "w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-4 py-3 text-[16px] sm:text-sm text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:border-orange-400/60 focus:ring-1 focus:ring-orange-400/30 transition disabled:opacity-50";
+const label = "block text-xs font-semibold text-gray-600 dark:text-white/60 mb-1.5";
+const card = "rounded-2xl border border-black/10 dark:border-white/10 p-4 space-y-3";
+const primaryBtn =
+  "w-full rounded-2xl bg-orange-500 hover:bg-orange-400 disabled:opacity-40 text-white font-semibold min-h-[48px] flex items-center justify-center gap-2 text-sm";
+
+const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
+
+function CopyButton({ value }: { value: string }) {
+  const [ok, setOk] = useState(false);
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        void navigator.clipboard?.writeText(value).then(() => {
+          setOk(true);
+          setTimeout(() => setOk(false), 1500);
+        });
+      }}
+      className="shrink-0 rounded-lg border border-black/10 dark:border-white/10 px-2 py-1 text-xs font-medium flex items-center gap-1"
+      aria-label="Copy mint address"
+    >
+      {ok ? <Check size={12} /> : <Copy size={12} />}
+    </button>
+  );
+}
+
+function Badge({ on, children }: { on: boolean; children: React.ReactNode }) {
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+        on ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400" : "bg-black/5 dark:bg-white/5 text-gray-400 line-through"
+      }`}
+    >
+      {on && <Check size={11} />}
+      {children}
+    </span>
+  );
+}
+
+function AuthorityRow({ name, value, me }: { name: string; value: string | null; me: string | null }) {
+  return (
+    <div className="flex items-center justify-between text-xs py-1">
+      <span className="text-gray-500 dark:text-white/50">{name}</span>
+      <span className="font-mono">
+        {value === null ? <span className="text-emerald-600 dark:text-emerald-400 font-sans font-semibold">Revoked</span> : value === me ? <span className="font-sans font-semibold text-orange-500">You</span> : short(value)}
+      </span>
+    </div>
+  );
+}
+
+export default function ManageTokenPage() {
+  const params = useParams<{ mint: string }>();
+  const mintParam = String(params?.mint ?? "");
+  const mintValid = !!parseAddress(mintParam);
+  const { publicKey, walletLabel, walletKind, connect, connectExternal, loading: walletLoading } = useWallet();
+  const { network, rpc, rotateMainnetRpc } = useNetwork();
+
+  const [token, setToken] = useState<PublicToken | null>(null);
+  const [offchain, setOffchain] = useState<Offchain | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  // Edit form
+  const [name, setName] = useState("");
+  const [symbol, setSymbol] = useState("");
+  const [description, setDescription] = useState("");
+  const [website, setWebsite] = useState("");
+  const [twitter, setTwitter] = useState("");
+  const [telegram, setTelegram] = useState("");
+  const [discord, setDiscord] = useState("");
+  const [showSocials, setShowSocials] = useState(false);
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  // Mint form
+  const [amount, setAmount] = useState("");
+  const [showRecipient, setShowRecipient] = useState(false);
+  const [recipient, setRecipient] = useState("");
+
+  const [showDanger, setShowDanger] = useState(false);
+  const [confirming, setConfirming] = useState<keyof typeof DANGER | null>(null);
+
+  const [busy, setBusy] = useState<{ action: ManageAction; stage: Stage } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<{ text: string; signature: string } | null>(null);
+
+  const load = useCallback(async () => {
+    if (!mintValid) {
+      setLoadError("That doesn't look like a token address");
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/manage/token/${mintParam}`, { cache: "no-store" });
+      const j = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; token?: PublicToken; offchain?: Offchain | null };
+      if (!res.ok || !j.ok || !j.token) throw new Error(j.error || "Couldn't load this token");
+      setToken(j.token);
+      setOffchain(j.offchain ?? null);
+      setLoadError(null);
+      const md = j.token.metadata;
+      const oc = j.offchain;
+      setName(md?.name ?? "");
+      setSymbol(md?.symbol ?? "");
+      setDescription(oc?.description ?? "");
+      setWebsite(oc?.website ?? "");
+      setTwitter(oc?.twitter ?? "");
+      setTelegram(oc?.telegram ?? "");
+      setDiscord(oc?.discord ?? "");
+      setImageFile(null);
+      setImagePreview(null);
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : "Couldn't load this token");
+    } finally {
+      setLoading(false);
+    }
+  }, [mintParam, mintValid]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  useEffect(() => () => {
+    if (imagePreview) URL.revokeObjectURL(imagePreview);
+  }, [imagePreview]);
+
+  const acceptImage = useCallback((file: File) => {
+    if (!IMAGE_TYPES.includes(file.type)) {
+      setError("Use a PNG, JPG, GIF or WebP image");
+      return;
+    }
+    setError(null);
+    setImageFile(file);
+    setImagePreview(URL.createObjectURL(file));
+  }, []);
+  useImagePaste(acceptImage);
+
+  const cap = token ? capabilitiesFor(token, publicKey) : null;
+  const anyCap = !!cap && Object.values(cap).some(Boolean);
+
+  const run = async (action: ManageAction, payload: Record<string, unknown>, doneText: string, opts?: { logo?: File | null }) => {
+    if (!publicKey || busy) return;
+    if (network !== "mainnet") {
+      setError("Switch to mainnet to manage a token.");
+      return;
+    }
+    setError(null);
+    setSuccess(null);
+    const stage = (s: Stage) => setBusy({ action, stage: s });
+    try {
+      let passkey: Keypair | null = null;
+      if (walletKind !== "external") {
+        stage("auth");
+        const { keypair } = await getPasskeyKeypair(publicKey);
+        if (keypair.publicKey.toBase58() !== publicKey) {
+          throw new Error(`That passkey belongs to a different wallet. Pick the passkey for ${walletLabel || publicKey}.`);
+        }
+        passkey = keypair;
+      }
+      const body: Record<string, unknown> = { owner: publicKey, mint: mintParam, action, ...payload };
+      if (opts?.logo) {
+        stage("uploading");
+        const up = await uploadLogo(opts.logo);
+        body.imageUrl = up.url;
+        body.imageContentType = up.contentType;
+      }
+      stage("building");
+      const built = await requestBuild(body);
+      const signature = await signSendConfirm(built, { passkey, rpc, rotateMainnetRpc, onStage: stage });
+      setSuccess({ text: doneText, signature });
+      setConfirming(null);
+      if (action === "mint") setAmount("");
+      await load();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setError(/cancel|notallowed|denied|reject/i.test(msg) ? "Cancelled. Nothing changed." : friendlyError(e, msg));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const nameBytes = new TextEncoder().encode(name.trim()).length;
+  const symbolBytes = new TextEncoder().encode(symbol.trim()).length;
+  const md = token?.metadata;
+  const dirty =
+    !!md &&
+    (name.trim() !== md.name ||
+      symbol.trim().toUpperCase() !== md.symbol ||
+      description.trim() !== (offchain?.description ?? "") ||
+      website.trim() !== (offchain?.website ?? "") ||
+      twitter.trim() !== (offchain?.twitter ?? "") ||
+      telegram.trim() !== (offchain?.telegram ?? "") ||
+      discord.trim() !== (offchain?.discord ?? "") ||
+      !!imageFile);
+  const canSave = dirty && nameBytes > 0 && nameBytes <= NAME_MAX_BYTES && symbolBytes > 0 && symbolBytes <= SYMBOL_MAX_BYTES && !busy;
+
+  const rawMint = token ? parseUiAmount(amount, token.decimals) : null;
+  const mintTooBig = !!token && rawMint !== null && rawMint > mintHeadroom(BigInt(token.supply));
+  const recipientOk = !showRecipient || !recipient.trim() || !!parseAddress(recipient, true);
+  const canMint = rawMint !== null && !mintTooBig && recipientOk && !busy;
+
+  const label_ = (a: ManageAction, idle: string) => (busy?.action === a ? STAGE_LABEL[busy.stage] : idle);
+  const image = imagePreview || offchain?.image || "";
+
+  return (
+    <div className="min-h-dvh bg-white dark:bg-black text-gray-900 dark:text-white flex flex-col">
+      <Navbar />
+      <main className="flex-1 w-full max-w-md mx-auto px-4 pt-4 sm:pt-8 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:pb-12">
+        <PageTransition>
+          <div className="space-y-4">
+            <Link href="/manage" className="inline-flex items-center gap-1 text-xs text-gray-500 dark:text-white/50">
+              <ArrowLeft size={13} /> All tokens
+            </Link>
+
+            {loading && !token ? (
+              <div className="flex justify-center py-16">
+                <Spinner size={20} className="w-5 h-5" />
+              </div>
+            ) : loadError && !token ? (
+              <div className={`${card} text-center`} data-testid="manage-error">
+                <p className="text-sm">{loadError}</p>
+                <Link href="/manage" className="text-sm underline">
+                  Try another address
+                </Link>
+              </div>
+            ) : token ? (
+              <>
+                {/* Header */}
+                <div className="flex items-center gap-3" data-testid="manage-header">
+                  {offchain?.image ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={offchain.image} alt="" className="h-14 w-14 rounded-full object-cover bg-black/5" />
+                  ) : (
+                    <div className="h-14 w-14 rounded-full bg-orange-500/15" />
+                  )}
+                  <div className="flex-1 min-w-0">
+                    <h1 className="text-xl font-bold tracking-tight truncate">{md?.name || "Unnamed token"}</h1>
+                    <div className="flex items-center gap-2 text-xs text-gray-500 dark:text-white/50">
+                      <span className="font-mono">{md?.symbol ? `$${md.symbol}` : ""}</span>
+                      <span className="font-mono">{short(token.mint)}</span>
+                      <CopyButton value={token.mint} />
+                      <a href={`https://solscan.io/token/${token.mint}`} target="_blank" rel="noopener noreferrer" aria-label="Solscan">
+                        <ExternalLink size={12} />
+                      </a>
+                    </div>
+                  </div>
+                </div>
+
+                <div className={card}>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-gray-500 dark:text-white/50">Supply</span>
+                    <span className="font-mono" data-testid="manage-supply">{formatRawAmount(token.supply, token.decimals)}</span>
+                  </div>
+                  <AuthorityRow name="Mint authority" value={token.mintAuthority} me={publicKey} />
+                  <AuthorityRow name="Freeze authority" value={token.freezeAuthority} me={publicKey} />
+                  <AuthorityRow name="Update authority" value={md ? md.updateAuthority : null} me={publicKey} />
+                  <div className="flex items-center justify-between text-xs py-1">
+                    <span className="text-gray-500 dark:text-white/50">Metadata</span>
+                    <span className="font-semibold">{!md ? "None" : md.isMutable ? "Editable" : "Locked"}</span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <a
+                    href={jupiterBuyUrl(token.mint)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="manage-buy-jupiter"
+                    className="rounded-2xl border border-black/10 dark:border-white/15 font-semibold min-h-[44px] flex items-center justify-center text-sm"
+                  >
+                    Buy on Jupiter
+                  </a>
+                  <Link
+                    href={sendTokenHref(token.mint)}
+                    data-testid="manage-send"
+                    className="rounded-2xl border border-black/10 dark:border-white/15 font-semibold min-h-[44px] flex items-center justify-center text-sm"
+                  >
+                    Send
+                  </Link>
+                </div>
+
+                {/* Wallet / capability status */}
+                {!publicKey ? (
+                  <div className="space-y-2">
+                    <button type="button" onClick={() => void connect()} disabled={walletLoading} className={primaryBtn}>
+                      {walletLoading ? "Connecting…" : "Connect wallet to manage"}
+                    </button>
+                    <p className="text-center text-xs text-gray-500">
+                      Have Phantom or another wallet?{" "}
+                      <button type="button" className="underline font-medium" onClick={() => void connectExternal()}>
+                        Connect browser wallet
+                      </button>
+                    </p>
+                  </div>
+                ) : anyCap ? (
+                  <div className="flex flex-wrap gap-1.5" data-testid="manage-caps">
+                    <Badge on={cap!.updateMetadata}>Update metadata</Badge>
+                    <Badge on={cap!.mint}>Mint supply</Badge>
+                    <Badge on={cap!.revokeMint || cap!.revokeFreeze || cap!.lock}>Revoke authorities</Badge>
+                  </div>
+                ) : (
+                  <div className="rounded-2xl bg-black/[0.03] dark:bg-white/[0.04] p-4 text-sm flex gap-2" data-testid="manage-readonly">
+                    <ShieldCheck size={16} className="shrink-0 mt-0.5 text-gray-400" />
+                    <p>
+                      <span className="font-semibold">Read-only.</span> {walletLabel || short(publicKey)} has no authority over this token. Connect the wallet that created it to make changes.
+                    </p>
+                  </div>
+                )}
+
+                {success && (
+                  <div className="rounded-2xl bg-emerald-500/10 p-3 text-sm flex items-center gap-2" data-testid="manage-success">
+                    <Check size={16} className="text-emerald-500 shrink-0" />
+                    <span className="flex-1">{success.text}</span>
+                    <a href={`https://solscan.io/tx/${success.signature}`} target="_blank" rel="noopener noreferrer" className="text-xs underline">
+                      View tx
+                    </a>
+                  </div>
+                )}
+                {error && <p className="text-sm text-red-500" data-testid="manage-action-error">{error}</p>}
+
+                {/* Edit metadata */}
+                {cap?.updateMetadata && md && (
+                  <section className={card} data-testid="manage-edit">
+                    <h2 className="text-sm font-semibold">Edit details</h2>
+                    <div className="flex gap-3 items-start">
+                      <button
+                        type="button"
+                        onClick={() => fileRef.current?.click()}
+                        disabled={!!busy}
+                        className="relative h-[5.25rem] w-[5.25rem] shrink-0 rounded-2xl border-2 border-dashed border-black/15 dark:border-white/15 flex flex-col items-center justify-center overflow-hidden bg-black/[0.03] dark:bg-white/[0.03] disabled:opacity-50"
+                        aria-label="Change logo"
+                      >
+                        {image ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={image} alt="Token logo" className="h-full w-full object-cover" />
+                        ) : (
+                          <ImagePlus size={22} className="text-gray-400" />
+                        )}
+                        <span className="absolute bottom-0 inset-x-0 bg-black/55 text-white text-[10px] py-0.5">Change</span>
+                      </button>
+                      <input
+                        ref={fileRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/gif,image/webp"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) acceptImage(f);
+                          e.target.value = "";
+                        }}
+                      />
+                      <div className="flex-1 min-w-0 space-y-2">
+                        <div>
+                          <label className={label} htmlFor="mt-name">Name</label>
+                          <input id="mt-name" className={input} value={name} maxLength={NAME_MAX_BYTES} onChange={(e) => setName(e.target.value)} disabled={!!busy} />
+                        </div>
+                        <div>
+                          <label className={label} htmlFor="mt-symbol">Ticker</label>
+                          <input
+                            id="mt-symbol"
+                            className={`${input} font-mono uppercase`}
+                            value={symbol}
+                            maxLength={SYMBOL_MAX_BYTES}
+                            autoCapitalize="characters"
+                            onChange={(e) => setSymbol(e.target.value.toUpperCase().replace(/\s/g, ""))}
+                            disabled={!!busy}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                    <div>
+                      <label className={label} htmlFor="mt-desc">Description</label>
+                      <textarea id="mt-desc" rows={2} maxLength={1000} className={`${input} resize-none`} value={description} onChange={(e) => setDescription(e.target.value)} disabled={!!busy} />
+                    </div>
+                    <button type="button" onClick={() => setShowSocials((v) => !v)} className="w-full flex items-center justify-between text-xs font-semibold text-gray-600 dark:text-white/60" aria-expanded={showSocials}>
+                      Socials
+                      <ChevronDown size={14} className={`transition ${showSocials ? "rotate-180" : ""}`} />
+                    </button>
+                    {showSocials && (
+                      <div className="space-y-2">
+                        {(
+                          [
+                            ["Website", website, setWebsite, "https://"],
+                            ["X", twitter, setTwitter, "@handle or link"],
+                            ["Telegram", telegram, setTelegram, "t.me/…"],
+                            ["Discord", discord, setDiscord, "discord.gg/…"],
+                          ] as const
+                        ).map(([l, v, set, ph]) => (
+                          <input key={l} aria-label={l} className={input} placeholder={`${l}: ${ph}`} value={v} onChange={(e) => set(e.target.value)} disabled={!!busy} />
+                        ))}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      className={primaryBtn}
+                      disabled={!canSave}
+                      data-testid="manage-save"
+                      onClick={() =>
+                        void run(
+                          "update",
+                          {
+                            name,
+                            symbol,
+                            description,
+                            website,
+                            twitter,
+                            telegram,
+                            discord,
+                            imageUrl: offchain?.image ?? "",
+                          },
+                          "Details updated",
+                          { logo: imageFile },
+                        )
+                      }
+                    >
+                      {busy?.action === "update" && <Spinner size={16} className="w-4 h-4" />}
+                      {label_("update", "Save changes")}
+                    </button>
+                  </section>
+                )}
+
+                {/* Mint more */}
+                {cap?.mint && (
+                  <section className={card} data-testid="manage-mint">
+                    <h2 className="text-sm font-semibold">Mint more</h2>
+                    <input
+                      className={`${input} font-mono`}
+                      inputMode="decimal"
+                      placeholder="Amount"
+                      value={amount}
+                      onChange={(e) => setAmount(e.target.value.replace(/[^\d.,]/g, ""))}
+                      disabled={!!busy}
+                      aria-label="Amount to mint"
+                    />
+                    {amount && rawMint === null && <p className="text-xs text-red-500">Enter a number above 0 with at most {token.decimals} decimals.</p>}
+                    {mintTooBig && <p className="text-xs text-red-500">Too much: max {formatRawAmount(mintHeadroom(BigInt(token.supply)), token.decimals)} more.</p>}
+                    {showRecipient ? (
+                      <div>
+                        <input
+                          className={`${input} font-mono`}
+                          placeholder="Recipient wallet (blank = you)"
+                          value={recipient}
+                          onChange={(e) => setRecipient(e.target.value.trim())}
+                          disabled={!!busy}
+                          aria-label="Recipient wallet"
+                          autoCapitalize="off"
+                          spellCheck={false}
+                        />
+                        {!recipientOk && <p className="text-xs text-red-500 mt-1">Enter a valid wallet address.</p>}
+                      </div>
+                    ) : (
+                      <button type="button" onClick={() => setShowRecipient(true)} className="text-xs underline text-gray-500 dark:text-white/50">
+                        Send to another wallet
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className={primaryBtn}
+                      disabled={!canMint}
+                      data-testid="manage-mint-submit"
+                      onClick={() =>
+                        void run(
+                          "mint",
+                          { amount, recipient: showRecipient && recipient.trim() ? recipient.trim() : undefined },
+                          `Minted ${amount} ${md?.symbol ?? ""}`.trim(),
+                        )
+                      }
+                    >
+                      {busy?.action === "mint" && <Spinner size={16} className="w-4 h-4" />}
+                      {label_("mint", "Mint")}
+                    </button>
+                  </section>
+                )}
+
+                {/* Danger zone */}
+                {(cap?.revokeMint || cap?.revokeFreeze || cap?.lock) && (
+                  <section className="rounded-2xl border border-red-500/25" data-testid="manage-danger">
+                    <button type="button" onClick={() => setShowDanger((v) => !v)} className="w-full flex items-center gap-2 px-4 py-3 text-left" aria-expanded={showDanger}>
+                      <AlertTriangle size={15} className="text-red-500" />
+                      <span className="flex-1 text-sm font-semibold">Danger zone · Authorities</span>
+                      <ChevronDown size={16} className={`text-gray-400 transition ${showDanger ? "rotate-180" : ""}`} />
+                    </button>
+                    {showDanger && (
+                      <div className="px-4 pb-4 space-y-3 border-t border-red-500/15 pt-3">
+                        {(Object.keys(DANGER) as (keyof typeof DANGER)[])
+                          .filter((k) => (k === "revokeMint" ? cap.revokeMint : k === "revokeFreeze" ? cap.revokeFreeze : cap.lock))
+                          .map((k) => (
+                            <div key={k} className="flex items-start gap-3">
+                              <div className="flex-1 min-w-0">
+                                <p className="text-sm font-medium">{DANGER[k].title}</p>
+                                <p className="text-xs text-gray-500 dark:text-white/45">{DANGER[k].desc}</p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setConfirming(k)}
+                                disabled={!!busy}
+                                data-testid={`manage-${k}`}
+                                className="shrink-0 rounded-xl border border-red-500/40 text-red-600 dark:text-red-400 text-xs font-semibold px-3 py-2 disabled:opacity-40"
+                              >
+                                {k === "lock" ? "Lock" : "Revoke"}
+                              </button>
+                            </div>
+                          ))}
+                      </div>
+                    )}
+                  </section>
+                )}
+              </>
+            ) : null}
+          </div>
+        </PageTransition>
+      </main>
+
+      {/* Irreversible-action confirmation */}
+      {confirming && token && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 px-3 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-0" role="dialog" aria-modal="true" data-testid="manage-confirm">
+          <div className="w-full max-w-sm rounded-3xl bg-white dark:bg-zinc-900 p-5 space-y-4">
+            <div className="flex items-center gap-2">
+              <Lock size={18} className="text-red-500" />
+              <h3 className="font-bold">{DANGER[confirming].title}?</h3>
+            </div>
+            <p className="text-sm text-gray-600 dark:text-white/60">
+              {DANGER[confirming].desc} <span className="font-semibold">This can&apos;t be undone.</span>
+            </p>
+            {error && <p className="text-sm text-red-500">{error}</p>}
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={() => setConfirming(null)} disabled={!!busy} className="rounded-2xl border border-black/10 dark:border-white/15 font-semibold min-h-[48px] text-sm">
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!!busy}
+                data-testid="manage-confirm-submit"
+                onClick={() =>
+                  void run(
+                    confirming,
+                    {},
+                    confirming === "revokeMint" ? "Mint authority revoked" : confirming === "revokeFreeze" ? "Freeze authority revoked" : "Metadata locked",
+                  )
+                }
+                className="rounded-2xl bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white font-semibold min-h-[48px] text-sm flex items-center justify-center gap-1.5 px-2"
+              >
+                {busy && <Spinner size={14} className="w-3.5 h-3.5" />}
+                {busy ? STAGE_LABEL[busy.stage] : DANGER[confirming].confirm}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
