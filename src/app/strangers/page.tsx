@@ -1,9 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Flag, MessagesSquare, Mic, MicOff, Send, Video, VideoOff, X } from "lucide-react";
+import { Flag, Mic, MicOff, Send, Video, VideoOff } from "lucide-react";
 import { Navbar } from "@/components/navbar";
-import { AnimatedIcon } from "@/components/animated-icon";
 import { Spinner } from "@/components/spinner";
 
 /* ── types & constants ─────────────────────────────────────────────────── */
@@ -31,7 +30,6 @@ type JoinRes = PollRes & { sessionId: string; sessionToken?: string; interests: 
 
 const SESSION_KEY = "solnew.strangers.session";
 const MAX_CHARS = 500;
-const SUGGESTED = ["solana", "memecoins", "dev", "defi", "nfts", "gaming", "music", "aussie"];
 const STUN: RTCIceServer[] = [{ urls: "stun:stun.l.google.com:19302" }];
 
 function loadSession(): { id: string; token: string } | null {
@@ -75,10 +73,6 @@ async function api<T extends { ok: boolean }>(path: string, body?: Record<string
   return { ...j, status: res.status };
 }
 
-function listJoin(xs: string[]): string {
-  if (xs.length <= 1) return xs[0] || "";
-  return `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
-}
 
 const btn =
   "inline-flex items-center justify-center gap-1.5 rounded-xl border border-black/10 dark:border-white/10 px-3 min-h-[40px] text-sm font-semibold transition disabled:opacity-40";
@@ -88,8 +82,6 @@ const btn =
 export default function StrangersPage() {
   const [phase, setPhase] = useState<Phase>("landing");
   const [mode, setMode] = useState<Mode>("text");
-  const [interests, setInterests] = useState<string[]>([]);
-  const [tagDraft, setTagDraft] = useState("");
   const [online, setOnline] = useState<number | null>(null);
   const [log, setLog] = useState<LogItem[]>([]);
   const [draft, setDraft] = useState("");
@@ -105,7 +97,6 @@ export default function StrangersPage() {
 
   const phaseRef = useRef<Phase>("landing");
   const modeRef = useRef<Mode>("text");
-  const interestsRef = useRef<string[]>([]);
   const roomRef = useRef<string | null>(null);
   const roleRef = useRef<"a" | "b" | null>(null);
   const afterIdRef = useRef(0);
@@ -180,7 +171,7 @@ export default function StrangersPage() {
         if (pc !== pcRef.current) return;
         if (pc.connectionState === "connected") setRemoteLive(true);
         if (pc.connectionState === "failed") {
-          pushLog("system", "Video couldn't connect on this network. Keep chatting by text.");
+          pushLog("system", "Video didn't connect — keep chatting by text.");
         }
       };
       if (role === "a") {
@@ -225,7 +216,7 @@ export default function StrangersPage() {
   }, []);
 
   const enterRoom = useCallback(
-    (roomId: string, shared: string[], role: "a" | "b" | null, roomMode: Mode) => {
+    (roomId: string, _shared: string[], role: "a" | "b" | null, roomMode: Mode) => {
       roomRef.current = roomId;
       roleRef.current = role;
       afterIdRef.current = 0;
@@ -235,8 +226,7 @@ export default function StrangersPage() {
       setConfirmSkip(false);
       setConfirmReport(false);
       setPhaseBoth("chatting");
-      pushLog("system", "You're now chatting with a random stranger. Say hi!");
-      if (shared.length) pushLog("system", `You both like ${listJoin(shared)}.`);
+      pushLog("system", "Connected. Say hi.");
       if (roomMode === "video" && role) void startPeer(role);
       setTimeout(() => inputRef.current?.focus(), 50);
     },
@@ -251,9 +241,7 @@ export default function StrangersPage() {
       setConfirmSkip(false);
       setConfirmReport(false);
       setPhaseBoth("ended");
-      if (by === "you") pushLog("system", "You have disconnected.");
-      else if (by === "report") pushLog("system", "Reported. You won't be matched with them again.");
-      else pushLog("system", "Stranger has disconnected.");
+      pushLog("system", by === "report" ? "Reported. Disconnected." : "Disconnected.");
     },
     [closePeer, pushLog],
   );
@@ -271,7 +259,7 @@ export default function StrangersPage() {
         // Session expired (e.g. tab slept): start over with a fresh one.
         clearSession();
         if (phaseRef.current === "waiting") {
-          const j = await api<JoinRes>("join", { mode: modeRef.current, interests: interestsRef.current });
+          const j = await api<JoinRes>("join", { mode: modeRef.current, });
           if (j.ok && j.sessionToken) saveSession(j.sessionId, j.sessionToken);
         } else if (phaseRef.current === "chatting") {
           endRoom("timeout");
@@ -328,18 +316,18 @@ export default function StrangersPage() {
           m = "text";
           modeRef.current = "text";
           setMode("text");
-          pushLog("system", "Camera or mic not available — switched to Text chat.");
+          pushLog("system", "Couldn't open camera — switched to text.");
         }
       }
       if (fresh) setLog([]);
       roomRef.current = null;
       setPhaseBoth("waiting");
-      pushLog("system", interestsRef.current.length ? `Looking for someone who likes ${listJoin(interestsRef.current)}…` : "Looking for someone you can chat with…");
+      pushLog("system", "Finding someone…");
       try {
-        const j = await api<JoinRes>("join", { mode: m, interests: interestsRef.current });
+        const j = await api<JoinRes>("join", { mode: m });
         if (j.status === 401 || (!j.ok && j.code === "session")) clearSession();
         if (!j.ok) {
-          setError(j.error || "Couldn't connect. Try again.");
+          setError("Couldn't start. Try again.");
           setPhaseBoth(fresh ? "landing" : "ended");
           return;
         }
@@ -350,7 +338,7 @@ export default function StrangersPage() {
           enterRoom(j.roomId, j.sharedInterests || [], "b", j.mode || m);
         }
       } catch {
-        setError("Couldn't connect. Check your connection and try again.");
+        setError("Couldn't start. Check your internet and try again.");
         setPhaseBoth(fresh ? "landing" : "ended");
         return;
       } finally {
@@ -364,14 +352,13 @@ export default function StrangersPage() {
 
   const stop = useCallback(async () => {
     stopPolling();
-    const wasChatting = phaseRef.current === "chatting";
     roomRef.current = null;
     closePeer();
     setStrangerTyping(false);
     setConfirmSkip(false);
     setConfirmReport(false);
     setPhaseBoth("ended");
-    pushLog("system", wasChatting ? "You have disconnected." : "You stopped looking.");
+    pushLog("system", "Disconnected.");
     await api("leave", {}).catch(() => undefined);
   }, [closePeer, pushLog, stopPolling]);
 
@@ -379,7 +366,7 @@ export default function StrangersPage() {
     if (phaseRef.current === "chatting") {
       roomRef.current = null;
       closePeer();
-      pushLog("system", "You have disconnected.");
+      pushLog("system", "Disconnected.");
     }
     // join closes the old room server-side and re-queues in one call.
     await start(false);
@@ -409,23 +396,23 @@ export default function StrangersPage() {
     }
     setConfirmReport(false);
     stopPolling();
-    const r = await api("report", { reason: "user report" }).catch(() => null);
+    await api("report", { reason: "user report" }).catch(() => null);
     roomRef.current = null;
     closePeer();
-    pushLog("system", r?.ok ? "Reported. You won't be matched with them again." : "Couldn't send the report, but you're disconnected.");
+    pushLog("system", "Reported. Disconnected.");
     await start(false);
   }, [closePeer, confirmReport, pushLog, start, stopPolling]);
 
   const send = useCallback(async () => {
     const body = draft.trim();
     if (!body || phaseRef.current !== "chatting") return;
-    if (body.length > MAX_CHARS) return setError(`Messages are limited to ${MAX_CHARS} characters.`);
+    if (body.length > MAX_CHARS) return setError("That message is too long.");
     setDraft("");
     setError(null);
     lastTypingRef.current = 0;
     const r = await api<{ ok: boolean; id: number; body: string; error?: string }>("message", { body }).catch(() => null);
     if (!r?.ok || !r) {
-      setError(r?.error || "Message not sent.");
+      setError("Message didn't send. Try again.");
       setDraft(body);
       return;
     }
@@ -443,25 +430,6 @@ export default function StrangersPage() {
       void api("typing", { typing: true }).catch(() => undefined);
     }
   };
-
-  /* ── interests ── */
-
-  const addTag = (raw: string) => {
-    const t = raw.toLowerCase().replace(/^#+/, "").replace(/[^a-z0-9 ._-]/g, "").trim().slice(0, 24);
-    if (!t) return;
-    setInterests((xs) => {
-      const v = xs.includes(t) || xs.length >= 8 ? xs : [...xs, t];
-      interestsRef.current = v;
-      return v;
-    });
-    setTagDraft("");
-  };
-  const removeTag = (t: string) =>
-    setInterests((xs) => {
-      const v = xs.filter((x) => x !== t);
-      interestsRef.current = v;
-      return v;
-    });
 
   /* ── effects ── */
 
@@ -559,127 +527,55 @@ export default function StrangersPage() {
     return (
       <div className="min-h-dvh bg-white dark:bg-black text-gray-900 dark:text-white flex flex-col">
         <Navbar />
-        <main className="flex-1 w-full max-w-md mx-auto px-4 pt-4 sm:pt-8 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:pb-12">
-          <div className="space-y-5">
-            <div className="text-center space-y-2">
-              <AnimatedIcon icon={MessagesSquare} size={26} className="text-orange-500" />
-              <h1 className="text-2xl font-bold tracking-tight">Talk to strangers</h1>
-              <p className="text-xs sm:text-sm text-gray-500 dark:text-white/50">
-                Random 1-on-1 chat. No downloads, no installs, no passwords, no login. Free.
-              </p>
-              <div>{onlinePill}</div>
-            </div>
+        <main className="flex-1 w-full max-w-sm mx-auto px-6 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:pb-8 flex flex-col items-center justify-center text-center gap-6">
+          <div className="flex flex-col items-center gap-2.5">
+            <h1 className="text-3xl font-bold tracking-tight">Strangers</h1>
+            {onlinePill}
+          </div>
 
-            <div>
-              <span className="block text-xs font-semibold text-gray-600 dark:text-white/60 mb-1.5">Chat with</span>
-              <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Chat mode">
-                {(
-                  [
-                    ["text", "Text", MessagesSquare],
-                    ["video", "Video + Text", Video],
-                  ] as const
-                ).map(([m, label, Icon]) => (
-                  <button
-                    key={m}
-                    type="button"
-                    role="radio"
-                    aria-checked={mode === m}
-                    onClick={() => {
-                      modeRef.current = m;
-                      setMode(m);
-                    }}
-                    className={`rounded-xl border px-4 py-2.5 text-sm font-semibold inline-flex items-center justify-center gap-2 ${
-                      mode === m ? "border-orange-400 bg-orange-500/10" : "border-black/10 dark:border-white/10"
-                    }`}
-                    data-testid={`strangers-mode-${m}`}
-                  >
-                    <Icon size={16} />
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <label htmlFor="strangers-tag" className="block text-xs font-semibold text-gray-600 dark:text-white/60 mb-1.5">
-                Interests <span className="font-normal text-gray-400 dark:text-white/35">(optional)</span>
-              </label>
-              <div className="rounded-xl border border-black/10 dark:border-white/10 bg-black/5 dark:bg-white/5 px-2 py-2 flex flex-wrap gap-1.5 focus-within:border-orange-400/60">
-                {interests.map((t) => (
-                  <span key={t} className="inline-flex items-center gap-1 rounded-lg bg-orange-500/15 text-orange-600 dark:text-orange-300 px-2 py-1 text-xs font-semibold">
-                    {t}
-                    <button type="button" aria-label={`Remove ${t}`} onClick={() => removeTag(t)}>
-                      <X size={12} />
-                    </button>
-                  </span>
-                ))}
-                <input
-                  id="strangers-tag"
-                  value={tagDraft}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    if (v.endsWith(",")) addTag(v.slice(0, -1));
-                    else setTagDraft(v);
+          <div className="w-full flex flex-col items-center gap-3">
+            <div className="inline-flex rounded-full bg-black/5 dark:bg-white/10 p-0.5 text-xs font-semibold" role="radiogroup" aria-label="Chat mode">
+              {(
+                [
+                  ["text", "Text"],
+                  ["video", "Video"],
+                ] as const
+              ).map(([m, label]) => (
+                <button
+                  key={m}
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === m}
+                  onClick={() => {
+                    modeRef.current = m;
+                    setMode(m);
                   }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      addTag(tagDraft);
-                    } else if (e.key === "Backspace" && !tagDraft && interests.length) {
-                      removeTag(interests[interests.length - 1]!);
-                    }
-                  }}
-                  onBlur={() => tagDraft && addTag(tagDraft)}
-                  placeholder={interests.length ? "Add more…" : "Add interests, e.g. solana"}
-                  maxLength={24}
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  className="flex-1 min-w-[8rem] bg-transparent px-1.5 py-1 text-[16px] sm:text-sm outline-none placeholder:text-gray-400 dark:placeholder:text-white/30"
-                  data-testid="strangers-interest-input"
-                />
-              </div>
-              <div className="flex flex-wrap gap-1.5 mt-2">
-                {SUGGESTED.filter((s) => !interests.includes(s)).map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    onClick={() => addTag(s)}
-                    className="rounded-lg border border-black/10 dark:border-white/10 px-2.5 py-1 text-xs font-medium text-gray-600 dark:text-white/60 hover:border-orange-400/50"
-                  >
-                    + {s}
-                  </button>
-                ))}
-              </div>
-              <p className="text-xs text-gray-500 dark:text-white/40 mt-1.5">
-                We match people who share an interest first. No match in a few seconds? You get anyone.
-              </p>
+                  className={`rounded-full px-4 py-1.5 transition ${
+                    mode === m ? "bg-white dark:bg-white/20 text-gray-900 dark:text-white shadow-sm" : "text-gray-500 dark:text-white/50"
+                  }`}
+                  data-testid={`strangers-mode-${m}`}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
-
-            <div className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4 text-xs text-gray-600 dark:text-white/60 space-y-1" data-testid="strangers-safety">
-              <p className="font-semibold text-gray-800 dark:text-white/85">18+ only. Be respectful.</p>
-              <p>
-                Chats are anonymous and deleted soon after they end. Never share your seed, keys, address or personal
-                info. Report anyone abusive — you won&apos;t be matched with them again.
-              </p>
-            </div>
-
-            {error && <p className="text-sm text-red-500">{error}</p>}
 
             <button
               type="button"
               onClick={() => void start(true)}
               disabled={busy}
-              className="w-full rounded-2xl bg-orange-500 hover:bg-orange-400 disabled:opacity-40 text-white font-semibold min-h-[52px] flex items-center justify-center gap-2"
+              className="w-full rounded-2xl bg-orange-500 hover:bg-orange-400 disabled:opacity-40 text-white text-lg font-semibold min-h-[56px] flex items-center justify-center gap-2"
               data-testid="strangers-start"
             >
               {busy && <Spinner size={16} className="w-4 h-4" />}
-              {mode === "video" ? "Start video chat" : "Start chatting"}
+              Start
             </button>
-            <p className="text-center text-[11px] text-gray-400 dark:text-white/35">
-              By starting you confirm you&apos;re 18+ and agree to keep it respectful.
-            </p>
+            {error && <p className="text-sm text-red-500">{error}</p>}
           </div>
         </main>
+        <p className="pb-[calc(4.75rem+env(safe-area-inset-bottom))] sm:pb-6 text-center text-[11px] text-gray-400 dark:text-white/30" data-testid="strangers-safety">
+          18+ · Anonymous · No login
+        </p>
       </div>
     );
   }
@@ -687,7 +583,7 @@ export default function StrangersPage() {
   /* ── chat ── */
 
   const escLabel =
-    phase === "ended" ? "New" : phase === "waiting" ? "Stop" : confirmSkip ? "Sure?" : "Next";
+    phase === "ended" ? "Next" : phase === "waiting" ? "Stop" : confirmSkip ? "Sure?" : "Next";
   const showVideo = mode === "video" && hasStream;
 
   return (
@@ -704,11 +600,11 @@ export default function StrangersPage() {
               <button
                 type="button"
                 onClick={() => void onReport()}
-                className={`${btn} ${confirmReport ? "border-red-500 text-red-500 bg-red-500/10" : "text-gray-600 dark:text-white/60"}`}
+                className={`inline-flex items-center gap-1 px-2 min-h-[40px] text-xs font-medium transition ${confirmReport ? "text-red-500" : "text-gray-400 hover:text-red-500 dark:text-white/40"}`}
                 data-testid="strangers-report"
               >
                 <Flag size={14} />
-                {confirmReport ? "Report & skip?" : "Report"}
+                {confirmReport ? "Sure?" : "Report"}
               </button>
             )}
             {phase !== "ended" && (
@@ -724,7 +620,7 @@ export default function StrangersPage() {
             <video ref={remoteVideoRef} className="absolute inset-0 h-full w-full object-cover" playsInline autoPlay />
             {!remoteLive && (
               <div className="absolute inset-0 flex items-center justify-center text-xs text-white/50">
-                {phase === "chatting" ? "Connecting video…" : phase === "waiting" ? "Looking for a stranger…" : "Video ended"}
+                {phase === "chatting" ? "Connecting…" : phase === "waiting" ? "Finding someone…" : ""}
               </div>
             )}
             <video
@@ -774,14 +670,9 @@ export default function StrangersPage() {
               </p>
             ),
           )}
-          {phase === "waiting" && (
-            <p className="text-xs text-gray-500 dark:text-white/45 inline-flex items-center gap-2">
-              <Spinner size={12} className="w-3 h-3" /> Waiting for a stranger…
-            </p>
-          )}
           {strangerTyping && phase === "chatting" && (
             <p className="text-xs italic text-gray-500 dark:text-white/45" data-testid="strangers-typing">
-              Stranger is typing…
+              typing…
             </p>
           )}
           <div ref={logEndRef} />
@@ -819,7 +710,7 @@ export default function StrangersPage() {
             onChange={(e) => onDraft(e.target.value)}
             disabled={phase !== "chatting"}
             maxLength={MAX_CHARS}
-            placeholder={phase === "chatting" ? "Type a message…" : phase === "waiting" ? "Waiting for a stranger…" : "Tap New to meet someone"}
+            placeholder={phase === "chatting" ? "Say something…" : ""}
             className="flex-1 min-w-0 bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-3 text-[16px] sm:text-sm placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:border-orange-400/60 disabled:opacity-50"
             enterKeyHint="send"
             autoComplete="off"
