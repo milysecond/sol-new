@@ -12,7 +12,6 @@ import type { Connection } from "@solana/web3.js";
 import { db } from "@/lib/db";
 
 export const MINT_LIMITS = {
-  walletDay: 1,
   walletTotal: 3,
   ipDay: 3,
   globalHour: 10,
@@ -114,17 +113,16 @@ export async function reserveMint(opts: { wallet: string; ip: string; conn: Conn
     const live = `(status = 'landed' OR (status = 'pending' AND created_at > ${nowSec - PENDING_TTL_SEC}) OR id = ?)`;
     const r = await db.execute({
       sql: `SELECT
-        SUM(CASE WHEN wallet = ? AND created_at > ? THEN 1 ELSE 0 END) AS wallet_day,
         SUM(CASE WHEN wallet = ? THEN 1 ELSE 0 END) AS wallet_total,
         SUM(CASE WHEN ip_hash = ? AND created_at > ? THEN 1 ELSE 0 END) AS ip_day,
         SUM(CASE WHEN created_at > ? THEN 1 ELSE 0 END) AS global_hour,
         SUM(CASE WHEN created_at > ? THEN 1 ELSE 0 END) AS global_day
         FROM create_mints WHERE ${live}`,
-      args: [opts.wallet, nowSec - 86_400, opts.wallet, ipHash, nowSec - 86_400, nowSec - 3600, nowSec - 86_400, id],
+      args: [opts.wallet, ipHash, nowSec - 86_400, nowSec - 3600, nowSec - 86_400, id],
     });
     const row = r.rows[0] ?? {};
     counts = Object.fromEntries(
-      ["wallet_day", "wallet_total", "ip_day", "global_hour", "global_day"].map((k) => [k, Number(row[k] ?? 0)]),
+      ["wallet_total", "ip_day", "global_hour", "global_day"].map((k) => [k, Number(row[k] ?? 0)]),
     );
   } catch {
     await releaseMint(id);
@@ -132,7 +130,6 @@ export async function reserveMint(opts: { wallet: string; ip: string; conn: Conn
   }
   let msg: string | null = null;
   if (counts.wallet_total! > MINT_LIMITS.walletTotal) msg = `This wallet has used all ${MINT_LIMITS.walletTotal} free token creations.`;
-  else if (counts.wallet_day! > MINT_LIMITS.walletDay) msg = "One free token per wallet per day. Come back tomorrow.";
   else if (counts.ip_day! > MINT_LIMITS.ipDay) msg = "Daily free-token limit reached on this network. Try again tomorrow.";
   else if (counts.global_hour! > MINT_LIMITS.globalHour || counts.global_day! > MINT_LIMITS.globalDay) {
     msg = "Free token creation is busy right now. Try again later.";
