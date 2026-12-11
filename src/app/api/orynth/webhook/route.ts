@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { verifyOrynthWebhook } from "@/lib/orynth";
 import { notifyEvent } from "@/lib/notify";
 import { initDb } from "@/lib/db";
+import { envVar } from "@/lib/env-var";
 
 export const dynamic = "force-dynamic";
 
@@ -16,11 +17,13 @@ export async function POST(req: NextRequest) {
     req.headers.get("x-orynth-signature") ||
     req.headers.get("X-Orynth-Signature");
 
-  const secret = process.env.ORYNTH_WEBHOOK_SECRET?.trim();
-  if (secret) {
-    if (!verifyOrynthWebhook(raw, sig)) {
-      return NextResponse.json({ error: "Invalid signature" }, { status: 401 });
-    }
+  // Fail closed (audit P2-H4): no secret → 503, never skip verification.
+  if (!envVar("ORYNTH_WEBHOOK_SECRET")) {
+    console.error("[orynth/webhook] ORYNTH_WEBHOOK_SECRET not configured — rejecting");
+    return NextResponse.json({ error: "Webhook not configured" }, { status: 503 });
+  }
+  if (!verifyOrynthWebhook(raw, sig)) {
+    return NextResponse.json({ error: "Invalid signature" }, { status: 401 });
   }
 
   let body: {

@@ -11,6 +11,8 @@ import {
   signalPasskeyUserDetails,
   passkeyAccountName,
   startConditionalPasskeyUnlock,
+  isLegacyInsecure,
+  scrubLegacyWalletRecords,
 } from "./passkey-wallet";
 import { useNetwork } from "./network";
 import { analytics } from "./analytics";
@@ -29,6 +31,8 @@ export interface WalletEntry {
   userId?: string;
   /** Passkey seed derivation mode (audit H1). */
   derivation?: "prf-v1" | "rawid-legacy";
+  /** Audit P2-H6: true for rawid-legacy wallets (weak key — must upgrade & sweep). */
+  isLegacyInsecure?: boolean;
   /** Email linked via magic link on this device (used only for the passkey name). */
   email?: string;
   /** Last name pushed to the OS passkey via signalCurrentUserDetails. */
@@ -112,14 +116,17 @@ export function useWallet() {
 
 function loadWallets(): WalletEntry[] {
   try {
-    return JSON.parse(localStorage.getItem("sol.new.wallets") || "[]");
+    const list = JSON.parse(localStorage.getItem("sol.new.wallets") || "[]") as WalletEntry[];
+    return list.map((w) => ({ ...w, isLegacyInsecure: isLegacyInsecure(w.derivation) }));
   } catch {
     return [];
   }
 }
 
 function saveWallets(wallets: WalletEntry[]) {
-  localStorage.setItem("sol.new.wallets", JSON.stringify(wallets));
+  // Audit P2-H6: never persist credential ids of rawid-legacy wallets.
+  const clean = scrubLegacyWalletRecords(wallets).map(({ isLegacyInsecure: _f, ...w }) => w);
+  localStorage.setItem("sol.new.wallets", JSON.stringify(clean));
 }
 
 function upsertWallet(entry: WalletEntry): WalletEntry[] {
@@ -239,7 +246,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     localStorage.setItem("sol.new.wallet", labeled.pubkey);
     localStorage.setItem("sol.new.walletLabel", labeled.pubkey);
     // Never leave a stale credentialId from a previous wallet
-    if (labeled.credentialId) {
+    if (labeled.credentialId && !isLegacyInsecure(labeled.derivation)) {
       localStorage.setItem("sol.new.credentialId", labeled.credentialId);
     } else {
       localStorage.removeItem("sol.new.credentialId");

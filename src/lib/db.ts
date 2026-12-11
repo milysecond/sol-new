@@ -379,6 +379,23 @@ export async function initDb() {
       /* exists */
     }
   }
+  // Audit P2-C1: a deposit signature can fund at most one raffle, ever.
+  // (Partial index: NULL deposit_sig rows are unconstrained.) If legacy
+  // duplicates exist the index create fails; the app-level check in
+  // markRaffleFunded still blocks reuse.
+  try {
+    await db.execute(
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_fair_raffles_deposit_sig ON fair_raffles(deposit_sig) WHERE deposit_sig IS NOT NULL"
+    );
+  } catch (e) {
+    console.warn("[db] deposit_sig unique index not created", e instanceof Error ? e.name : "error");
+  }
+  // Audit P2-H5: claim reservation lock so concurrent requests can't double-mint.
+  try {
+    await db.execute("ALTER TABLE poap_claims ADD COLUMN mint_lock_at TEXT");
+  } catch {
+    /* exists */
+  }
   // Idempotent migration for the network column on existing deployments
   try {
     await db.execute("ALTER TABLE tokens ADD COLUMN network TEXT");
@@ -1231,14 +1248,68 @@ export async function createFairRaffle(opts: {
   });
 }
 
+/** True when `depositSig` already funded any raffle (audit P2-C1). */
+export async function isDepositSigUsed(depositSig: string): Promise<boolean> {
+  const r = await db.execute({
+    sql: "SELECT 1 FROM fair_raffles WHERE deposit_sig = ? LIMIT 1",
+    args: [depositSig],
+  });
+  return r.rows.length > 0;
+}
+
+/**
+ * pending_fund → open with this deposit. Returns false when the raffle was not
+ * pending_fund or the signature already funded another raffle (unique index).
+ */
 export async function markRaffleFunded(opts: {
   id: string;
   depositSig: string;
+}): Promise<boolean> {
+  try {
+    const r = await db.execute({
+      sql: `UPDATE fair_raffles SET status = 'open', deposit_sig = ?
+            WHERE id = ? AND status = 'pending_fund'
+              AND NOT EXISTS (SELECT 1 FROM fair_raffles f2 WHERE f2.deposit_sig = ?)`,
+      args: [opts.depositSig, opts.id, opts.depositSig],
+    });
+    return r.rowsAffected === 1;
+  } catch (e) {
+    if (/UNIQUE/i.test(e instanceof Error ? e.message : String(e))) return false;
+    throw e;
+  }
+}
+
+/**
+ * Atomic status claim (audit P2-H1): move a raffle from `from` to `to` only if
+ * it is still in `from`. Exactly one concurrent caller gets true; everyone
+ * else must back off. Run BEFORE any on-chain payout/refund.
+ */
+export async function claimRaffleTransition(id: string, from: string, to: string): Promise<boolean> {
+  const r = await db.execute({
+    sql: "UPDATE fair_raffles SET status = ? WHERE id = ? AND status = ?",
+    args: [to, id, from],
+  });
+  return r.rowsAffected === 1;
+}
+
+/** Release a claim when nothing moved on-chain (e.g. not enough entries, entropy failed). */
+export async function releaseRaffleClaim(id: string, from: string, to: string): Promise<void> {
+  await db.execute({
+    sql: "UPDATE fair_raffles SET status = ? WHERE id = ? AND status = ?",
+    args: [to, id, from],
+  });
+}
+
+/** cancelling → cancelled|refund_pending, recording the refund signature. */
+export async function finishRaffleCancel(opts: {
+  id: string;
+  status: "cancelled" | "refund_pending";
+  refundSig?: string | null;
 }) {
   await db.execute({
-    sql: `UPDATE fair_raffles SET status = 'open', deposit_sig = ?
-          WHERE id = ? AND status = 'pending_fund'`,
-    args: [opts.depositSig, opts.id],
+    sql: `UPDATE fair_raffles SET status = ?, refund_sig = COALESCE(?, refund_sig)
+          WHERE id = ? AND status = 'cancelling'`,
+    args: [opts.status, opts.refundSig ?? null, opts.id],
   });
 }
 
@@ -1277,7 +1348,7 @@ export async function markRaffleDrawn(opts: {
     sql: `UPDATE fair_raffles
           SET status = 'drawn', winner_wallet = ?, draw_id = ?, drawn_at = datetime('now'),
               payout_sig = COALESCE(?, payout_sig)
-          WHERE id = ? AND status = 'open'`,
+          WHERE id = ? AND status = 'drawing'`,
     args: [
       opts.winnerWallet,
       opts.drawId,
@@ -1764,7 +1835,8 @@ export async function upsertBridgeCustomer(data: {
             wallet, email, customer_id, kyc_link_id, kyc_status, tos_status, kyc_url, tos_url, updated_at
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
           ON CONFLICT(wallet) DO UPDATE SET
-            email = excluded.email,
+            -- audit P2-H3: the first email on file is never overwritten
+            email = bridge_customers.email,
             customer_id = COALESCE(excluded.customer_id, bridge_customers.customer_id),
             kyc_link_id = COALESCE(excluded.kyc_link_id, bridge_customers.kyc_link_id),
             kyc_status = COALESCE(excluded.kyc_status, bridge_customers.kyc_status),

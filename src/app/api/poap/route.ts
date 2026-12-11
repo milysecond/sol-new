@@ -6,8 +6,12 @@ import {
   generatePoapCode,
   MAX_GEO_RADIUS_M,
   MIN_GEO_RADIUS_M,
+  publicDrop,
   rowToDrop,
 } from "@/lib/poap";
+import { isSafeFetchUrl } from "@/lib/safe-fetch";
+import { clientIpFrom, enforceRateLimits } from "@/lib/rate-limit";
+import { verifyWalletAuth, walletAuthFromRequest } from "@/lib/wallet-auth";
 
 export const runtime = "nodejs";
 
@@ -28,7 +32,8 @@ export async function GET(req: NextRequest) {
       sql: `SELECT * FROM poap_drops WHERE issuer = ? ORDER BY created_at DESC LIMIT 50`,
       args: [issuer],
     });
-    const drops = rs.rows.map((r) => rowToDrop(r as Record<string, unknown>));
+    // Public endpoint: never return exact geo-lock centers (audit P2-H5).
+    const drops = rs.rows.map((r) => publicDrop(rowToDrop(r as Record<string, unknown>)));
     return NextResponse.json({ ok: true, drops });
   } catch (e) {
     console.error("poap GET", e);
@@ -36,10 +41,15 @@ export async function GET(req: NextRequest) {
   }
 }
 
+/**
+ * Create a drop. Audit P2-H5: the issuer must sign
+ * sol.new:auth:v1:poap-create:new:<issuer>:<ts>, and creation is rate-limited
+ * (Turso, fail closed).
+ */
 export async function POST(req: NextRequest) {
   try {
-    await initDb();
-    const body = (await req.json()) as {
+    const body = (await req.json().catch(() => ({}))) as {
+      auth?: unknown;
       title?: string;
       description?: string;
       imageUrl?: string;
@@ -64,9 +74,30 @@ export async function POST(req: NextRequest) {
     } catch {
       return NextResponse.json({ error: "Valid issuer wallet required" }, { status: 400 });
     }
+    const auth = verifyWalletAuth({
+      action: "poap-create",
+      resource: "new",
+      proof: walletAuthFromRequest(req.headers, body),
+      expectedWallet: issuer,
+    });
+    if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+
+    const ip = clientIpFrom(req.headers);
+    const limited = await enforceRateLimits(
+      [
+        { key: `poap-create:ip:${ip}`, limit: 10, windowSec: 3600 },
+        { key: `poap-create:wallet:${issuer}`, limit: 10, windowSec: 3600 },
+      ],
+      { failClosed: true },
+    );
+    if (limited) return limited;
+    await initDb();
 
     const description = (body.description || "").trim().slice(0, 500) || null;
     const imageUrl = (body.imageUrl || "").trim().slice(0, 500) || null;
+    if (imageUrl && !isSafeFetchUrl(imageUrl)) {
+      return NextResponse.json({ error: "Image URL must be a public https link" }, { status: 400 });
+    }
     const location = (body.location || "").trim().slice(0, 120) || null;
     let maxClaims: number | null = null;
     if (body.maxClaims != null && body.maxClaims !== undefined) {
@@ -130,7 +161,7 @@ export async function POST(req: NextRequest) {
       ],
     });
 
-    const drop = rowToDrop({
+    const drop = publicDrop(rowToDrop({
       code,
       title,
       description,
@@ -145,7 +176,7 @@ export async function POST(req: NextRequest) {
       geo_lng: geoLng,
       geo_radius_m: geoRadiusM,
       created_at: new Date().toISOString(),
-    });
+    }));
 
     return NextResponse.json({ ok: true, drop, url: `https://sol.new/poap/${code}` });
   } catch (e) {

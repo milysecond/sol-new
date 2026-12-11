@@ -130,10 +130,14 @@ export type SafeFetchOptions = {
 };
 
 /**
- * GET an untrusted URL and parse JSON. Returns null on any policy violation,
- * network error, non-2xx, oversize body, or invalid JSON. Never throws.
+ * GET an untrusted URL with SSRF guards (https-only public hosts, manual
+ * redirects re-checked each hop, size cap, timeout). Returns body bytes +
+ * content type, or null on any violation. Never throws.
  */
-export async function safeFetchJson<T = unknown>(url: string, opts: SafeFetchOptions = {}): Promise<T | null> {
+export async function safeFetchBytes(
+  url: string,
+  opts: SafeFetchOptions & { accept?: string } = {},
+): Promise<{ bytes: Uint8Array; contentType: string } | null> {
   const maxBytes = opts.maxBytes ?? SAFE_FETCH_DEFAULT_MAX_BYTES;
   const doFetch = opts.fetchImpl ?? fetch;
   const ctrl = new AbortController();
@@ -145,7 +149,7 @@ export async function safeFetchJson<T = unknown>(url: string, opts: SafeFetchOpt
       const res = await doFetch(current, {
         signal: ctrl.signal,
         redirect: "manual",
-        headers: { Accept: "application/json" },
+        headers: { Accept: opts.accept ?? "*/*" },
       });
       if (res.status >= 300 && res.status < 400) {
         const loc = res.headers.get("location");
@@ -160,12 +164,27 @@ export async function safeFetchJson<T = unknown>(url: string, opts: SafeFetchOpt
       }
       const bytes = await readCapped(res, maxBytes);
       if (!bytes) return null;
-      return JSON.parse(new TextDecoder().decode(bytes)) as T;
+      const contentType = (res.headers.get("content-type") || "").split(";")[0]!.trim().toLowerCase();
+      return { bytes, contentType };
     }
     return null;
   } catch {
     return null;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/**
+ * GET an untrusted URL and parse JSON. Returns null on any policy violation,
+ * network error, non-2xx, oversize body, or invalid JSON. Never throws.
+ */
+export async function safeFetchJson<T = unknown>(url: string, opts: SafeFetchOptions = {}): Promise<T | null> {
+  const got = await safeFetchBytes(url, { ...opts, accept: "application/json" });
+  if (!got) return null;
+  try {
+    return JSON.parse(new TextDecoder().decode(got.bytes)) as T;
+  } catch {
+    return null;
   }
 }

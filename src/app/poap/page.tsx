@@ -24,6 +24,8 @@ import { Spinner } from "@/components/spinner";
 import { AnimatedIcon } from "@/components/animated-icon";
 import { useWallet } from "@/lib/wallet-context";
 import { friendlyError } from "@/lib/friendly-errors";
+import { ensureDocumentFocusForPasskey } from "@/lib/passkey-wallet";
+import { signWalletAuthWithPasskey } from "@/lib/wallet-auth-client";
 import { uploadImage } from "@/lib/api";
 import type { PoapDrop } from "@/lib/poap";
 import { DEFAULT_GEO_RADIUS_M, isGeoLocked, poapClaimUrl } from "@/lib/poap";
@@ -143,10 +145,14 @@ export default function PoapPage() {
         }
       }
 
+      // Audit P2-H5: issuer signs the create request with their wallet.
+      await ensureDocumentFocusForPasskey();
+      const auth = await signWalletAuthWithPasskey("poap-create", "new", publicKey);
       const r = await fetch("/api/poap", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          auth,
           title: t,
           description: description.trim() || undefined,
           location: location.trim() || undefined,
