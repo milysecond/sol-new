@@ -15,6 +15,7 @@ import { RouteTransition } from "@/components/route-transition";
 import { DeepLinkGuard } from "@/components/deep-link-guard";
 import { LegacyWalletNotice } from "@/components/legacy-wallet-notice";
 import { WalletPageGaGuard } from "@/components/wallet-page-ga-guard";
+import { safeJsonLd } from "@/lib/safe-json-ld";
 import { DEEPLINK_SCRIPT, gaScript, SW_SCRIPT, THEME_SCRIPT } from "@/lib/csp";
 import { SolanaConnectorProvider } from "@/components/solana-connector-provider";
 import { ExternalWalletBridge } from "@/components/external-wallet-bridge";
@@ -96,7 +97,7 @@ export default function RootLayout({
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{
-            __html: JSON.stringify({
+            __html: safeJsonLd({
               "@context": "https://schema.org",
               "@graph": [
                 {

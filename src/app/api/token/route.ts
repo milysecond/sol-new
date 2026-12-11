@@ -2,56 +2,34 @@ import { NextRequest, NextResponse } from "next/server";
 import { after } from "next/server";
 import { initDb, saveToken, getWalletTokens } from "@/lib/db";
 import { notifyTokenLaunch, notifyEvent } from "@/lib/notify";
+import { clientIpFrom, hitRateLimits } from "@/lib/rate-limit";
+import { validateTokenPost, type TokenPostInput } from "@/lib/token-input";
 
-// Rate limit: simple in-memory tracker
-const recentIPs = new Map<string, number[]>();
-const RATE_LIMIT = 5; // max per minute
-const WINDOW_MS = 60_000;
-
-function isRateLimited(ip: string): boolean {
-  const now = Date.now();
-  const timestamps = (recentIPs.get(ip) || []).filter(t => now - t < WINDOW_MS);
-  if (timestamps.length >= RATE_LIMIT) return true;
-  timestamps.push(now);
-  recentIPs.set(ip, timestamps);
-  return false;
-}
+// Per-IP limit shared across Worker isolates (Turso-backed). Keyed on
+// cf-connecting-ip, which clients cannot spoof.
+const RATE_RULES = (ip: string) => [{ key: `token:save:${ip}`, limit: 5, windowSec: 60 }];
 
 export async function POST(req: NextRequest) {
-  const ip = req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip") || "unknown";
-  if (isRateLimited(ip)) {
-    return NextResponse.json({ error: "Too many requests" }, { status: 429 });
+  const ip = clientIpFrom(req.headers);
+  try {
+    if (await hitRateLimits(RATE_RULES(ip))) {
+      return NextResponse.json({ error: "Too many requests" }, { status: 429 });
+    }
+  } catch {
+    // Rate-limit DB unreachable: saving would fail too; fall through.
   }
 
   try {
     await initDb();
-    const data = (await req.json()) as {
-      wallet: string;
-      name: string;
-      symbol: string;
-      supply?: string;
-      description?: string;
-      imageUrl?: string;
-      metadataUri?: string;
-      mintAddress?: string;
-      network?: string;
-    };
-    if (!data.wallet || !data.name || !data.symbol) {
-      return NextResponse.json({ error: "Missing fields" }, { status: 400 });
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
     }
-    // Input validation
-    if (typeof data.wallet !== "string" || data.wallet.length > 64) {
-      return NextResponse.json({ error: "Invalid wallet" }, { status: 400 });
-    }
-    if (typeof data.name !== "string" || data.name.length > 100) {
-      return NextResponse.json({ error: "Invalid name" }, { status: 400 });
-    }
-    if (typeof data.symbol !== "string" || data.symbol.length > 20) {
-      return NextResponse.json({ error: "Invalid symbol" }, { status: 400 });
-    }
-    if (data.network && data.network !== "mainnet" && data.network !== "devnet") {
-      return NextResponse.json({ error: "Invalid network" }, { status: 400 });
-    }
+    const invalid = validateTokenPost(body);
+    if (invalid) return NextResponse.json({ error: invalid }, { status: 400 });
+    const data = body as TokenPostInput;
 
     const id = await saveToken(data);
 
@@ -101,7 +79,7 @@ export async function POST(req: NextRequest) {
       title: 'Token save failed',
       fields: { ip, error: String(e) },
     }, { req });
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    return NextResponse.json({ error: "Could not save token" }, { status: 500 });
   }
 }
 
