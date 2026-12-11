@@ -13,7 +13,7 @@
  */
 import { Keypair } from "@solana/web3.js";
 import bs58 from "bs58";
-import { db, initDb } from "@/lib/db";
+import { db, initDb, edgeFetch } from "@/lib/db";
 import { createClient, type Client } from "@libsql/client/web";
 
 export const VANITY_PREFIX = "NEW";
@@ -88,27 +88,6 @@ export async function reconcileVanity(): Promise<void> {
 }
 
 const isPubkey = (s: string) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s);
-
-/** Available vanity public keys only (never secrets). */
-export async function listVanity(limit = 24, q = ""): Promise<{ prefix: string; available: number; addresses: string[] }> {
-  await reconcileVanity();
-  const n = Math.min(Math.max(Math.floor(limit) || 24, 1), 50);
-  const needle = q.replace(/[^1-9A-HJ-NP-Za-km-z]/g, "").slice(0, 20);
-  const where = `consumed = 0 AND prefix = ?${needle ? " AND instr(public_key, ?) > 0" : ""}`;
-  const args: (string | number)[] = needle ? [VANITY_PREFIX, needle] : [VANITY_PREFIX];
-  const [count, rows] = await Promise.all([
-    db.execute({ sql: `SELECT COUNT(*) AS n FROM ground_keys WHERE ${where}`, args }),
-    db.execute({
-      sql: `SELECT public_key FROM ground_keys WHERE ${where} ORDER BY id DESC LIMIT ?`,
-      args: [...args, n],
-    }),
-  ]);
-  return {
-    prefix: VANITY_PREFIX,
-    available: Number(count.rows[0]?.n ?? 0),
-    addresses: rows.rows.map((r) => String(r.public_key)).filter(isPubkey),
-  };
-}
 
 export class VanityUnavailableError extends Error {
   constructor(message = "That address was just taken. Pick another one.") {
@@ -219,6 +198,9 @@ function addressesDb(): Client | null {
       "https://",
     ),
     authToken: token,
+    // Same native-fetch adapter as db.ts: without it libsql goes through
+    // node-fetch/node:http and throws "Cannot read properties of null (reading 'has')".
+    fetch: edgeFetch,
   });
   return addrDb;
 }
@@ -276,25 +258,28 @@ async function claimedSet(): Promise<Set<string>> {
   return new Set(r.rows.map((x) => String(x.public_key)));
 }
 
-async function poolCount(p: Pool, claimed: Set<string>): Promise<number> {
+async function claimedByPool(): Promise<Map<string, number>> {
+  const r = await db.execute("SELECT pool, COUNT(*) AS n FROM create_vanity_claims GROUP BY pool");
+  return new Map(r.rows.map((x) => [String(x.pool), Number(x.n)]));
+}
+
+async function poolCount(p: Pool, claimed: Map<string, number>): Promise<number> {
   if (p.db === "solnew") {
     const r = await db.execute(`SELECT COUNT(*) AS n FROM ground_keys WHERE ${p.where} AND ${BLOCK_SQL("public_key")}`);
     return Number(r.rows[0]?.n ?? 0);
   }
   const c = addressesDb();
   if (!c) return 0;
-  const r = await c.execute(`SELECT ${p.keyCol} AS k FROM ${p.table} WHERE ${p.where} AND ${BLOCK_SQL(p.keyCol)}`);
-  let n = 0;
-  for (const row of r.rows) if (!claimed.has(String(row.k))) n++;
-  return n;
+  const r = await c.execute(`SELECT COUNT(*) AS n FROM ${p.table} WHERE ${p.where} AND ${BLOCK_SQL(p.keyCol)}`);
+  return Math.max(0, Number(r.rows[0]?.n ?? 0) - (claimed.get(p.id) ?? 0));
 }
 
-/** Categories with at least one available address. */
+/** Categories with at least one available address (labels + counts only, never addresses). */
 export async function listCategories(): Promise<VanityCategory[]> {
   await ensure();
   await reconcileVanity();
   await reconcileClaims().catch(() => {});
-  const claimed = await claimedSet().catch(() => new Set<string>());
+  const claimed = await claimedByPool().catch(() => new Map<string, number>());
   const out = await Promise.all(
     VANITY_POOLS.map(async (p) => ({
       id: p.id,
@@ -306,102 +291,103 @@ export async function listCategories(): Promise<VanityCategory[]> {
   return out.filter((c) => c.available > 0);
 }
 
-/** Available public keys in one category (never secrets). */
-export async function listVanityCategory(
+/**
+ * Claim the next available key in a category for a build (server picks it; users
+ * only choose the category). Returns its keypair (server-only).
+ * Skips keys already used on-chain (marks them used) and keys claimed elsewhere.
+ */
+export async function reserveCategoryVanity(
   category: string,
-  limit = 30,
-  q = "",
-): Promise<{ category: string; available: number; addresses: string[] }> {
-  const p = VANITY_POOLS.find((x) => x.id === category) ?? VANITY_POOLS[0]!;
+  reservationId: string,
+  isUsedOnChain: (pk: string) => Promise<boolean>,
+): Promise<Keypair> {
+  const p = VANITY_POOLS.find((x) => x.id === category);
+  if (!p) throw new VanityUnavailableError("That address style isn't available. Pick another one.");
   await ensure();
   await reconcileVanity();
-  await reconcileClaims().catch(() => {});
-  const n = Math.min(Math.max(Math.floor(limit) || 30, 1), 60);
-  const needle = q.replace(/[^1-9A-HJ-NP-Za-km-z]/g, "").slice(0, 20);
-  const search = needle ? ` AND instr(${p.keyCol}, ?) > 0` : "";
-  const claimed = p.db === "addresses" ? await claimedSet() : new Set<string>();
-  const client = p.db === "solnew" ? db : addressesDb();
-  if (!client) return { category: p.id, available: 0, addresses: [] };
-  const where = `${p.where}${search} AND ${BLOCK_SQL(p.keyCol)}`;
-  const args: string[] = needle ? [needle] : [];
-  const rows = await client.execute({
-    sql: `SELECT ${p.keyCol} AS k FROM ${p.table} WHERE ${where} ORDER BY id DESC LIMIT ?`,
-    args: [...args, p.db === "addresses" ? n + claimed.size : n],
-  });
-  const addresses = rows.rows
-    .map((r) => String(r.k))
-    .filter((a) => isPubkey(a) && !hasBlockedSuffix(a) && !claimed.has(a))
-    .slice(0, n);
-  const available = await poolCount(p, claimed).catch(() => addresses.length);
-  return { category: p.id, available, addresses };
+  const now = Math.floor(Date.now() / 1000);
+
+  if (p.db === "solnew") {
+    await reconcileClaims().catch(() => {});
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const r = await db.execute({
+        sql: `UPDATE ground_keys SET consumed = 1, consumed_by = ?, reserved_at = ?
+              WHERE public_key = (
+                SELECT public_key FROM ground_keys WHERE ${p.where} AND ${BLOCK_SQL("public_key")} ORDER BY id DESC LIMIT 1
+              ) AND consumed = 0
+              RETURNING public_key, secret_key`,
+        args: [`${RESERVED}${reservationId}`, now],
+      });
+      if (!r.rows.length) break;
+      const pk = String(r.rows[0]!.public_key);
+      if (hasBlockedSuffix(pk) || (await isUsedOnChain(pk).catch(() => true))) {
+        await db.execute({
+          sql: "UPDATE ground_keys SET consumed_by = 'create-used:unavailable', reserved_at = NULL WHERE public_key = ? AND consumed_by = ?",
+          args: [pk, `${RESERVED}${reservationId}`],
+        });
+        continue;
+      }
+      const kp = Keypair.fromSecretKey(decodeSecret(String(r.rows[0]!.secret_key)));
+      if (kp.publicKey.toBase58() !== pk) {
+        await releaseVanity(reservationId);
+        throw new Error("Vanity key mismatch");
+      }
+      return kp;
+    }
+    throw new VanityUnavailableError("No addresses left in that style. Pick another one.");
+  }
+
+  const c = addressesDb();
+  if (!c) throw new VanityUnavailableError("That address style isn't available. Pick another one.");
+  await reconcileClaims();
+  const claimed = await claimedSet();
+  const rows = await c.execute(
+    `SELECT ${p.keyCol} AS k, ${p.secretCol} AS s FROM ${p.table} WHERE ${p.where} AND ${BLOCK_SQL(p.keyCol)} ORDER BY id DESC LIMIT 400`,
+  );
+  let checked = 0;
+  for (const row of rows.rows) {
+    const pk = String(row.k);
+    if (!isPubkey(pk) || hasBlockedSuffix(pk) || claimed.has(pk)) continue;
+    if (checked++ >= 12) break;
+    if (await isUsedOnChain(pk).catch(() => true)) {
+      // Remember it so later builds skip it.
+      await db
+        .execute({
+          sql: `INSERT INTO create_vanity_claims (public_key, pool, reservation_id, status, reserved_at)
+                VALUES (?, ?, 'onchain', 'used', ?) ON CONFLICT(public_key) DO NOTHING`,
+          args: [pk, p.id, now],
+        })
+        .catch(() => {});
+      continue;
+    }
+    const ins = await db.execute({
+      sql: `INSERT INTO create_vanity_claims (public_key, pool, reservation_id, status, reserved_at)
+            VALUES (?, ?, ?, 'reserved', ?)
+            ON CONFLICT(public_key) DO NOTHING
+            RETURNING public_key`,
+      args: [pk, p.id, reservationId, now],
+    });
+    if (!ins.rows.length) continue; // someone else claimed it first
+    let kp: Keypair;
+    try {
+      kp = Keypair.fromSecretKey(decodeSecret(String(row.s)));
+    } catch {
+      await releaseAnyVanity(reservationId);
+      throw new Error("Vanity key unreadable");
+    }
+    if (kp.publicKey.toBase58() !== pk) {
+      await releaseAnyVanity(reservationId);
+      throw new Error("Vanity key mismatch");
+    }
+    return kp;
+  }
+  throw new VanityUnavailableError("No addresses left in that style. Pick another one.");
 }
 
 function decodeSecret(raw: string): Uint8Array {
   const t = raw.trim();
   if (t.startsWith("[")) return Uint8Array.from(JSON.parse(t) as number[]);
   return bs58.decode(t);
-}
-
-async function findPoolFor(publicKey: string): Promise<{ pool: Pool; secret: string } | null> {
-  const g = await db.execute({
-    sql: "SELECT secret_key FROM ground_keys WHERE public_key = ? AND consumed = 0 AND prefix = 'NEW'",
-    args: [publicKey],
-  });
-  if (g.rows.length) return { pool: VANITY_POOLS[0]!, secret: String(g.rows[0]!.secret_key) };
-  const c = addressesDb();
-  if (!c) return null;
-  for (const p of VANITY_POOLS) {
-    if (p.db !== "addresses") continue;
-    const r = await c.execute({
-      sql: `SELECT ${p.secretCol} AS s FROM ${p.table} WHERE ${p.keyCol} = ? AND ${p.where} LIMIT 1`,
-      args: [publicKey],
-    });
-    if (r.rows.length) return { pool: p, secret: String(r.rows[0]!.s) };
-  }
-  return null;
-}
-
-/**
- * Reserve a vanity key from any category for a build. Returns its keypair (server-only).
- * Rejects blocked suffixes, keys already used on-chain, and keys claimed elsewhere.
- */
-export async function reserveAnyVanity(
-  publicKey: string,
-  reservationId: string,
-  isUsedOnChain: (pk: string) => Promise<boolean>,
-): Promise<Keypair> {
-  if (!isPubkey(publicKey)) throw new VanityUnavailableError();
-  if (hasBlockedSuffix(publicKey)) throw new VanityUnavailableError("That address isn't available. Pick another one.");
-  await ensure();
-  const found = await findPoolFor(publicKey);
-  if (!found) throw new VanityUnavailableError();
-  if (await isUsedOnChain(publicKey).catch(() => true)) throw new VanityUnavailableError();
-
-  if (found.pool.db === "solnew") {
-    const kp = await reserveVanity(publicKey, reservationId);
-    return kp;
-  }
-  await reconcileClaims();
-  const ins = await db.execute({
-    sql: `INSERT INTO create_vanity_claims (public_key, pool, reservation_id, status, reserved_at)
-          VALUES (?, ?, ?, 'reserved', ?)
-          ON CONFLICT(public_key) DO NOTHING
-          RETURNING public_key`,
-    args: [publicKey, found.pool.id, reservationId, Math.floor(Date.now() / 1000)],
-  });
-  if (!ins.rows.length) throw new VanityUnavailableError();
-  let kp: Keypair;
-  try {
-    kp = Keypair.fromSecretKey(decodeSecret(found.secret));
-  } catch {
-    await releaseAnyVanity(reservationId);
-    throw new Error("Vanity key unreadable");
-  }
-  if (kp.publicKey.toBase58() !== publicKey) {
-    await releaseAnyVanity(reservationId);
-    throw new Error("Vanity key mismatch");
-  }
-  return kp;
 }
 
 /** Release any vanity reservation (either pool) held by this build. */

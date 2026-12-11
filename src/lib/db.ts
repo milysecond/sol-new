@@ -7,7 +7,7 @@ import { createClient, type Client } from "@libsql/client";
 // processHeader ("Cannot read properties of null (reading 'has')"). We sidestep
 // it by handing libsql an adapter that re-issues every request through workerd's
 // native `fetch` (returning a native, WHATWG-compatible Response).
-const edgeFetch = async (input: unknown, init?: RequestInit): Promise<Response> => {
+export const edgeFetch = async (input: unknown, init?: RequestInit): Promise<Response> => {
   if (typeof input === "string") return fetch(input, init);
   const req = input as {
     url: string;

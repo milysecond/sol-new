@@ -1,12 +1,12 @@
 /**
- * GET /api/create/vanity                     → categories with available counts
- * GET /api/create/vanity?category=SZN&q=abc  → available PUBLIC keys in that category
- * Secrets never leave the server. Addresses ending in popular project names
- * (pump, bonk, …) are never listed.
+ * GET /api/create/vanity → available vanity categories (label + count only).
+ * Individual addresses are never listed: the user picks a style and the server
+ * claims the next address in it at build time. Styles ending in popular project
+ * names (pump, bonk, …) are never offered.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { clientIpFrom, hitRateLimits } from "@/lib/rate-limit";
-import { listCategories, listVanityCategory } from "@/lib/create-token/vanity";
+import { listCategories } from "@/lib/create-token/vanity";
 
 export const dynamic = "force-dynamic";
 
@@ -18,19 +18,13 @@ export async function GET(req: NextRequest) {
   } catch {
     /* listing is read-only; continue */
   }
-  const sp = req.nextUrl.searchParams;
   try {
     const categories = await listCategories();
-    const category = sp.get("category");
-    if (!category) {
-      return NextResponse.json(
-        { ok: true, categories, available: categories.reduce((n, c) => n + c.available, 0) },
-        { headers: { "Cache-Control": "no-store" } },
-      );
-    }
-    const data = await listVanityCategory(category, Number(sp.get("limit") || 30), sp.get("q") || "");
-    return NextResponse.json({ ok: true, categories, ...data }, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json(
+      { ok: true, categories, available: categories.reduce((n, c) => n + c.available, 0) },
+      { headers: { "Cache-Control": "no-store" } },
+    );
   } catch {
-    return NextResponse.json({ ok: false, error: "Could not load addresses" }, { status: 503 });
+    return NextResponse.json({ ok: false, error: "Could not load address styles" }, { status: 503 });
   }
 }
