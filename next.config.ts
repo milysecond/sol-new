@@ -73,7 +73,6 @@ const nextConfig: NextConfig = {
       { source: "/signup", destination: "/wallet", permanent: true },
       { source: "/app", destination: "/", permanent: true },
       { source: "/apps", destination: "/", permanent: true },
-      { source: "/create", destination: "/token", permanent: true },
       { source: "/create-token", destination: "/token", permanent: true },
       { source: "/mint", destination: "/token", permanent: true },
       { source: "/airdrop", destination: "/get", permanent: true },
