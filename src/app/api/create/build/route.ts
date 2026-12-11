@@ -21,7 +21,7 @@ import { IrysBalanceError, isIrysGatewayUrl, uploadToIrys } from "@/lib/create-t
 import { MintLimitError, attachMintTx, releaseMint, reserveMint } from "@/lib/create-token/limits";
 import { buildCreateTokenInstructions, buildMetadataJson, validateCreateInput } from "@/lib/create-token/token";
 import { alertOncePerHour } from "@/lib/create-token/alerts";
-import { VanityUnavailableError, releaseAnyVanity, reserveAnyVanity } from "@/lib/create-token/vanity";
+import { VanityUnavailableError, releaseAnyVanity, reserveCategoryVanity } from "@/lib/create-token/vanity";
 
 /** Simulated dev-wallet spend is ~0.0133 SOL; refuse anything above this. */
 const MAX_DEV_SPEND_LAMPORTS = 20_000_000;
@@ -105,12 +105,16 @@ export async function POST(req: NextRequest) {
       throw new UserFacing("Metadata upload failed. Try again.");
     }
 
-    // Optional pre-ground vanity mint: atomically reserved for this build.
+    // Optional pre-ground vanity style: the server claims the next address in it.
+    // Users choose a category only, never a specific address.
     let mint: Keypair;
-    const vanityMint = typeof body.vanityMint === "string" ? body.vanityMint.trim() : "";
-    if (vanityMint) {
+    if (typeof body.vanityMint === "string" && body.vanityMint.trim()) {
+      throw new UserFacing("Pick an address style instead of a specific address.");
+    }
+    const vanityCategory = typeof body.vanityCategory === "string" ? body.vanityCategory.trim() : "";
+    if (vanityCategory) {
       try {
-        mint = await reserveAnyVanity(vanityMint, reservation, async (pk) => {
+        mint = await reserveCategoryVanity(vanityCategory, reservation, async (pk) => {
           const info = await conn.getAccountInfo(new PublicKey(pk), "confirmed");
           return info !== null;
         });
@@ -185,7 +189,7 @@ export async function POST(req: NextRequest) {
       blockhash: latest.blockhash,
       lastValidBlockHeight: latest.lastValidBlockHeight,
       sponsoredLamports: spend,
-      vanity: Boolean(vanityMint),
+      vanity: vanityCategory || null,
     });
   } catch (e) {
     await releaseAnyVanity(reservation);
