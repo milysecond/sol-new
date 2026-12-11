@@ -32,6 +32,7 @@ import {
 } from "@/lib/manage-token/token";
 import { jupiterBuyUrl, sendTokenHref } from "@/lib/manage-token/links";
 import { IMAGE_TYPES, requestBuild, signSendConfirm, uploadLogo } from "@/lib/manage-token/client";
+import { AddressInput } from "@/components/address-input";
 import { btnSecondary, btnUtility } from "@/lib/ui-buttons";
 
 type Offchain = { image: string; description: string; website: string; twitter: string; telegram: string; discord: string };
@@ -381,7 +382,7 @@ export default function ManageTokenPage() {
 
   const rawMint = token ? parseUiAmount(amount, token.decimals) : null;
   const mintTooBig = !!token && rawMint !== null && rawMint > mintHeadroom(BigInt(token.supply));
-  const recipientOk = !showRecipient || !recipient.trim() || !!parseAddress(recipient, true);
+  const recipientOk = !showRecipient || !recipient.trim() || !!parseAddress(recipient);
   const canMint = rawMint !== null && !mintTooBig && recipientOk && !busy;
 
   const label_ = (a: ManageAction, idle: string) => (busy?.action === a ? STAGE_LABEL[busy.stage] : idle);
@@ -681,15 +682,14 @@ export default function ManageTokenPage() {
                     {mintTooBig && <p className="text-xs text-red-500">Too much: max {formatRawAmount(mintHeadroom(BigInt(token.supply)), token.decimals)} more.</p>}
                     {showRecipient ? (
                       <div>
-                        <input
-                          className={`${input} font-mono`}
+                        <AddressInput
+                          className={input}
                           placeholder="Recipient wallet (blank = you)"
                           value={recipient}
-                          onChange={(e) => setRecipient(e.target.value.trim())}
+                          onValueChange={setRecipient}
                           disabled={!!busy}
                           aria-label="Recipient wallet"
-                          autoCapitalize="off"
-                          spellCheck={false}
+                          data-testid="manage-mint-recipient"
                         />
                         {!recipientOk && <p className="text-xs text-red-500 mt-1">Enter a valid wallet address.</p>}
                       </div>

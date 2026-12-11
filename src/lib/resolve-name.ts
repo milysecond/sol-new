@@ -1,3 +1,4 @@
+import { cleanSolanaAddress } from "./solana-address";
 /**
  * Resolve Solana addresses and name-service domains.
  * Supported TLDs: .sol · .bonk · .sns · .skr
@@ -57,7 +58,7 @@ export function supportedDomainTld(input: string): SupportedTld | null {
 }
 
 export function looksLikePubkey(input: string): boolean {
-  const s = input.trim();
+  const s = cleanSolanaAddress(input);
   return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s);
 }
 
@@ -66,7 +67,7 @@ export function looksLikePubkey(input: string): boolean {
  * Accepts base58 and name.sol / name.bonk / name.sns / name.skr.
  */
 export async function resolveRecipient(raw: string): Promise<ResolveResult> {
-  const input = raw.trim();
+  const input = cleanSolanaAddress(raw);
   if (!input) return { ok: false, input, error: "Enter an address or name" };
 
   if (looksLikePubkey(input) && !looksLikeDomain(input)) {

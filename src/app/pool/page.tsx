@@ -1,5 +1,7 @@
 "use client";
 
+import { AddressInput } from "@/components/address-input";
+import { cleanSolanaAddress } from "@/lib/solana-address";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Copy, ExternalLink, Droplets } from "lucide-react";
 import { Connection, Transaction } from "@solana/web3.js";
@@ -207,8 +209,8 @@ export default function PoolPage() {
   }, [publicKey, mint, refreshPoolBalances]);
 
   const onMintInput = (v: string) => {
-    const t = v.trim();
-    setMintInput(v);
+    const t = cleanSolanaAddress(v);
+    setMintInput(t);
     setInfo(null);
     setInfoErr(null);
     if (!t) setMint("");
@@ -413,16 +415,13 @@ export default function PoolPage() {
 
             <div>
               <label className={label} htmlFor="pool-mint">Your token</label>
-              <input
+              <AddressInput
                 id="pool-mint"
                 className={input}
                 placeholder="Paste a token mint address"
                 value={mintInput}
-                onChange={(e) => onMintInput(e.target.value)}
+                onValueChange={onMintInput}
                 disabled={busy}
-                autoCapitalize="off"
-                autoCorrect="off"
-                spellCheck={false}
                 data-testid="pool-mint"
               />
               {tokens.length > 0 && (

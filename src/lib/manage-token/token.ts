@@ -5,6 +5,7 @@
  *
  * Pure (no env, no network) so it runs in tests and on the Worker alike.
  */
+import { parseSolanaAddress } from "../solana-address";
 import { ComputeBudgetProgram, PublicKey, TransactionInstruction } from "@solana/web3.js";
 import {
   AuthorityType,
@@ -357,15 +358,12 @@ export function validateNameSymbol(nameRaw: unknown, symbolRaw: unknown): { ok: 
   return { ok: true, name, symbol };
 }
 
-/** Parse a base58 address; `wallet` also requires an on-curve key (no PDAs). */
+/**
+ * Parse a base58 address (cleaned of whitespace/invisible chars/URI wrappers);
+ * `wallet` also requires an on-curve key (no PDAs).
+ */
 export function parseAddress(s: unknown, wallet = false): PublicKey | null {
-  try {
-    const k = new PublicKey(String(s ?? "").trim());
-    if (wallet && !PublicKey.isOnCurve(k.toBytes())) return null;
-    return k;
-  } catch {
-    return null;
-  }
+  return parseSolanaAddress(s, { requireOnCurve: wallet });
 }
 
 export function tokenProgramFor(programId: string): PublicKey | null {
@@ -393,7 +391,7 @@ export function buildMintMoreInstructions(opts: {
   rawAmount: bigint;
   programId: PublicKey;
 }): TransactionInstruction[] {
-  const ata = getAssociatedTokenAddressSync(opts.mint, opts.recipient, false, opts.programId);
+  const ata = getAssociatedTokenAddressSync(opts.mint, opts.recipient, true, opts.programId);
   return [
     ...budget(),
     createAssociatedTokenAccountIdempotentInstruction(opts.payer, ata, opts.recipient, opts.mint, opts.programId),
