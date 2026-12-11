@@ -152,6 +152,23 @@ test("mainnet simulation (CREATE_SIM=1)", { skip: process.env.CREATE_SIM !== "1"
   }
 });
 
+test("vanity: removed styles (rks, claw, molt, geig, kora) are hidden and rejected", async () => {
+  const { VANITY_POOLS, REMOVED_VANITY_STYLES, isRemovedVanityStyle, reserveCategoryVanity, VanityUnavailableError } = await import("./vanity");
+  assert.deepEqual([...REMOVED_VANITY_STYLES].sort(), ["claw", "geig", "kora", "molt", "rks"]);
+  for (const id of ["rks", "RKS", "CLAW", "claw", "Claw", "MOLT", "molt", "geig", "GEIG", "kora", " kora "]) {
+    assert.equal(isRemovedVanityStyle(id), true, id);
+  }
+  for (const id of ["NEW", "XXXX", "HIT", "meme", "ore", "gieg"]) assert.equal(isRemovedVanityStyle(id), false, id);
+  // Every removed style exists as a pool (so the removal actually hides something) and the rest stay offered.
+  const ids = VANITY_POOLS.map((p) => p.id);
+  for (const r of REMOVED_VANITY_STYLES) assert.ok(ids.some((id) => id.toLowerCase() === r), r);
+  assert.deepEqual(ids.filter((id) => !isRemovedVanityStyle(id)).length, ids.length - 5);
+  // Claim path rejects removed styles before touching the DB.
+  for (const id of ["rks", "CLAW", "claw", "MOLT", "geig", "kora"]) {
+    await assert.rejects(() => reserveCategoryVanity(id, "test-res", async () => false), VanityUnavailableError, id);
+  }
+});
+
 test("vanity: reservation lifecycle in sqlite (node:sqlite)", async (t) => {
   let DatabaseSync: new (path: string) => { exec(sql: string): void; prepare(sql: string): { all(...a: unknown[]): Record<string, unknown>[]; run(...a: unknown[]): unknown } };
   try {
