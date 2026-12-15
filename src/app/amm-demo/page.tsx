@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { AlertTriangle, ExternalLink, FlaskConical, Loader2, ListOrdered, RotateCcw, Search } from "lucide-react";
+import { AlertTriangle, ClipboardPaste, ExternalLink, FlaskConical, Loader2, ListOrdered, RotateCcw, Search, X } from "lucide-react";
 import { Navbar } from "@/components/navbar";
 import { PageTransition } from "@/components/page-transition";
 import { btnPrimary, btnSecondary, btnUtility } from "@/lib/ui-buttons";
@@ -63,13 +63,18 @@ const card =
 const inner = "rounded-2xl border border-black/10 bg-black/[0.02] dark:border-white/10 dark:bg-white/[0.03]";
 
 const seg =
-  "inline-flex items-center justify-center rounded-full touch-manipulation select-none whitespace-normal text-center leading-tight transition active:scale-[0.98] cursor-pointer min-h-10 px-4 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-500";
+  "inline-flex items-center justify-center rounded-full touch-manipulation select-none whitespace-normal text-center leading-tight transition active:scale-[0.98] cursor-pointer min-h-11 px-4 text-[0.95rem] font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-500";
 const segOn = `${seg} bg-white text-gray-900 shadow-sm ring-1 ring-black/10 dark:bg-white dark:text-black dark:ring-white`;
 const segOff = `${seg} text-gray-600 hover:text-gray-900 dark:text-white/60 dark:hover:text-white`;
 const segTrack = "grid grid-cols-2 gap-1 rounded-full bg-black/[0.05] p-1 dark:bg-white/[0.08]";
 
 const numInput =
-  "h-11 w-[9.5em] max-w-[48%] shrink-0 rounded-xl border border-black/10 bg-white px-3 text-right font-[inherit] font-semibold tabular-nums text-gray-900 transition focus:border-purple-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-purple-500 dark:border-white/15 dark:bg-black/40 dark:text-white";
+  "h-12 w-full min-w-0 rounded-xl border border-black/10 bg-white px-3.5 text-base font-semibold tabular-nums text-gray-900 transition focus:border-purple-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-purple-500 dark:border-white/15 dark:bg-black/40 dark:text-white sm:w-[13em]";
+const fieldRow = "flex flex-col gap-2 py-4 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4 sm:gap-y-1.5";
+const fieldLabel = "min-w-0 font-medium leading-snug sm:flex-1";
+const suffixCls =
+  "pointer-events-none absolute right-3.5 top-1/2 max-w-[40%] -translate-y-1/2 truncate text-sm font-medium text-gray-500 dark:text-white/50";
+const NUM_PATTERN = "[0-9.,]*";
 const numBad = "border-red-500 underline decoration-wavy decoration-2 underline-offset-4 dark:border-red-400";
 
 const alertBox =
@@ -157,6 +162,62 @@ function Tip({ id, text, children }: { id: string; text: string; children: React
   );
 }
 
+/** Full-width amount field with the unit shown inside the field on the right. */
+function AmountField({
+  id,
+  value,
+  suffix,
+  prefix,
+  bad: isBad,
+  onValue,
+  onDone,
+}: {
+  id: string;
+  value: string;
+  suffix?: string;
+  prefix?: string;
+  bad?: boolean;
+  onValue: (v: string) => void;
+  onDone: () => void;
+}) {
+  return (
+    <div className="relative w-full sm:w-auto">
+      {prefix ? (
+        <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-base font-bold text-gray-500 dark:text-white/50">
+          {prefix}
+        </span>
+      ) : null}
+      <input
+        id={id}
+        className={`${numInput} ${prefix ? "!pl-8" : ""} ${suffix ? "!pr-16" : ""} ${isBad ? numBad : ""}`}
+        type="text"
+        inputMode="decimal"
+        pattern={NUM_PATTERN}
+        enterKeyHint="done"
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="off"
+        spellCheck={false}
+        aria-invalid={isBad || undefined}
+        value={value}
+        onChange={(e) => onValue(e.target.value)}
+        onBlur={onDone}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            (e.target as HTMLInputElement).blur();
+          }
+        }}
+      />
+      {suffix ? (
+        <span className={suffixCls} aria-hidden>
+          {suffix}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 function Step({ n, kicker, title, sub, id }: { n: ReactNode; kicker: string; title: string; sub?: string; id: string }) {
   return (
     <div className="mb-5 flex items-start gap-3">
@@ -199,6 +260,7 @@ export default function AmmDemoPage() {
   const [buyErr, setBuyErr] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
   const [address, setAddress] = useState("");
+  const [pasteNote, setPasteNote] = useState("");
   const [loadingPool, setLoadingPool] = useState(false);
   const [loadErr, setLoadErr] = useState("");
   const [loaded, setLoaded] = useState<LoadedPool | null>(null);
@@ -389,6 +451,29 @@ export default function AmmDemoPage() {
     }
   }
 
+  async function pasteAddress() {
+    setPasteNote("");
+    try {
+      const text = (await navigator.clipboard.readText()).trim();
+      if (!text) {
+        setPasteNote("Nothing to paste. Copy an address first.");
+        return;
+      }
+      setAddress(text);
+      setLoadErr("");
+    } catch {
+      setPasteNote("Couldn't read the clipboard. Tap the field and paste instead.");
+      document.getElementById("amm-mint")?.focus();
+    }
+  }
+
+  function clearAddress() {
+    setAddress("");
+    setPasteNote("");
+    setLoadErr("");
+    document.getElementById("amm-mint")?.focus();
+  }
+
   function reformat(raw: string, set: (s: string) => void) {
     const v = parseNum(raw);
     if (Number.isFinite(v)) set(inputFmt(v));
@@ -452,11 +537,11 @@ export default function AmmDemoPage() {
   return (
     <Tips.Provider value={{ openId, toggle: (id) => setOpenId((cur) => (cur === id ? null : id)) }}>
       <style>{`
-        .amm-range{-webkit-appearance:none;appearance:none;height:32px;background:transparent;margin:0;cursor:pointer}
-        .amm-range::-webkit-slider-runnable-track{height:6px;background:color-mix(in srgb, currentColor 14%, transparent);border-radius:999px}
-        .amm-range::-moz-range-track{height:6px;background:color-mix(in srgb, currentColor 14%, transparent);border-radius:999px;border:0}
-        .amm-range::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;margin-top:-9px;border-radius:999px;background:#a855f7;border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.25)}
-        .amm-range::-moz-range-thumb{width:18px;height:18px;border-radius:999px;background:#a855f7;border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.25)}
+        .amm-range{-webkit-appearance:none;appearance:none;height:44px;background:transparent;margin:0;cursor:pointer;touch-action:pan-y}
+        .amm-range::-webkit-slider-runnable-track{height:8px;background:color-mix(in srgb, currentColor 14%, transparent);border-radius:999px}
+        .amm-range::-moz-range-track{height:8px;background:color-mix(in srgb, currentColor 14%, transparent);border-radius:999px;border:0}
+        .amm-range::-webkit-slider-thumb{-webkit-appearance:none;width:30px;height:30px;margin-top:-11px;border-radius:999px;background:#a855f7;border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.25)}
+        .amm-range::-moz-range-thumb{width:24px;height:24px;border-radius:999px;background:#a855f7;border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.25)}
         html.dark .amm-range::-webkit-slider-thumb,html.dark .amm-range::-moz-range-thumb{border-color:#18181b}
         .amm-range:focus-visible{outline:3px solid #a855f7;outline-offset:2px;border-radius:999px}
         .amm-fill{transition:height .6s cubic-bezier(.2,.8,.2,1)}
@@ -466,7 +551,7 @@ export default function AmmDemoPage() {
       `}</style>
       <div className="min-h-screen bg-zinc-50 text-gray-900 dark:bg-black dark:text-white">
         <Navbar />
-        <main className="mx-auto w-full min-w-0 max-w-3xl px-4 pb-20 pt-5 sm:px-6 sm:pt-8">
+        <main className="mx-auto w-full min-w-0 max-w-3xl px-4 pb-28 pt-5 sm:px-6 sm:pb-20 sm:pt-8">
           <PageTransition>
             <header className="relative overflow-hidden rounded-3xl border border-purple-500/20 bg-gradient-to-br from-purple-500/[0.12] via-purple-500/[0.04] to-transparent p-5 sm:p-8">
               <div
@@ -498,7 +583,7 @@ export default function AmmDemoPage() {
                     <button
                       type="button"
                       onClick={() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" })}
-                      className="inline-flex min-h-9 cursor-pointer items-center rounded-full border border-black/10 bg-white/80 px-3.5 text-sm font-medium text-gray-800 transition hover:bg-white dark:border-white/15 dark:bg-white/[0.06] dark:text-white/85 dark:hover:bg-white/[0.12]"
+                      className="inline-flex min-h-11 cursor-pointer items-center rounded-full border border-black/10 bg-white/80 px-4 text-sm font-medium text-gray-800 transition hover:bg-white dark:border-white/15 dark:bg-white/[0.06] dark:text-white/85 dark:hover:bg-white/[0.12]"
                     >
                       {label}
                     </button>
@@ -539,17 +624,48 @@ export default function AmmDemoPage() {
                   Paste a token mint or a pool address. The jar fills from that pool&apos;s tokens and money. A buy here is a
                   simulation, no real trade.
                 </p>
-                <div className="mt-3 flex flex-col gap-2 min-[480px]:flex-row min-[480px]:items-center">
-                  <input
-                    id="amm-mint"
-                    value={address}
-                    onChange={(e) => setAddress(e.target.value)}
-                    placeholder="Token mint or pool address"
-                    autoComplete="off"
-                    spellCheck={false}
-                    aria-label="Token mint or pool address"
-                    className="min-h-12 min-w-0 flex-1 rounded-full border border-black/10 bg-white px-4 font-[inherit] text-gray-900 placeholder:text-gray-400 focus:border-purple-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-purple-500 dark:border-white/15 dark:bg-black/40 dark:text-white dark:placeholder:text-white/35"
-                  />
+                <div className="mt-3 flex flex-col gap-2 min-[480px]:flex-row min-[480px]:items-stretch">
+                  <div className="relative min-w-0 flex-1">
+                    <input
+                      id="amm-mint"
+                      value={address}
+                      onChange={(e) => {
+                        setAddress(e.target.value);
+                        if (pasteNote) setPasteNote("");
+                      }}
+                      placeholder="Mint or pool address"
+                      type="text"
+                      inputMode="text"
+                      enterKeyHint="go"
+                      autoComplete="off"
+                      autoCorrect="off"
+                      autoCapitalize="off"
+                      spellCheck={false}
+                      aria-label="Token mint or pool address"
+                      className={`min-h-12 w-full min-w-0 rounded-2xl border border-black/10 bg-white py-2 pl-4 font-mono text-base text-gray-900 placeholder:font-sans placeholder:text-gray-400 focus:border-purple-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-purple-500 dark:border-white/15 dark:bg-black/40 dark:text-white dark:placeholder:text-white/35 ${address ? "pr-[6.5rem]" : "pr-14"}`}
+                    />
+                    <div className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center">
+                      {address ? (
+                        <button
+                          type="button"
+                          onClick={clearAddress}
+                          aria-label="Clear address"
+                          className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-full text-gray-500 transition hover:bg-black/[0.06] active:scale-95 dark:text-white/60 dark:hover:bg-white/[0.1]"
+                        >
+                          <X size={18} aria-hidden />
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() => void pasteAddress()}
+                        aria-label="Paste address from clipboard"
+                        className="inline-flex h-11 min-w-11 cursor-pointer items-center justify-center gap-1 rounded-full bg-black/[0.05] px-3 text-sm font-semibold text-gray-800 transition hover:bg-black/[0.09] active:scale-95 dark:bg-white/[0.08] dark:text-white/85 dark:hover:bg-white/[0.14]"
+                      >
+                        <ClipboardPaste size={16} aria-hidden />
+                        <span className="hidden min-[400px]:inline">Paste</span>
+                      </button>
+                    </div>
+                  </div>
                   <button type="submit" className={`${btnPrimary} w-full min-[480px]:w-auto`} disabled={loadingPool}>
                     {loadingPool ? (
                       <>
@@ -567,6 +683,11 @@ export default function AmmDemoPage() {
                     <div className="h-3 w-2/3 animate-pulse rounded-full bg-black/[0.06] dark:bg-white/[0.07]" />
                   </div>
                 ) : null}
+                {pasteNote ? (
+                  <p className="mt-2.5 text-sm text-gray-600 dark:text-white/60" role="status">
+                    {pasteNote}
+                  </p>
+                ) : null}
                 {loadErr ? (
                   <p className={alertBox} role="alert">
                     <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden />
@@ -580,7 +701,7 @@ export default function AmmDemoPage() {
                         {loaded.symbol}
                         {loaded.name ? <span className="font-medium text-gray-600 dark:text-white/65"> · {loaded.name}</span> : null}
                       </p>
-                      <a href={loaded.url} target="_blank" rel="noreferrer" className={`${btnUtility} !min-h-9`}>
+                      <a href={loaded.url} target="_blank" rel="noreferrer" className={`${btnUtility} !min-h-11`}>
                         View the pool
                         <ExternalLink size={14} aria-hidden />
                       </a>
@@ -599,7 +720,7 @@ export default function AmmDemoPage() {
               </form>
 
               <div className="mt-2 divide-y divide-black/[0.06] dark:divide-white/[0.08]">
-                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 py-3.5">
+                <div className={fieldRow}>
                   <label htmlFor="amm-supply" className="min-w-0 font-medium leading-snug">
                     All tokens that exist{" "}
                     <span className="whitespace-nowrap">
@@ -610,20 +731,16 @@ export default function AmmDemoPage() {
                       )
                     </span>
                   </label>
-                  <input
+                  <AmountField
                     id="amm-supply"
-                    className={`${numInput} ${bad("supply") ? numBad : ""}`}
-                    type="text"
-                    inputMode="decimal"
-                    autoComplete="off"
-                    spellCheck={false}
-                    aria-invalid={bad("supply") || undefined}
                     value={supplyStr}
-                    onChange={(e) => onSupply(e.target.value)}
-                    onBlur={() => reformat(supplyStr, setSupplyStr)}
+                    suffix="tokens"
+                    bad={bad("supply")}
+                    onValue={onSupply}
+                    onDone={() => reformat(supplyStr, setSupplyStr)}
                   />
                   <input
-                    className="amm-range col-span-2 w-full text-current"
+                    className="amm-range w-full text-current sm:basis-full"
                     type="range"
                     min={SLIDERS.supply.min}
                     max={supplyCeil}
@@ -634,7 +751,7 @@ export default function AmmDemoPage() {
                   />
                 </div>
 
-                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 py-3.5">
+                <div className={fieldRow}>
                   <label htmlFor="amm-x" className="min-w-0 font-medium leading-snug">
                     Tokens put in the pool (
                     <Tip id="t-x" text="x is how many tokens are sitting in the pool right now, waiting to be bought.">
@@ -642,20 +759,16 @@ export default function AmmDemoPage() {
                     </Tip>
                     )
                   </label>
-                  <input
+                  <AmountField
                     id="amm-x"
-                    className={`${numInput} ${bad("x") ? numBad : ""}`}
-                    type="text"
-                    inputMode="decimal"
-                    autoComplete="off"
-                    spellCheck={false}
-                    aria-invalid={bad("x") || undefined}
                     value={xStr}
-                    onChange={(e) => onX(e.target.value)}
-                    onBlur={() => reformat(xStr, setXStr)}
+                    suffix="tokens"
+                    bad={bad("x")}
+                    onValue={onX}
+                    onDone={() => reformat(xStr, setXStr)}
                   />
                   <input
-                    className="amm-range col-span-2 w-full text-current"
+                    className="amm-range w-full text-current sm:basis-full"
                     type="range"
                     min={SLIDERS.x.min}
                     max={xCeil}
@@ -664,11 +777,11 @@ export default function AmmDemoPage() {
                     aria-label="Tokens put in the pool, slider"
                     onChange={(e) => onXSlide(Number(e.target.value))}
                   />
-                  {view.xHint ? <p className="col-span-2 text-sm text-gray-500 dark:text-white/45">{view.xHint}</p> : null}
+                  {view.xHint ? <p className="text-sm text-gray-500 dark:text-white/45 sm:basis-full">{view.xHint}</p> : null}
                 </div>
 
                 {pool.mode === "mcap" && (
-                  <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 py-3.5">
+                  <div className={fieldRow}>
                     <label htmlFor="amm-mc" className="min-w-0 font-medium leading-snug">
                       Market cap you want to start at{" "}
                       <span className="whitespace-nowrap">
@@ -683,20 +796,16 @@ export default function AmmDemoPage() {
                       </span>
                       , in dollars
                     </label>
+                  <AmountField
+                    id="amm-mc"
+                    value={mcStr}
+                    suffix="USD"
+                    bad={bad("mc")}
+                    onValue={onMc}
+                    onDone={() => reformat(mcStr, setMcStr)}
+                  />
                     <input
-                      id="amm-mc"
-                      className={`${numInput} ${bad("mc") ? numBad : ""}`}
-                      type="text"
-                      inputMode="decimal"
-                      autoComplete="off"
-                      spellCheck={false}
-                      aria-invalid={bad("mc") || undefined}
-                      value={mcStr}
-                      onChange={(e) => onMc(e.target.value)}
-                      onBlur={() => reformat(mcStr, setMcStr)}
-                    />
-                    <input
-                      className="amm-range col-span-2 w-full text-current"
+                      className="amm-range w-full text-current sm:basis-full"
                       type="range"
                       min={SLIDERS.mc.min}
                       max={SLIDERS.mc.max}
@@ -705,12 +814,12 @@ export default function AmmDemoPage() {
                       aria-label="Market cap you want, slider"
                       onChange={(e) => onMcSlide(Number(e.target.value))}
                     />
-                    {view.mcHint ? <p className="col-span-2 text-sm text-gray-500 dark:text-white/45">{view.mcHint}</p> : null}
+                    {view.mcHint ? <p className="text-sm text-gray-500 dark:text-white/45 sm:basis-full">{view.mcHint}</p> : null}
                   </div>
                 )}
 
                 {pool.mode === "pool" && (
-                  <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 py-3.5">
+                  <div className={fieldRow}>
                     <label htmlFor="amm-y" className="min-w-0 font-medium leading-snug">
                       {unit} put in the pool (
                       <Tip id="t-y" text="y is how much money (SOL or dollars) is sitting in the pool, ready to pay people who sell tokens back.">
@@ -718,20 +827,16 @@ export default function AmmDemoPage() {
                       </Tip>
                       )
                     </label>
+                  <AmountField
+                    id="amm-y"
+                    value={yStr}
+                    suffix="{unit}"
+                    bad={bad("y")}
+                    onValue={onY}
+                    onDone={() => reformat(yStr, setYStr)}
+                  />
                     <input
-                      id="amm-y"
-                      className={`${numInput} ${bad("y") ? numBad : ""}`}
-                      type="text"
-                      inputMode="decimal"
-                      autoComplete="off"
-                      spellCheck={false}
-                      aria-invalid={bad("y") || undefined}
-                      value={yStr}
-                      onChange={(e) => onY(e.target.value)}
-                      onBlur={() => reformat(yStr, setYStr)}
-                    />
-                    <input
-                      className="amm-range col-span-2 w-full text-current"
+                      className="amm-range w-full text-current sm:basis-full"
                       type="range"
                       min={SLIDERS.y.min}
                       max={yCeil}
@@ -758,25 +863,19 @@ export default function AmmDemoPage() {
                 </div>
 
                 {pool.quote === "SOL" && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 py-3.5">
-                    <label htmlFor="amm-sol" className="font-medium">
+                  <div className={fieldRow}>
+                    <label htmlFor="amm-sol" className={fieldLabel}>
                       Price of 1 {pool.quoteSymbol} in dollars
                     </label>
-                    <div className="relative">
-                      <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-bold text-gray-500 dark:text-white/50">$</span>
-                      <input
-                        id="amm-sol"
-                        className={`${numInput} w-[8em] max-w-none !pl-7 ${bad("sol") ? numBad : ""}`}
-                        type="text"
-                        inputMode="decimal"
-                        autoComplete="off"
-                        spellCheck={false}
-                        aria-invalid={bad("sol") || undefined}
-                        value={solStr}
-                        onChange={(e) => onSol(e.target.value)}
-                        onBlur={() => reformat(solStr, setSolStr)}
-                      />
-                    </div>
+<AmountField
+                      id="amm-sol"
+                      value={solStr}
+                      prefix="$"
+                      suffix="USD"
+                      bad={bad("sol")}
+                      onValue={onSol}
+                      onDone={() => reformat(solStr, setSolStr)}
+                    />
                   </div>
                 )}
               </div>
@@ -881,28 +980,37 @@ export default function AmmDemoPage() {
                 <label htmlFor="amm-spend" className="block text-sm font-medium text-gray-600 dark:text-white/65">
                   Dollars to spend
                 </label>
-                <div className="mt-1 flex flex-col gap-3 min-[480px]:flex-row min-[480px]:items-center">
-                  <div className="flex min-w-0 flex-1 items-baseline gap-1">
-                    <span className="text-[1.8rem] font-bold text-gray-400 dark:text-white/40">$</span>
-                    <input
-                      id="amm-spend"
-                      className="w-full min-w-0 border-0 bg-transparent py-1 font-[inherit] text-[2rem] font-bold tabular-nums tracking-tight text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-500 dark:text-white"
-                      type="text"
-                      inputMode="decimal"
-                      autoComplete="off"
-                      spellCheck={false}
-                      value={spendStr}
-                      onChange={(e) => setSpendStr(e.target.value)}
-                      onBlur={() => reformat(spendStr, setSpendStr)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") doBuy(parseNum(spendStr));
-                      }}
-                    />
-                  </div>
-                  <button type="button" className={`${btnPrimary} w-full min-[480px]:w-auto`} onClick={() => doBuy(parseNum(spendStr))}>
-                    Buy tokens
-                  </button>
+                <div className="relative mt-1.5">
+                  <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-[1.6rem] font-bold text-gray-400 dark:text-white/40">$</span>
+                  <input
+                    id="amm-spend"
+                    className="h-14 w-full min-w-0 rounded-2xl border border-black/10 bg-white pl-9 pr-16 font-[inherit] text-[1.75rem] font-bold tabular-nums tracking-tight text-gray-900 transition focus:border-purple-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-purple-500 dark:border-white/15 dark:bg-black/40 dark:text-white"
+                    type="text"
+                    inputMode="decimal"
+                    pattern="[0-9.,]*"
+                    enterKeyHint="go"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    value={spendStr}
+                    onChange={(e) => setSpendStr(e.target.value)}
+                    onBlur={() => reformat(spendStr, setSpendStr)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") doBuy(parseNum(spendStr));
+                    }}
+                  />
+                  <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-sm font-medium text-gray-500 dark:text-white/50" aria-hidden>
+                    USD
+                  </span>
                 </div>
+                <button
+                  type="button"
+                  className={`${btnPrimary} mt-3 w-full !min-h-[52px] text-base`}
+                  onClick={() => doBuy(parseNum(spendStr))}
+                >
+                  Buy tokens
+                </button>
                 <div className="mt-3 grid grid-cols-4 gap-2" aria-label="Quick amounts">
                   {[
                     [10, "$10"],
@@ -913,7 +1021,7 @@ export default function AmmDemoPage() {
                     <button
                       key={label}
                       type="button"
-                      className={`${btnUtility} !px-2`}
+                      className={`${btnSecondary} !min-h-11 !px-2 text-[0.95rem]`}
                       onClick={() => {
                         const n = Number(amt);
                         setSpendStr(inputFmt(n));
@@ -928,7 +1036,7 @@ export default function AmmDemoPage() {
               <label className="mt-3 flex min-h-11 cursor-pointer items-center gap-2.5 text-[0.95rem]">
                 <input
                   type="checkbox"
-                  className="h-[18px] w-[18px] accent-purple-500"
+                  className="h-6 w-6 shrink-0 accent-purple-500"
                   checked={pool.fee}
                   onChange={(e) => put({ ...pool, fee: e.target.checked }, false)}
                 />
@@ -946,7 +1054,7 @@ export default function AmmDemoPage() {
             <section className={`${card} mt-5`} aria-labelledby="s5">
               <div className="flex items-start justify-between gap-3">
                 <Step n={<ListOrdered size={16} aria-hidden />} kicker="Log" title="Your trades" id="s5" />
-                <button type="button" className={`${btnSecondary} shrink-0 !min-h-10 px-4 text-sm`} onClick={() => applyFresh(freshPool(pool))}>
+                <button type="button" className={`${btnSecondary} shrink-0 !min-h-11 px-4 text-sm`} onClick={() => applyFresh(freshPool(pool))}>
                   <RotateCcw size={15} aria-hidden />
                   Reset pool
                 </button>
