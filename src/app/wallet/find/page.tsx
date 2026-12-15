@@ -18,6 +18,7 @@ import { Spinner } from "@/components/spinner";
 import { useWallet } from "@/lib/wallet-context";
 import { friendlyError } from "@/lib/friendly-errors";
 import { formatQty, formatSol, formatUsd, useHideBalances } from "@/lib/privacy";
+import { SolUsd } from "@/components/sol-balance";
 
 function short(pk: string) {
   return `${pk.slice(0, 4)}…${pk.slice(-4)}`;
@@ -182,6 +183,9 @@ export default function WalletFindPage() {
                 <div className="rounded-xl bg-black/5 dark:bg-white/5 px-3 py-2">
                   <p className="text-[11px] text-gray-500">SOL</p>
                   <p className="font-mono font-semibold tabular-nums">{formatQty(hideBalances, last.sol, 6)}</p>
+                  <p className="text-[11px] text-gray-500 tabular-nums">
+                    <SolUsd sol={last.sol} hide={hideBalances} prefix={false} />
+                  </p>
                 </div>
                 <div className="rounded-xl bg-black/5 dark:bg-white/5 px-3 py-2">
                   <p className="text-[11px] text-gray-500">USDC</p>
@@ -256,8 +260,16 @@ export default function WalletFindPage() {
                           {bal
                             ? hideBalances
                               ? "•••• SOL · $•••• USDC"
-                              : `${bal.sol.toFixed(4)} SOL · $${bal.usdc.toFixed(2)} USDC`
+                              : `${bal.sol.toFixed(4)} SOL`
                             : "—"}
+                          {bal && (
+                            <>
+                              <SolUsd sol={bal.sol} hide={hideBalances} />
+                              {hideBalances
+                                ? " · $•••• USDC"
+                                : ` · $${bal.usdc.toFixed(2)} USDC`}
+                            </>
+                          )}
                         </p>
                       </div>
                     </div>

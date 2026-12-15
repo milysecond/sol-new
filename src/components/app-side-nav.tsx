@@ -13,6 +13,7 @@ import {
 } from "@/lib/nav-catalog";
 import { useWallet } from "@/lib/wallet-context";
 import { formatSol, useHideBalances } from "@/lib/privacy";
+import { SolBalance } from "@/components/sol-balance";
 import { SocialLinks } from "@/components/social-links";
 import { ThemeToggle } from "@/components/theme-toggle";
 
@@ -192,7 +193,13 @@ export function AppSideNav({
                   {shortPk || "Connect wallet"}
                 </p>
                 <p className="text-xs text-gray-500 dark:text-white/45 font-mono">
-                  {bal != null ? bal : publicKey ? "…" : "sol.new"}
+                  {bal != null ? (
+                    <SolBalance sol={balance} solText={bal} hide={hideBalances} />
+                  ) : publicKey ? (
+                    "…"
+                  ) : (
+                    "sol.new"
+                  )}
                 </p>
               </div>
             </Link>

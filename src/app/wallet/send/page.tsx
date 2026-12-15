@@ -41,6 +41,7 @@ import {
 } from "@/lib/wallet-tokens";
 import { SHEET_BACKDROP, SHEET_BODY, SHEET_PANEL } from "@/lib/sheet";
 import { AmountUsdHint, TokenMetaRow } from "@/components/token-meta";
+import { SolUsd } from "@/components/sol-balance";
 
 type Tab = "transfer" | "nft";
 
@@ -572,7 +573,10 @@ export default function SendPage() {
                         {hideBalances
                           ? "••••"
                           : formatTokenUi(t.uiAmount, t.decimals)}
-                        {!hideBalances && t.valueUsd != null && (
+                        {!hideBalances && t.isNativeSol && (
+                          <SolUsd sol={t.uiAmount} prefix={false} className="block text-[10px] text-gray-400" />
+                        )}
+                        {!hideBalances && !t.isNativeSol && t.valueUsd != null && (
                           <span className="block text-[10px] text-gray-400">
                             {t.valueUsd >= 0.01
                               ? `$${t.valueUsd.toFixed(2)}`

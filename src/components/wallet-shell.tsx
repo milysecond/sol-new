@@ -23,6 +23,7 @@ import { ConnectGate } from "@/components/connect-gate";
 import { Spinner } from "@/components/spinner";
 import { FaucetFooter } from "@/components/faucet-footer";
 import { formatSol, useHideBalances } from "@/lib/privacy";
+import { SolBalance } from "@/components/sol-balance";
 import { addressPath, EXPLORER_LABEL } from "@/lib/explorer";
 import { copyAddress as writeAddress } from "@/lib/copy-text";
 
@@ -86,7 +87,7 @@ export function WalletShell({ children }: { children: React.ReactNode }) {
                 <div className="min-w-0">
                   {balLabel !== null ? (
                     <p className="text-fuchsia-500 dark:text-fuchsia-400 font-mono font-bold text-base sm:text-lg leading-tight">
-                      {balLabel}
+                      <SolBalance sol={balance} solText={balLabel} hide={hideBalances} />
                     </p>
                   ) : (
                     <p className="text-fuchsia-500 dark:text-fuchsia-400 font-mono font-bold text-base sm:text-lg leading-tight flex items-center gap-2">

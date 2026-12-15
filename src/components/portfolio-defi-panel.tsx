@@ -13,6 +13,7 @@ import Link from "next/link";
 import { useHideBalances } from "@/lib/privacy";
 import { useWallet } from "@/lib/wallet-context";
 import { TokenIcon } from "@/components/token-meta";
+import { formatSolUsd, useSolPrice } from "@/lib/sol-price";
 
 export type PortfolioApi = {
   ok?: boolean;
@@ -151,6 +152,7 @@ export function PortfolioDefiPanel({
   const [data, setData] = useState<PortfolioApi | null>(null);
   const [loading, setLoading] = useState(true);
   const [hideBalances] = useHideBalances();
+  const solPrice = useSolPrice();
 
   const fmtUsd = (n: number | null | undefined) => {
     if (hideBalances) return "$••••";
@@ -297,7 +299,13 @@ export function PortfolioDefiPanel({
         <Card
           label="SOL"
           value={data ? `${fmtAmt(data.sol)} SOL` : loading ? "…" : "—"}
-          sub="Native"
+          sub={
+            data
+              ? hideBalances
+                ? "$••••"
+                : formatSolUsd(data.sol, solPrice)
+              : "Native"
+          }
         />
         <Card
           label="USDC"
@@ -379,7 +387,9 @@ export function PortfolioDefiPanel({
                         {fmtAmt(data.sol)}
                       </p>
                     </div>
-                    <p className="text-sm font-semibold tabular-nums text-gray-400">—</p>
+                    <p className="text-sm font-semibold tabular-nums text-gray-400">
+                      {hideBalances ? "$••••" : formatSolUsd(data.sol, solPrice)}
+                    </p>
                   </div>
                 )}
                 {tokens.map((t) => {

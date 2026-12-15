@@ -41,6 +41,7 @@ import {
 } from "@/lib/wallet-tokens";
 import { SHEET_BACKDROP, SHEET_BODY, SHEET_PANEL } from "@/lib/sheet";
 import { AmountUsdHint, TokenMetaRow } from "@/components/token-meta";
+import { SolUsd } from "@/components/sol-balance";
 
 type Status = "idle" | "auth" | "sending" | "confirming" | "done" | "error";
 
@@ -917,6 +918,9 @@ export default function GiftPage() {
                         )}{" "}
                         {selected.symbol}
                       </span>
+                      {selected.isNativeSol && (
+                        <SolUsd sol={balance ?? selected.uiAmount} />
+                      )}
                       {selected.isNativeSol
                         ? " · Max keeps a small fee reserve"
                         : ""}
@@ -1111,7 +1115,10 @@ export default function GiftPage() {
                     right={
                       <span className="font-mono text-xs tabular-nums text-right shrink-0">
                         {formatTokenUi(t.uiAmount, t.decimals)}
-                        {t.valueUsd != null && t.valueUsd >= 0.01 && (
+                        {t.isNativeSol && (
+                          <SolUsd sol={t.uiAmount} prefix={false} className="block text-[10px] text-gray-400" />
+                        )}
+                        {!t.isNativeSol && t.valueUsd != null && t.valueUsd >= 0.01 && (
                           <span className="block text-[10px] text-gray-400">
                             ${t.valueUsd.toFixed(2)}
                           </span>

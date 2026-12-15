@@ -35,6 +35,7 @@ import {
   type FeeTierBps,
   type QuoteSymbol,
 } from "@/lib/pool/damm";
+import { SolUsd } from "@/components/sol-balance";
 
 type Info = {
   ok: true;
@@ -517,6 +518,7 @@ export default function PoolPage() {
                   {publicKey && (
                     <p className="text-xs text-gray-500 mt-1.5">
                       Balance: {quote === "SOL" ? formatRaw(solLamports, 9) : info.usdcBalance} {quote}
+                      {quote === "SOL" && <SolUsd sol={Number(solLamports) / 1e9} />}
                     </p>
                   )}
                 </div>
