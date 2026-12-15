@@ -17,6 +17,7 @@ import { useNetwork } from "@/lib/network";
 import { getPasskeyKeypair } from "@/lib/passkey-wallet";
 import { friendlyError } from "@/lib/friendly-errors";
 import { DEFAULT_LST, SANCTUM_LSTS, WSOL_MINT, type LstOption } from "@/lib/lsts";
+import { SolUsd } from "@/components/sol-balance";
 
 type Direction = "stake" | "unstake";
 
@@ -350,6 +351,7 @@ export default function LstPage() {
                   {direction === "stake" && (
                     <p className="text-[11px] text-gray-400 mt-1">
                       Balance: {(balance ?? 0).toFixed(4)} SOL
+                      <SolUsd sol={balance ?? 0} />
                     </p>
                   )}
                 </div>

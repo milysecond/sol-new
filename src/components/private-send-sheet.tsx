@@ -13,6 +13,7 @@ import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey, VersionedTransaction 
 import type { EncryptionService } from "privacycash/utils";
 import { Buffer } from "buffer";
 import nodeProcess from "process";
+import { SolUsd } from "@/components/sol-balance";
 
 // The ZK stack (snarkjs, hasher wasm) expects Node globals in the browser.
 // Next 16 builds with Turbopack, which ignores webpack ProvidePlugin config,
@@ -221,6 +222,7 @@ export function PrivateSendSheet() {
             Private balance:{" "}
             <span className="font-semibold text-gray-900 dark:text-white tabular-nums">
               {balance === null ? "…" : `${balance.toFixed(4)} SOL`}
+              {balance !== null && <SolUsd sol={balance} />}
             </span>
           </p>
         </div>

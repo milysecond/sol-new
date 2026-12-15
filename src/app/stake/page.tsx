@@ -27,6 +27,7 @@ import {
   STAKE_RENT_LAMPORTS,
   STAKE_VALIDATORS,
 } from "@/lib/stake-validators";
+import { SolUsd } from "@/components/sol-balance";
 
 type StakeRow = {
   pubkey: string;
@@ -385,7 +386,8 @@ export default function StakePage() {
                     </button>
                   </div>
                   <p className="text-[11px] text-gray-400 mt-1">
-                    Balance: {balShown.toFixed(4)} SOL · min {MIN_STAKE_SOL} SOL
+                    Balance: {balShown.toFixed(4)} SOL
+                    <SolUsd sol={balShown} /> · min {MIN_STAKE_SOL} SOL
                     (network) · +{(rentLamports / LAMPORTS_PER_SOL).toFixed(4)} rent
                   </p>
                   {balShown < MIN_STAKE_SOL + rentLamports / LAMPORTS_PER_SOL && (
