@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { mainnetRpcCall } from "@/lib/rpc-server";
+import { CURVE_LAUNCH_SOL } from "@/lib/curve-launch";
 
 const SOL_MINT = "So11111111111111111111111111111111111111112";
 const JUP = `https://lite-api.jup.ag/price/v3?ids=${SOL_MINT}`;
@@ -6,7 +8,7 @@ const JUP = `https://lite-api.jup.ag/price/v3?ids=${SOL_MINT}`;
 const LAMPORT = 1 / 1_000_000_000;
 
 const ACTIONS = [
-  { id: "token_launch",     label: "Token launch (Meteora DBC)", sol: 0.03,    note: "real on-chain rent only — no platform fee" },
+  { id: "token_launch",     label: "Token launch — Curve (Meteora DBC)", sol: CURVE_LAUNCH_SOL, note: "creator pays; simulated ≈ 0.0154 SOL rent (pool, vaults, mint, metadata) + fees — no platform fee" },
   { id: "nft_standard",     label: "NFT — Standard",             sol: 0.02,    note: "rent ≈ 0.015 + platform 0.005" },
   { id: "nft_compressed",   label: "NFT — Compressed",           sol: 0.001,   note: "platform fee only; Helius covers mint" },
   { id: "multisig_create",  label: "Multisig create (Squads)",   sol: 0.05,    note: "rent ≈ 0.04 + platform 0.01" },
@@ -15,6 +17,34 @@ const ACTIONS = [
   { id: "image_upload",     label: "Image upload",               sol: 0,       note: "Vercel Blob — free, $0 onchain" },
   { id: "wallet_bootstrap", label: "Wallet bootstrap",           sol: 0,       note: "passkey + DB only" },
 ];
+
+/** Account sizes for a flat /create token: SPL mint, Metaplex metadata (max), owner ATA. */
+const FLAT_SIZES = { mint: 82, metadata: 679, ata: 165 } as const;
+/** Last-known mainnet rent (lamports) for those sizes, used if the RPC is unavailable. */
+const FLAT_RENT_FALLBACK = { mint: 540_750, metadata: 2_078_025, ata: 754_475 } as const;
+
+async function flatTokenRow() {
+  let rent: Record<keyof typeof FLAT_SIZES, number> = { ...FLAT_RENT_FALLBACK };
+  let live = false;
+  try {
+    const vals = await Promise.all(
+      (Object.keys(FLAT_SIZES) as (keyof typeof FLAT_SIZES)[]).map((k) =>
+        mainnetRpcCall<number>("getMinimumBalanceForRentExemption", [FLAT_SIZES[k]], { timeoutMs: 5_000 }),
+      ),
+    );
+    if (vals.every((v) => typeof v === "number" && v > 0)) {
+      rent = { mint: vals[0]!, metadata: vals[1]!, ata: vals[2]! };
+      live = true;
+    }
+  } catch {}
+  const lamports = rent.mint + rent.metadata + rent.ata + 2 * 5000;
+  return {
+    id: "flat_token_create",
+    label: "Flat token create (/create)",
+    sol: +(lamports * LAMPORT).toFixed(6),
+    note: `rent for mint ${FLAT_SIZES.mint}B + metadata ${FLAT_SIZES.metadata}B + ATA ${FLAT_SIZES.ata}B + 2 signatures${live ? "" : " (cached rent)"} — sol.new pays it; LP is extra on /pool`,
+  };
+}
 
 export async function GET() {
   let solUsd: number | null = null;
@@ -31,7 +61,8 @@ export async function GET() {
     }
   } catch {}
 
-  const actions = ACTIONS.map((a) => ({
+  const flat = await flatTokenRow();
+  const actions = [flat, ...ACTIONS].map((a) => ({
     ...a,
     usd: solUsd != null ? +(a.sol * solUsd).toFixed(6) : null,
   }));

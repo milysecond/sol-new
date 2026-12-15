@@ -1,7 +1,7 @@
 "use client";
 import { AddressInput } from "@/components/address-input";
 import { cleanSolanaAddress } from "@/lib/solana-address";
-import { Coins, Rocket, Info, X, ArrowLeft, Users, Vote, Dog, Sparkles } from "lucide-react";
+import { Coins, Rocket, Info, X, ArrowLeft, Users, Vote, Dog, Sparkles, TrendingUp } from "lucide-react";
 import { AnimatedIcon } from "@/components/animated-icon";
 import { PageTransition } from "@/components/page-transition";
 
@@ -20,10 +20,7 @@ import { DynamicBondingCurveClient } from "@meteora-ag/dynamic-bonding-curve-sdk
 import { analytics } from "@/lib/analytics";
 import { friendlyError } from "@/lib/friendly-errors";
 
-const DBC_PARTNER_CONFIG_MAINNET = new PublicKey("8G4yr6Q7wHvpRBGj1u9ZisY9Q95HNAxBQknaqUNanpvA");
-const DBC_PARTNER_CONFIG_DEVNET = new PublicKey("QfakkckSG6L7hkuxiDQRWF7AW26MmrxBqgvMMmMzc3H");
-const dbcPartnerConfig = (network: string) =>
-  network === "devnet" ? DBC_PARTNER_CONFIG_DEVNET : DBC_PARTNER_CONFIG_MAINNET;
+import { dbcPartnerConfig } from "@/lib/curve-launch";
 
 type Style = "pick" | "meteora" | "orynth" | "genesis" | "pump" | "bags" | "metadao" | "bonkfun";
 
@@ -528,6 +525,18 @@ function StylePicker({ onSelect }: { onSelect: (s: Exclude<Style, "pick">) => vo
             <span className="block text-xs text-gray-500 dark:text-white/40 mt-0.5">Name, ticker, logo, supply, socials. No LP.</span>
           </span>
           <span className="text-xs font-mono text-orange-500">Free</span>
+        </Link>
+
+        <Link
+          href="/curve"
+          className="flex items-center gap-3 p-4 rounded-2xl border border-orange-400/30 bg-orange-500/5 hover:border-orange-400/60 transition"
+        >
+          <TrendingUp size={22} className="text-orange-500 shrink-0" />
+          <span className="flex-1 min-w-0">
+            <span className="block font-bold text-gray-900 dark:text-white">Launch on a bonding curve</span>
+            <span className="block text-xs text-gray-500 dark:text-white/40 mt-0.5">Tradable instantly. Graduates at ~69 SOL.</span>
+          </span>
+          <span className="text-xs font-mono text-orange-500">~0.016 SOL</span>
         </Link>
 
         <TopTokensBrowse />

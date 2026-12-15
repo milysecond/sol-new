@@ -141,6 +141,16 @@ export const NAV_ITEMS: NavItem[] = [
     home: false,
   },
   {
+    href: "/curve",
+    label: "Curve launch",
+    title: "Curve launch",
+    desc: "Tradable instantly on a bonding curve",
+    icon: TrendingUp,
+    color: "text-orange-500 dark:text-orange-400",
+    category: "create",
+    home: false,
+  },
+  {
     href: "/manage",
     label: "Manage token",
     title: "Manage token",

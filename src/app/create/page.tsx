@@ -27,6 +27,8 @@ import {
   rawSupply,
 } from "@/lib/create-token/token";
 import { btnPrimary, btnSecondary, btnUtility } from "@/lib/ui-buttons";
+import { IMAGE_TYPES, uploadTokenImage } from "@/lib/create-token/image";
+import { LaunchTypeChoice } from "@/components/launch-type-choice";
 
 /** "1,000,000,000" → "1B", "2,500,000" → "2.5M" (display only). */
 function shortSupply(s: string): string {
@@ -45,8 +47,6 @@ function shortSupply(s: string): string {
 
 /** Address with its vanity tag highlighted (prefix at the start or suffix at the end). */
 
-const IMAGE_MAX_BYTES = 96 * 1024;
-const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
 type Status = "idle" | "uploading" | "auth" | "building" | "signing" | "sending" | "confirming" | "done" | "error";
 
@@ -67,31 +67,6 @@ type Done = { mint: string; signature: string; metadataUri: string; owner: strin
 const input =
   "w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-4 py-3 text-[16px] sm:text-sm text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:border-orange-400/60 focus:ring-1 focus:ring-orange-400/30 transition disabled:opacity-50";
 const label = "block text-xs font-semibold text-gray-600 dark:text-white/60 mb-1.5";
-
-/** Downscale stills that are over the storage limit (GIFs keep animation, so must already fit). */
-async function fitImage(file: File): Promise<File> {
-  if (file.size <= IMAGE_MAX_BYTES) return file;
-  if (file.type === "image/gif") throw new Error("GIFs must be under 96 KB. Try a smaller GIF or a PNG/JPG.");
-  const bmp = await createImageBitmap(file);
-  for (const [side, q] of [
-    [512, 0.85],
-    [512, 0.7],
-    [384, 0.7],
-    [256, 0.7],
-  ] as const) {
-    const scale = Math.min(1, side / Math.max(bmp.width, bmp.height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(bmp.width * scale));
-    canvas.height = Math.max(1, Math.round(bmp.height * scale));
-    canvas.getContext("2d")!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/webp", q));
-    const out = blob && blob.type === "image/webp" ? blob : await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/jpeg", q));
-    if (out && out.size <= IMAGE_MAX_BYTES) {
-      return new File([out], file.name.replace(/\.\w+$/, out.type === "image/webp" ? ".webp" : ".jpg"), { type: out.type });
-    }
-  }
-  throw new Error("Image is too large. Try a smaller one.");
-}
 
 function Toggle({
   checked,
@@ -259,12 +234,7 @@ export default function CreateTokenPage() {
       }
 
       setStatus("uploading");
-      const fitted = await fitImage(imageFile);
-      const form = new FormData();
-      form.append("image", fitted);
-      const up = await fetch("/api/create/upload", { method: "POST", body: form });
-      const upJson = (await up.json().catch(() => ({}))) as { url?: string; contentType?: string; error?: string };
-      if (!up.ok || !upJson.url) throw new Error(upJson.error || "Image upload failed");
+      const upJson = await uploadTokenImage(imageFile);
 
       setStatus("building");
       const res = await fetch("/api/create/build", {
@@ -497,6 +467,8 @@ export default function CreateTokenPage() {
                 </Link>
               </p>
             </div>
+
+            <LaunchTypeChoice active="flat" />
 
             <div className="space-y-4">
             <div className="flex gap-3 items-start">
