@@ -5,9 +5,14 @@
  *
  * Validates inputs, uploads the metadata JSON to Irys, claims a pre-ground NEW…
  * vanity mint when one is available, builds create-token + create-pool in one
- * tx with the creator as fee payer, simulates it, and partial-signs with the
- * mint only. The client verifies (verifyCurveTx) and signs with the wallet.
- * Never returns mint secrets; nothing is sent from here.
+ * tx with sol.new's sponsor (dev wallet) as fee + rent payer, simulates it,
+ * and partial-signs as sponsor + mint. The creator pays 0 SOL: they only sign
+ * as pool creator (never writable). The client verifies (verifyCurveTx) and
+ * signs with the wallet. Never returns mint secrets; nothing is sent from here.
+ *
+ * Abuse limits: Turso-backed per-wallet total / per-IP day / global hour+day
+ * reservations (CURVE_LIMITS, fail closed), plus the request rate limits below,
+ * a sponsor balance floor and a simulated max-spend guard.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { Connection, Keypair, PublicKey, VersionedTransaction } from "@solana/web3.js";
@@ -15,14 +20,15 @@ import bs58 from "bs58";
 import { mainnetRpcUrl } from "@/lib/rpc-server";
 import { clientIpFrom, enforceRateLimits } from "@/lib/rate-limit";
 import { notifyEvent } from "@/lib/notify";
-import { devWalletConfigured, loadDevWallet } from "@/lib/create-token/dev-wallet";
+import { DEV_ALERT_LAMPORTS, DEV_MIN_LAMPORTS, devWalletConfigured, loadDevWallet } from "@/lib/create-token/dev-wallet";
+import { MintLimitError, attachMintTx, releaseMint, reserveMint } from "@/lib/create-token/limits";
 import { IrysBalanceError, isIrysGatewayUrl, uploadToIrys } from "@/lib/create-token/irys";
 import { DEFAULT_DECIMALS, DEFAULT_SUPPLY, buildMetadataJson, validateCreateInput } from "@/lib/create-token/token";
 import { alertOncePerHour } from "@/lib/create-token/alerts";
 import { claimGroundKey, initDb, markGroundKeyUsed } from "@/lib/db";
 import {
   CURVE_MAX_SPEND_LAMPORTS,
-  CURVE_MIN_BALANCE_LAMPORTS,
+  CURVE_SPONSOR,
   DBC_PARTNER_CONFIG_MAINNET,
   verifyCurveTx,
 } from "@/lib/curve-launch";
@@ -72,24 +78,38 @@ export async function POST(req: NextRequest) {
   if (limited) return limited;
 
   if (!devWalletConfigured()) return fail("Launching is not configured yet", 503);
+  const dev = loadDevWallet();
+  if (!dev.publicKey.equals(CURVE_SPONSOR)) return fail("Launching is not configured yet", 503);
+  if (dev.publicKey.equals(owner)) return fail("Connect a different wallet");
   const conn = new Connection(mainnetRpcUrl(), "confirmed");
 
-  let balance: number;
+  let devBalance: number;
   try {
-    balance = await conn.getBalance(owner, "confirmed");
+    devBalance = await conn.getBalance(dev.publicKey, "confirmed");
   } catch {
     return fail("Network busy — try again in a moment", 503);
   }
-  if (balance < CURVE_MIN_BALANCE_LAMPORTS) {
-    return fail(
-      `You need about ${(CURVE_MIN_BALANCE_LAMPORTS / 1e9).toFixed(2)} SOL to launch on a curve. Your balance is ${(balance / 1e9).toFixed(4)} SOL.`,
-    );
+  if (devBalance < DEV_ALERT_LAMPORTS) {
+    void alertOncePerHour("create_dev_low", "/create + /curve dev wallet low", {
+      wallet: dev.publicKey.toBase58(),
+      sol: (devBalance / 1e9).toFixed(4),
+    });
+  }
+  if (devBalance < DEV_MIN_LAMPORTS) {
+    return fail("Free curve launches are paused while we top up. Try again soon.", 503);
+  }
+
+  let reservation: string;
+  try {
+    reservation = await reserveMint({ wallet: owner.toBase58(), ip, conn, kind: "curve" });
+  } catch (e) {
+    if (e instanceof MintLimitError) return fail(e.message, e.status);
+    return fail("Free curve launches are temporarily unavailable", 503);
   }
 
   const config = DBC_PARTNER_CONFIG_MAINNET;
   let groundKey: string | null = null;
   try {
-    const dev = loadDevWallet();
     const meta = buildMetadataJson(v.value, imageType);
     let metadataUri: string;
     try {
@@ -124,25 +144,28 @@ export async function POST(req: NextRequest) {
       config,
       mint,
       creator: owner,
+      payer: dev.publicKey,
       name: v.value.name,
       symbol: v.value.symbol,
       uri: metadataUri,
     });
     // Same check the client runs before signing.
-    verifyCurveTx(tx, { user: owner, mint: mint.publicKey, pool, config });
+    verifyCurveTx(tx, { user: owner, mint: mint.publicKey, pool, config, sponsor: dev.publicKey });
 
     const sim = await conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), {
       sigVerify: false,
       replaceRecentBlockhash: false,
       commitment: "confirmed",
-      accounts: { encoding: "base64", addresses: [owner.toBase58()] },
+      accounts: { encoding: "base64", addresses: [dev.publicKey.toBase58()] },
     });
-    if (sim.value.err) throw new UserFacing("Could not prepare this launch. Check your SOL balance and try again.");
+    if (sim.value.err) throw new UserFacing("Could not prepare this launch. Check the details and try again.");
     const post = sim.value.accounts?.[0]?.lamports;
-    const spend = typeof post === "number" ? balance - post : Number.POSITIVE_INFINITY;
+    const spend = typeof post === "number" ? devBalance - post : Number.POSITIVE_INFINITY;
     if (!(spend <= CURVE_MAX_SPEND_LAMPORTS)) throw new UserFacing("Could not prepare this launch. Try again.");
 
-    tx.partialSign(mint);
+    tx.partialSign(dev, mint);
+    const signature = bs58.encode(tx.signatures[0]!.signature!);
+    await attachMintTx(reservation, mint.publicKey.toBase58(), signature, "curve");
     if (groundKey) void markGroundKeyUsed(groundKey, owner.toBase58()).catch(() => {});
 
     void notifyEvent(
@@ -156,7 +179,7 @@ export async function POST(req: NextRequest) {
           mint: mint.publicKey.toBase58(),
           pool: pool.toBase58(),
           owner: `${owner.toBase58().slice(0, 4)}…${owner.toBase58().slice(-4)}`,
-          costSol: (spend / 1e9).toFixed(5),
+          sponsorSpendSol: (spend / 1e9).toFixed(5),
         },
       },
       { req },
@@ -168,13 +191,17 @@ export async function POST(req: NextRequest) {
       mint: mint.publicKey.toBase58(),
       pool: pool.toBase58(),
       config: config.toBase58(),
+      sponsor: dev.publicKey.toBase58(),
+      signature,
       metadataUri,
       blockhash,
       lastValidBlockHeight,
-      costLamports: spend,
+      costLamports: 0,
+      sponsoredLamports: spend,
       vanity: !!groundKey,
     });
   } catch (e) {
+    await releaseMint(reservation, "curve");
     if (!(e instanceof UserFacing)) console.error("curve/build error", e instanceof Error ? e.name : "error");
     return fail(e instanceof UserFacing ? e.message : "Could not prepare this launch. Try again.", 502);
   }

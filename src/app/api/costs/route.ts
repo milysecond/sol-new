@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { mainnetRpcCall } from "@/lib/rpc-server";
-import { CURVE_LAUNCH_SOL } from "@/lib/curve-launch";
+import { CURVE_CREATOR_FEE_SHARE_PCT, CURVE_LAUNCH_SOL, CURVE_SPONSOR_COST_SOL, CURVE_TRADING_FEE_PCT } from "@/lib/curve-launch";
 
 const SOL_MINT = "So11111111111111111111111111111111111111112";
 const JUP = `https://lite-api.jup.ag/price/v3?ids=${SOL_MINT}`;
@@ -8,7 +8,7 @@ const JUP = `https://lite-api.jup.ag/price/v3?ids=${SOL_MINT}`;
 const LAMPORT = 1 / 1_000_000_000;
 
 const ACTIONS = [
-  { id: "token_launch",     label: "Token launch — Curve (Meteora DBC)", sol: CURVE_LAUNCH_SOL, note: "creator pays; simulated ≈ 0.0154 SOL rent (pool, vaults, mint, metadata) + fees — no platform fee" },
+  { id: "token_launch",     label: "Token launch — Curve (Meteora DBC)", sol: CURVE_LAUNCH_SOL, note: `free — sol.new pays ≈ ${CURVE_SPONSOR_COST_SOL} SOL rent (pool, vaults, mint, metadata) + fees; ${CURVE_TRADING_FEE_PCT}% trading fee, ${CURVE_CREATOR_FEE_SHARE_PCT}% of it to the creator` },
   { id: "nft_standard",     label: "NFT — Standard",             sol: 0.02,    note: "rent ≈ 0.015 + platform 0.005" },
   { id: "nft_compressed",   label: "NFT — Compressed",           sol: 0.001,   note: "platform fee only; Helius covers mint" },
   { id: "multisig_create",  label: "Multisig create (Squads)",   sol: 0.05,    note: "rent ≈ 0.04 + platform 0.01" },

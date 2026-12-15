@@ -536,7 +536,7 @@ function StylePicker({ onSelect }: { onSelect: (s: Exclude<Style, "pick">) => vo
             <span className="block font-bold text-gray-900 dark:text-white">Launch on a bonding curve</span>
             <span className="block text-xs text-gray-500 dark:text-white/40 mt-0.5">Tradable instantly. Graduates at ~69 SOL.</span>
           </span>
-          <span className="text-xs font-mono text-orange-500">~0.016 SOL</span>
+          <span className="text-xs font-mono text-orange-500">Free</span>
         </Link>
 
         <TopTokensBrowse />

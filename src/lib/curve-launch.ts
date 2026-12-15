@@ -5,6 +5,10 @@
  * /curve, /token and the API share one source of truth for the partner config.
  * Jupiter tags DBC tokens by this config key (`partnerConfig`), and partner
  * trading fees go to the config's fee claimer (sol.new's fee vault).
+ *
+ * Launches are sponsored: sol.new's dev wallet (devWk…) is fee payer and pays
+ * all rent; the creator only signs as pool creator and is never writable, so
+ * a launch costs the creator 0 SOL.
  */
 import { PublicKey, SystemProgram, type Transaction } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
@@ -18,20 +22,32 @@ import {
 
 /** Meteora Dynamic Bonding Curve program (same id on mainnet and devnet). */
 export const DBC_PROGRAM_ID = new PublicKey("dbcij3LWUppWqq96dh6gJWwBifmcGfLSB5D4DuSMaqN");
-/** sol.new's DBC partner configs. Fee claimer + leftover receiver: sol.new fee vault Deqi6C…btxW. */
-export const DBC_PARTNER_CONFIG_MAINNET = new PublicKey("8G4yr6Q7wHvpRBGj1u9ZisY9Q95HNAxBQknaqUNanpvA");
+/**
+ * sol.new's DBC partner configs. Fee claimer + leftover receiver: sol.new fee vault Deqi6C…btxW
+ * (Squads v4 vault 0 of multisig 5D11hk…QjrZ).
+ * v2 (Dec 2026, tx 3jwWfK…25aJ): 1% trading fee, 50% of it to the creator. Same curve, supply,
+ * 69-day creator vest and DAMM v2 migration as v1. New launches use v2 only.
+ */
+export const DBC_PARTNER_CONFIG_MAINNET = new PublicKey("7GtJJT6zAo3XP5uFLNWvGXnbMhUHizMTNbaWtavTU3FV");
+/** v1 (May 2026): 1% trading fee, 0% to creators. Reference only — existing pools; never used for new launches. */
+export const DBC_PARTNER_CONFIG_MAINNET_V1 = new PublicKey("8G4yr6Q7wHvpRBGj1u9ZisY9Q95HNAxBQknaqUNanpvA");
 export const DBC_PARTNER_CONFIG_DEVNET = new PublicKey("QfakkckSG6L7hkuxiDQRWF7AW26MmrxBqgvMMmMzc3H");
 export const dbcPartnerConfig = (network: string): PublicKey =>
   network === "devnet" ? DBC_PARTNER_CONFIG_DEVNET : DBC_PARTNER_CONFIG_MAINNET;
 
 /** Config migrationQuoteThreshold is 69.73 SOL. */
 export const CURVE_GRADUATION_SOL = 69;
-/** Simulated creator spend on mainnet (Dec 2026): ~0.0154 SOL rent + fees. Shown rounded up. */
-export const CURVE_LAUNCH_SOL = 0.016;
-/** Balance the API asks for before it builds (cost + headroom for priority fees). */
-export const CURVE_MIN_BALANCE_LAMPORTS = 20_000_000;
-/** Refuse to hand out a tx whose simulated cost to the creator exceeds this. */
+/** sol.new's sponsor (dev wallet, MINT_DEV_KEYPAIR): fee payer + rent payer for every curve launch. */
+export const CURVE_SPONSOR = new PublicKey("devWkQkd657QJzCw9HFGDEwjvU8ufV96QruYZNYKjDg");
+/** What the creator pays to launch: nothing, sol.new sponsors it. */
+export const CURVE_LAUNCH_SOL = 0;
+/** Simulated sponsor spend on mainnet (Dec 2026): ~0.0154 SOL rent + fees. Shown rounded up. */
+export const CURVE_SPONSOR_COST_SOL = 0.016;
+/** Refuse to sign a launch whose simulated cost to the sponsor exceeds this. */
 export const CURVE_MAX_SPEND_LAMPORTS = 30_000_000;
+/** Trading fee on the curve (config v2) and the creator's share of it. */
+export const CURVE_TRADING_FEE_PCT = 1;
+export const CURVE_CREATOR_FEE_SHARE_PCT = 50;
 
 /** initialize_virtual_pool_with_spl_token */
 export const DBC_INIT_SPL_POOL_DISC = "8c55d7b06636684f";
@@ -41,12 +57,21 @@ function bad(reason: string): never {
   throw new TxVerifyError(reason);
 }
 
-export type CurveExpect = { user: string | PublicKey; mint: string | PublicKey; pool: string | PublicKey; config?: string | PublicKey };
+export type CurveExpect = {
+  user: string | PublicKey;
+  mint: string | PublicKey;
+  pool: string | PublicKey;
+  config?: string | PublicKey;
+  /** Fee + rent payer. Defaults to sol.new's sponsor. */
+  sponsor?: string | PublicKey;
+};
 
 /**
  * Check a server-built curve launch before the user signs it: only compute
- * budget + one DBC pool init, user pays and is creator, our partner config,
- * the mint/pool the server reported, SOL as quote, and no other signers.
+ * budget + one DBC pool init, sol.new's sponsor pays (fee + rent), the user is
+ * creator and never writable (so the launch can't cost them anything), our
+ * current partner config, the mint/pool the server reported, SOL as quote,
+ * and no signers besides sponsor, user and mint.
  */
 export function verifyCurveTx(tx: Transaction, expect: CurveExpect): void {
   const pk = (k: string | PublicKey) => (typeof k === "string" ? new PublicKey(k) : k);
@@ -54,7 +79,9 @@ export function verifyCurveTx(tx: Transaction, expect: CurveExpect): void {
   const mint = pk(expect.mint);
   const pool = pk(expect.pool);
   const config = pk(expect.config ?? DBC_PARTNER_CONFIG_MAINNET);
-  if (!tx.feePayer || !tx.feePayer.equals(user)) bad("the fee payer is not your wallet.");
+  const sponsor = pk(expect.sponsor ?? CURVE_SPONSOR);
+  if (sponsor.equals(user)) bad("the sponsor and your wallet are the same.");
+  if (!tx.feePayer || !tx.feePayer.equals(sponsor)) bad("the fee payer is not sol.new's sponsor.");
 
   let init = 0;
   let cuLimit: number | null = null;
@@ -78,7 +105,8 @@ export function verifyCurveTx(tx: Transaction, expect: CurveExpect): void {
     // mint_metadata, metadata_program, payer, token_quote_program, token_program, system, event_authority, program
     if (k.length < 16) bad("it has a malformed curve instruction.");
     if (!k[0]!.equals(config)) bad("it uses a different launch config than sol.new's.");
-    if (!k[2]!.equals(user) || !k[10]!.equals(user)) bad("the curve would not be created and paid for by your wallet.");
+    if (!k[2]!.equals(user)) bad("the curve would not be created by your wallet.");
+    if (!k[10]!.equals(sponsor)) bad("the curve would not be paid for by sol.new.");
     if (!k[3]!.equals(mint)) bad("it creates a different token than the one prepared.");
     if (!k[4]!.equals(WSOL_MINT_ADDRESS)) bad("the curve is not priced in SOL.");
     if (!k[5]!.equals(pool)) bad("the pool address does not match.");
@@ -95,7 +123,14 @@ export function verifyCurveTx(tx: Transaction, expect: CurveExpect): void {
 
   const msg = tx.compileMessage();
   const signers = msg.accountKeys.slice(0, msg.header.numRequiredSignatures);
-  if (signers.length !== 2 || !signers.some((s) => s.equals(user)) || !signers.some((s) => s.equals(mint))) {
-    bad("it needs signatures from accounts other than your wallet and the new token.");
+  if (
+    signers.length !== 3 ||
+    !signers[0]!.equals(sponsor) ||
+    !signers.some((s) => s.equals(user)) ||
+    !signers.some((s) => s.equals(mint))
+  ) {
+    bad("it needs signatures from accounts other than sol.new, your wallet and the new token.");
   }
+  const userIdx = msg.accountKeys.findIndex((a) => a.equals(user));
+  if (userIdx < 0 || msg.isAccountWritable(userIdx)) bad("it could spend from your wallet.");
 }
