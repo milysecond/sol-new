@@ -13,6 +13,7 @@ import {
 import { DynamicBondingCurveClient } from "@meteora-ag/dynamic-bonding-curve-sdk";
 import * as multisig from "@sqds/multisig";
 import BN from "bn.js";
+import { mainnetRpcEndpoints } from "@/lib/rpc-server";
 import {
   ATA_PROGRAM,
   CLAIM_CONFIGS,
@@ -46,7 +47,15 @@ const PUBLIC_MAINNET = "https://api.mainnet-beta.solana.com";
  * Endpoint URLs are never returned to clients or logged.
  */
 export function claimRpcEndpoints(): string[] {
-  const list = [process.env.CLAIM_RPC_URL?.trim() || "", PUBLIC_MAINNET, process.env.MAINNET_RPC?.trim() || ""];
+  // api.mainnet-beta first, then the app's existing server RPC pool (paid endpoints,
+  // MAINNET_RPC override). Cloudflare egress gets 403 from api.mainnet-beta.
+  let pool: string[] = [];
+  try {
+    pool = mainnetRpcEndpoints();
+  } catch {
+    pool = [];
+  }
+  const list = [process.env.CLAIM_RPC_URL?.trim() || "", PUBLIC_MAINNET, ...pool];
   return [...new Set(list.filter((u) => /^https:\/\//.test(u)))];
 }
 
