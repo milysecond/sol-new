@@ -10,7 +10,7 @@ import { PageTransition } from "@/components/page-transition";
 import { Spinner } from "@/components/spinner";
 import { useWallet } from "@/lib/wallet-context";
 import { useNetwork } from "@/lib/network";
-import { useImagePaste } from "@/lib/use-image-paste";
+import { ImageDropZone } from "@/components/image-drop";
 import { getPasskeyKeypair } from "@/lib/passkey-wallet";
 import { uploadImage } from "@/lib/api";
 import { ed25519 } from "@noble/curves/ed25519";
@@ -240,7 +240,6 @@ export default function ManageTokenPage() {
     setImageFile(file);
     setImagePreview(URL.createObjectURL(file));
   }, []);
-  useImagePaste(acceptImage);
 
   const cap = token ? capabilitiesFor(token, publicKey) : null;
   const anyCap = !!cap && Object.values(cap).some(Boolean);
@@ -557,6 +556,7 @@ export default function ManageTokenPage() {
                         : "Uploads new metadata and logo to Irys, then updates the on-chain URI with one sponsored transaction."}
                     </p>
                     <div className="flex gap-3 items-start">
+                      <ImageDropZone onImage={acceptImage} enabled={!busy}>
                       <button
                         type="button"
                         onClick={() => fileRef.current?.click()}
@@ -572,6 +572,7 @@ export default function ManageTokenPage() {
                         )}
                         <span className="absolute bottom-0 inset-x-0 bg-black/55 text-white text-[10px] py-0.5">Change</span>
                       </button>
+                      </ImageDropZone>
                       <input
                         ref={fileRef}
                         type="file"

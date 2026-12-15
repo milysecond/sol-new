@@ -10,7 +10,7 @@ import { uploadImage, uploadMetadata } from "@/lib/api";
 import { getPasskeyKeypair } from "@/lib/passkey-wallet";
 import { useWallet } from "@/lib/wallet-context";
 import { useNetwork } from "@/lib/network";
-import { useImagePaste } from "@/lib/use-image-paste";
+import { ImageDropZone } from "@/components/image-drop";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { Image, Paperclip, Zap, Coins, Check, ExternalLink, ArrowRight } from "lucide-react";
 import { friendlyError } from "@/lib/friendly-errors";
@@ -75,7 +75,6 @@ export default function NftPage() {
     const file = e.target.files?.[0];
     if (file) acceptImage(file);
   };
-  useImagePaste(acceptImage);
 
   const handleMint = async () => {
     if (!name || !imageFile || !walletPk) return;
@@ -366,6 +365,7 @@ export default function NftPage() {
                   className="w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-4 py-3.5 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:border-green-400/50 focus:ring-1 focus:ring-green-400/25 transition resize-none"
                 />
 
+                <ImageDropZone onImage={acceptImage}>
                 <label
                   htmlFor="nft-image-upload"
                   className="flex items-center justify-center w-full bg-black/5 dark:bg-white/5 border border-dashed border-black/10 dark:border-white/10 rounded-xl px-4 py-4 cursor-pointer hover:border-black/20 dark:hover:border-white/20 transition overflow-hidden"
@@ -377,10 +377,11 @@ export default function NftPage() {
                     </div>
                   ) : (
                     <span className="text-gray-400 dark:text-white/30 text-sm">
-                      <Paperclip size={14} className="inline mr-1" /> Tap to upload or paste an image
+                      <Paperclip size={14} className="inline mr-1" /> Tap, drop or paste an image
                     </span>
                   )}
                 </label>
+                </ImageDropZone>
                 <input id="nft-image-upload" ref={fileRef} type="file" accept="image/png,image/jpeg" onChange={handleFile} className="sr-only" />
 
                 {/* Mint type toggle */}

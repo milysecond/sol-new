@@ -21,6 +21,7 @@
     "test:back-nav": "node scripts/test-back-nav.mjs",
     "test:sol-price": "node scripts/test-sol-price.mjs",
     "test:address": "node scripts/test-address.mjs",
+    "test:image-drop": "node scripts/test-image-drop.mjs",
     "test:pass2": "node scripts/test-pass2.mjs",
     "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
     "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { ImageDropZone } from "@/components/image-drop";
 import {
   Award,
   Check,
@@ -409,6 +410,7 @@ export default function PoapPage() {
                   </label>
                   <label className="block space-y-1">
                     <span className="text-xs text-gray-500">Art (optional)</span>
+                    <ImageDropZone onImage={acceptImageFile}>
                     <div
                       role="button"
                       tabIndex={0}
@@ -494,6 +496,7 @@ export default function PoapPage() {
                         />
                       )}
                     </div>
+                    </ImageDropZone>
                     {imagePreview && (
                       <button
                         type="button"

@@ -10,6 +10,7 @@ import { getPasskeyKeypair } from "@/lib/passkey-wallet";
 import { uploadImage } from "@/lib/api";
 import { normalizeUsername, usernameError, displayUsername } from "@/lib/username";
 import { Check, X } from "lucide-react";
+import { ImageDropZone } from "@/components/image-drop";
 
 function EditInner() {
   const { publicKey } = useWallet();
@@ -24,6 +25,16 @@ function EditInner() {
   const [savedUsername, setSavedUsername] = useState<string | null>(null);
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
+  const acceptAvatar = useCallback((f: File) => {
+    if (!/^image\/(png|jpeg|gif|webp)$/.test(f.type)) {
+      setError("Use a PNG, JPG, GIF or WebP image");
+      return;
+    }
+    setError(null);
+    setAvatarFile(f);
+    setAvatarPreview(URL.createObjectURL(f));
+  }, []);
+
   const [saving, setSaving] = useState(false);
   const [savingUser, setSavingUser] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -184,6 +195,7 @@ function EditInner() {
     <div className="mx-auto w-full max-w-md px-4 sm:px-6 py-5 sm:py-8 space-y-4">
       <h1 className="text-xl font-bold">Edit profile</h1>
 
+      <ImageDropZone onImage={acceptAvatar} enabled={!saving}>
       <label className="flex items-center gap-4 cursor-pointer group">
         <div className="w-16 h-16 rounded-full bg-purple-500/10 overflow-hidden">
           {avatarPreview ? (
@@ -200,13 +212,12 @@ function EditInner() {
           className="sr-only"
           onChange={(e) => {
             const f = e.target.files?.[0];
-            if (f) {
-              setAvatarFile(f);
-              setAvatarPreview(URL.createObjectURL(f));
-            }
+            if (f) acceptAvatar(f);
+            e.target.value = "";
           }}
         />
       </label>
+      </ImageDropZone>
 
       {/* Username */}
       <div className="space-y-1.5">
