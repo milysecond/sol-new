@@ -117,6 +117,7 @@
 | Directory | `/dir` | Everything + external Solana links. |
 | Features | `/features` | This overview as a page. |
 | Docs | `/docs` | Costs, storage, APIs. |
+| Pool playground | `/amm-demo` | How x × y = k sets a price. Pretend money. |
 | Changelog | `/changelog` | Product history. |
 | Privacy / Terms | `/privacy` `/terms` | Legal. |
 
