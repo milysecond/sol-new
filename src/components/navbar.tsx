@@ -43,6 +43,7 @@ import { Spinner } from "@/components/spinner";
 import { PageBack } from "@/components/page-back";
 import { useDefaultToken } from "@/lib/currency-pref";
 import { formatSol, useHideBalances } from "@/lib/privacy";
+import { SolBalance, SolUsd } from "@/components/sol-balance";
 import type { LucideIcon } from "lucide-react";
 
 /** Desktop top nav — short, high-traffic only. */
@@ -351,6 +352,7 @@ export function Navbar() {
                         <>
                           {balance.toFixed(balance < 1 ? 3 : 2)}
                           <span className="hidden sm:inline"> SOL</span>
+                          <SolUsd sol={balance} className="text-[10px] sm:text-xs" />
                         </>
                       )}
                     </span>
@@ -390,7 +392,7 @@ export function Navbar() {
                         <p className="text-[10px] text-gray-400 mt-1">Wallet name = address</p>
                         {balance !== null ? (
                           <p className="text-sm font-mono text-purple-600 dark:text-purple-400 mt-2">
-                            {formatSol(hideBalances, balance, 4)}
+                            <SolBalance sol={balance} solText={formatSol(hideBalances, balance, 4)} hide={hideBalances} />
                           </p>
                         ) : (
                           <p className="text-sm font-mono text-purple-500 mt-2 flex items-center gap-1.5">

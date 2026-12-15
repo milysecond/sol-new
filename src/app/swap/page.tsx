@@ -19,6 +19,7 @@ import { getPasskeyKeypair, signVersionedWithKeypairAndSend } from "@/lib/passke
 import { friendlyError } from "@/lib/friendly-errors";
 import { SOL_MINT, USDC_MINT } from "@/lib/jup-ultra";
 import { SHEET_BACKDROP, SHEET_BODY, SHEET_PANEL } from "@/lib/sheet";
+import { SolUsd } from "@/components/sol-balance";
 
 type TokenOpt = {
   mint: string;
@@ -507,6 +508,7 @@ export default function SwapPage() {
                       onClick={() => setPct(1)}
                     >
                       Bal {fmtUi(maxFrom)} {from.symbol}
+                      {from.symbol === "SOL" && <SolUsd sol={maxFrom} />}
                     </button>
                   </div>
                   <div className="flex items-center gap-2">

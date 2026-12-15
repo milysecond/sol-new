@@ -44,6 +44,7 @@ import {
 import { friendlyError } from "@/lib/friendly-errors";
 import { toast } from "@/lib/toast";
 import { playSfx } from "@/lib/sfx";
+import { SolUsd } from "@/components/sol-balance";
 
 const TOKENS = ["SOL", "USDC"] as const;
 const MEMO_PROGRAM = new PublicKey("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
@@ -499,6 +500,7 @@ export default function PayPage() {
                       {assetLabel === "USDC"
                         ? `${(usdcBalance ?? 0).toFixed(2)} USDC`
                         : `${(balance ?? 0).toFixed(4)} SOL`}
+                      {assetLabel !== "USDC" && <SolUsd sol={balance ?? 0} />}
                     </p>
 
                     {error && (
