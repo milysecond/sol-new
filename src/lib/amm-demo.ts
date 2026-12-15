@@ -175,6 +175,11 @@ export function pct(n: number): string {
   return (n >= 0 ? "+" : "") + n.toLocaleString("en-AU", { maximumFractionDigits: 2, minimumFractionDigits: 2 }) + "%";
 }
 
+/** One sentence after a buy, using the trade's own numbers. */
+export function whatHappened(t: { out: number; before: number; after: number; qu: number; move: number }): string {
+  return `You took ${fmt(t.out)} tokens out of the jar, so each one left costs more: ${usd(t.before * t.qu)} became ${usd(t.after * t.qu)} (${pct(t.move)}).`;
+}
+
 export function validateSetup(p: Pool): { errors: string[]; bad: Field[] } {
   const errors: string[] = [];
   const bad: Field[] = [];
@@ -393,7 +398,7 @@ export function project(pool: Pool, maxSideUsd: number): Projection {
   };
 }
 
-export const CURVE = { W: 360, H: 270, L: 44, R: 14, T: 14, B: 40 };
+export const CURVE = { W: 360, H: 270, L: 64, R: 14, T: 14, B: 40 };
 
 export type CurveModel = {
   d: string;
