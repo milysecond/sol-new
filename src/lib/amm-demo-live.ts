@@ -180,6 +180,81 @@ export function pairsFromPairEndpoint(data: unknown): DexPair[] {
   return list;
 }
 
+/** Retry rate limits and server errors. A 404 will not get better if we ask again. */
+export function shouldRetryStatus(status: number): boolean {
+  return status === 429 || status >= 500;
+}
+
+export function helpfulUpstreamError(statuses: Array<number | string>): string {
+  if (statuses.some((s) => s === 429)) {
+    return "The pool data is busy right now. Wait a few seconds and try again. Nothing was traded.";
+  }
+  if (statuses.some((s) => s === "timeout")) {
+    return "The pool data took too long to answer. Try again in a moment. Nothing was traded.";
+  }
+  return "We couldn't read that pool just now. Try again in a moment. Nothing was traded.";
+}
+
+type GeckoTokenRef = { id?: string };
+type GeckoPool = {
+  attributes?: {
+    address?: string;
+    name?: string;
+    base_token_price_usd?: string;
+    quote_token_price_usd?: string;
+    reserve_in_usd?: string;
+    fdv_usd?: string | null;
+    market_cap_usd?: string | null;
+  };
+  relationships?: {
+    base_token?: { data?: GeckoTokenRef };
+    quote_token?: { data?: GeckoTokenRef };
+    dex?: { data?: { id?: string } };
+  };
+};
+
+function mintFromGeckoId(id: string | undefined): string {
+  if (!id) return "";
+  const i = id.indexOf("_");
+  return i >= 0 ? id.slice(i + 1) : id;
+}
+
+/** GeckoTerminal lists USD reserves, not token balances. Split the reserve in half at the spot price. */
+export function pairsFromGecko(data: unknown): DexPair[] {
+  if (!data || typeof data !== "object") return [];
+  const body = data as { data?: GeckoPool | GeckoPool[] };
+  const rows = Array.isArray(body.data) ? body.data : body.data ? [body.data] : [];
+  const out: DexPair[] = [];
+  for (const row of rows) {
+    const attr = row.attributes;
+    const address = attr?.address;
+    if (!address) continue;
+    const price = pos(attr?.base_token_price_usd);
+    const quotePx = pos(attr?.quote_token_price_usd);
+    const reserve = pos(attr?.reserve_in_usd);
+    if (!price || !quotePx || !reserve) continue;
+    const sideUsd = reserve / 2;
+    const parts = (attr?.name || "").split("/").map((s) => s.trim());
+    const baseMint = mintFromGeckoId(row.relationships?.base_token?.data?.id);
+    const quoteMint = mintFromGeckoId(row.relationships?.quote_token?.data?.id);
+    if (!baseMint || !quoteMint) continue;
+    out.push({
+      dexId: row.relationships?.dex?.data?.id || "pool",
+      url: `https://dexscreener.com/solana/${address}`,
+      pairAddress: address,
+      labels: [],
+      baseToken: { address: baseMint, name: parts[0] || undefined, symbol: parts[0] || "token" },
+      quoteToken: { address: quoteMint, name: parts[1] || undefined, symbol: parts[1] || "quote" },
+      priceNative: String(price / quotePx),
+      priceUsd: String(price),
+      liquidity: { usd: reserve, base: sideUsd / price, quote: sideUsd / quotePx },
+      fdv: pos(attr?.fdv_usd),
+      marketCap: pos(attr?.market_cap_usd),
+    });
+  }
+  return out;
+}
+
 export function liveErrorMessage(reason: Exclude<LiveBuild, { ok: true }>["reason"]): string {
   if (reason === "no-reserves") return "That pool has no tokens in it yet.";
   if (reason === "no-supply") return "Found a pool, but not how many tokens exist.";

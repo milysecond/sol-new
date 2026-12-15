@@ -9,10 +9,19 @@ import {
   k,
   parseNum,
   project,
+  whatHappened,
   withMode,
   withQuote,
 } from "./amm-demo";
-import { buildLivePool, isConstantProduct, type DexPair, type JupiterToken } from "./amm-demo-live";
+import {
+  buildLivePool,
+  helpfulUpstreamError,
+  isConstantProduct,
+  pairsFromGecko,
+  shouldRetryStatus,
+  type DexPair,
+  type JupiterToken,
+} from "./amm-demo-live";
 
 test("parse accepts commas and a leading dollar, rejects junk", () => {
   assert.equal(parseNum("1,000,000.5"), 1000000.5);
@@ -166,4 +175,59 @@ test("missing supply falls back to fdv, and an empty book is no pool", () => {
   const none = buildLivePool([], [], JAM);
   assert.equal(none.ok, false);
   if (!none.ok) assert.equal(none.reason, "no-pool");
+});
+
+test("a buy explains itself with the real prices", () => {
+  const r = buy(500_000, 100, 500 / 150, 0);
+  const line = whatHappened({
+    out: r.out,
+    before: r.oldPrice,
+    after: r.newPrice,
+    qu: 150,
+    move: (r.newPrice / r.oldPrice - 1) * 100,
+  });
+  assert.match(line, /You took [\d,.]+ tokens out of the jar/);
+  assert.match(line, /\$0\.0300 became \$/);
+  assert.match(line, /\+[\d.]+%/);
+  assert.equal(line.includes("NaN"), false);
+});
+
+test("retries skip a real 404, and a busy upstream gets a plain message", () => {
+  assert.equal(shouldRetryStatus(404), false);
+  assert.equal(shouldRetryStatus(400), false);
+  assert.equal(shouldRetryStatus(429), true);
+  assert.equal(shouldRetryStatus(503), true);
+  assert.match(helpfulUpstreamError([429]), /busy/);
+  assert.match(helpfulUpstreamError(["timeout"]), /too long/);
+  assert.match(helpfulUpstreamError(["error"]), /couldn't read that pool/i);
+});
+
+test("GeckoTerminal reserves become a pair the jar can load", () => {
+  const pairs = pairsFromGecko({
+    data: [
+      {
+        attributes: {
+          address: JAM_POOL,
+          name: "JAM / USDC",
+          base_token_price_usd: "0.001004",
+          quote_token_price_usd: "1",
+          reserve_in_usd: "10",
+          fdv_usd: "1004000",
+        },
+        relationships: {
+          base_token: { data: { id: `solana_${JAM}` } },
+          quote_token: { data: { id: `solana_${USDC}` } },
+          dex: { data: { id: "meteora-damm-v2" } },
+        },
+      },
+    ],
+  });
+  const built = buildLivePool(pairs, [], JAM);
+  assert.equal(built.ok, true);
+  if (!built.ok) return;
+  assert.equal(built.pool.symbol, "JAM");
+  assert.equal(built.pool.quoteSymbol, "USDC");
+  assert.equal(built.pool.constantProduct, true);
+  assert.ok(built.pool.tokensInPool > 1000);
+  assert.ok(Math.abs(built.pool.priceUsd - 0.001) < 0.0002);
 });

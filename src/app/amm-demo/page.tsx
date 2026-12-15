@@ -22,6 +22,7 @@ import {
   project,
   quoteUsdOf,
   usd,
+  whatHappened,
   withMode,
   withQuote,
   type Field,
@@ -122,7 +123,7 @@ function Tip({ id, text, children }: { id: string; text: string; children: React
           e.stopPropagation();
           toggle(id);
         }}
-        className="inline cursor-help border-b-2 border-dotted border-purple-500 bg-transparent p-0 font-[inherit] text-inherit focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-500"
+        className="inline-flex min-h-11 items-center cursor-help border-b-2 border-dotted border-purple-500 bg-transparent px-0.5 font-[inherit] text-inherit focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-500"
       >
         {children}
       </button>
@@ -167,7 +168,7 @@ export default function AmmDemoPage() {
   const [yStr, setYStr] = useState(() => inputFmt(INITIAL_POOL.y0));
   const [mcStr, setMcStr] = useState(() => inputFmt(INITIAL_POOL.mcap));
   const [solStr, setSolStr] = useState(() => inputFmt(INITIAL_POOL.solUsd));
-  const [spendStr, setSpendStr] = useState(() => inputFmt(500));
+  const [spendStr, setSpendStr] = useState(() => inputFmt(10));
 
   const [supplySlider, setSupplySlider] = useState(clampLog(INITIAL_POOL.supply, SLIDERS.supply.min, SLIDERS.supply.max));
   const [xSlider, setXSlider] = useState(clampLog(INITIAL_POOL.x0, SLIDERS.x.min, SLIDERS.x.max));
@@ -183,6 +184,7 @@ export default function AmmDemoPage() {
   const [loadingPool, setLoadingPool] = useState(false);
   const [loadErr, setLoadErr] = useState("");
   const [loaded, setLoaded] = useState<LoadedPool | null>(null);
+  const [advanced, setAdvanced] = useState(false);
   const loadReq = useRef(0);
 
   const view = project(pool, maxSide);
@@ -379,7 +381,7 @@ export default function AmmDemoPage() {
     const prev = pool;
     const check = project(prev, 0);
     if (!check.ok) {
-      setBuyErr("Fix the pool settings in step 1 first.");
+      setBuyErr("Set both jars above zero first. Open Advanced if you need to change the numbers.");
       return;
     }
     if (!Number.isFinite(dollars) || dollars <= 0) {
@@ -433,11 +435,11 @@ export default function AmmDemoPage() {
   return (
     <Tips.Provider value={{ openId, toggle: (id) => setOpenId((cur) => (cur === id ? null : id)) }}>
       <style>{`
-        .amm-range{-webkit-appearance:none;appearance:none;height:32px;background:transparent;margin:0;cursor:pointer}
+        .amm-range{-webkit-appearance:none;appearance:none;height:44px;background:transparent;margin:0;cursor:pointer}
         .amm-range::-webkit-slider-runnable-track{height:3px;background:currentColor;border-radius:999px}
         .amm-range::-moz-range-track{height:3px;background:currentColor;border-radius:999px;border:0}
-        .amm-range::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;margin-top:-9.5px;border-radius:999px;background:#fff;border:3px solid currentColor}
-        .amm-range::-moz-range-thumb{width:22px;height:22px;border-radius:999px;background:#fff;border:3px solid currentColor}
+        .amm-range::-webkit-slider-thumb{-webkit-appearance:none;width:44px;height:44px;margin-top:-20.5px;border-radius:999px;background:#fff;border:3px solid currentColor}
+        .amm-range::-moz-range-thumb{width:44px;height:44px;border-radius:999px;background:#fff;border:3px solid currentColor}
         html.dark .amm-range::-webkit-slider-thumb,html.dark .amm-range::-moz-range-thumb{background:#000}
         .amm-range:focus-visible{outline:3px solid #a855f7;outline-offset:2px}
         .amm-fill{transition:height .6s cubic-bezier(.2,.8,.2,1)}
@@ -447,7 +449,7 @@ export default function AmmDemoPage() {
       `}</style>
       <div className="min-h-screen bg-white text-gray-900 dark:bg-black dark:text-white">
         <Navbar />
-        <main className="mx-auto w-full min-w-0 max-w-2xl px-4 pb-16 pt-6 sm:px-6 sm:pt-10">
+        <main className="mx-auto w-full min-w-0 max-w-2xl px-4 pb-16 pt-6 text-base sm:px-6 sm:pt-10">
           <PageTransition>
             <header>
               <p className="mb-2.5 text-[0.78rem] font-medium uppercase tracking-[0.14em] text-gray-500 dark:text-white/45">
@@ -457,14 +459,55 @@ export default function AmmDemoPage() {
                 <span className="font-normal">x</span> × y = k
               </h1>
               <p className="mt-4 max-w-[34em] text-lg leading-snug text-gray-800 dark:text-white/80">
-                A liquidity pool is a jar holding two things: tokens and money. Nobody sets the price. The jar does, by
-                keeping the two amounts multiplied together the same. Fill the jar, then buy some tokens and watch the
-                price move.
+                A pool is two jars: one of tokens, one of money. The price is just the ratio, how much money sits next to
+                each token.
               </p>
             </header>
 
+            <ol className="mt-8 space-y-3" aria-label="Try it">
+              {(
+                [
+                  ["1", "Look at the pool", "The two jars start worth the same. That ratio is the price.", "look"],
+                  ["2", "Buy some", "A few dollars are already filled in. Press Buy. Nothing real is spent.", "buy"],
+                  ["3", "See the price move", "Taking tokens out of the jar makes the next one cost more.", "after"],
+                ] as const
+              ).map(([n, title, body, href], i) => {
+                const current = pool.trades.length > 0 ? 2 : 0;
+                return (
+                  <li key={n} className="flex items-start gap-3">
+                    <a
+                      href={`#${href}`}
+                      aria-current={current === i ? "step" : undefined}
+                      className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-base font-bold ${current === i ? "bg-black text-white dark:bg-white dark:text-black" : "bg-black/[0.06] dark:bg-white/10"}`}
+                    >
+                      {n}
+                    </a>
+                    <span className="min-w-0 pt-2">
+                      <span className="block font-bold leading-tight">{title}</span>
+                      <span className="mt-0.5 block text-gray-500 dark:text-white/45">{body}</span>
+                    </span>
+                  </li>
+                );
+              })}
+            </ol>
+
             <section className="mt-11 border-t-[3px] border-black pt-4 dark:border-white" aria-labelledby="s1">
-              <Step kicker="STEP 1" title="Fill the jar" id="s1" />
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <h2 id="s1" className="text-2xl font-bold tracking-tight">
+                  {advanced ? "Fill the jar" : "Use a real token"}
+                </h2>
+                <button
+                  type="button"
+                  className={btnSecondary}
+                  style={{ minHeight: 44 }}
+                  aria-expanded={advanced}
+                  onClick={() => setAdvanced((v) => !v)}
+                >
+                  {advanced ? "Hide advanced" : "Advanced"}
+                </button>
+              </div>
+              {advanced ? (
+              <>
               <div className="flex flex-col gap-3 border-b border-black/10 pb-3 dark:border-white/10 sm:flex-row sm:items-center sm:justify-between">
                 <span id="modeLbl" className="font-medium">
                   How do you want to start?
@@ -478,7 +521,13 @@ export default function AmmDemoPage() {
                   </button>
                 </div>
               </div>
-              <p className="mb-1 mt-3 text-[0.95rem] text-gray-500 dark:text-white/45">{help}</p>
+              <p className="mb-1 mt-3 text-base text-gray-500 dark:text-white/45">{help}</p>
+              </>
+              ) : (
+              <p className="text-base text-gray-500 dark:text-white/45">
+                Or paste a token below. The jars already have numbers, so you can buy first.
+              </p>
+              )}
 
               <form
                 className="mt-4 border-b border-black/10 pb-5 dark:border-white/10"
@@ -488,8 +537,8 @@ export default function AmmDemoPage() {
                 }}
               >
                 <h3 className="text-lg font-bold tracking-tight">Load a real pool</h3>
-                <p className="mt-1 max-w-[40em] text-[0.95rem] text-gray-500 dark:text-white/45">
-                  Paste a token mint or a pool address. The jar fills from that pool&apos;s tokens and money. A buy here is a
+                <p className="mt-1 max-w-[40em] text-base text-gray-500 dark:text-white/45">
+                  Paste a token mint or a pool address. The jars fill with that pool&apos;s tokens and money. A buy here is a
                   simulation, no real trade.
                 </p>
                 <div className="mt-3 flex flex-col gap-2 min-[480px]:flex-row min-[480px]:items-center">
@@ -541,6 +590,8 @@ export default function AmmDemoPage() {
                 ) : null}
               </form>
 
+              {advanced && (
+              <>
               <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 border-b border-black/10 py-3.5 dark:border-white/10">
                 <label htmlFor="amm-supply" className="min-w-0 font-medium leading-snug">
                   All tokens that exist{" "}
@@ -729,44 +780,48 @@ export default function AmmDemoPage() {
               )}
 
               {view.solved && <SolvedBlock solved={view.solved} symbol={pool.quoteSymbol} />}
+              </>
+              )}
             </section>
 
+            {advanced && (
             <section className="mt-11 border-t-[3px] border-black pt-4 dark:border-white" aria-labelledby="s2">
-              <Step kicker="STEP 2" title="Read the pool" id="s2" />
+              <Step kicker="DETAIL" title="The numbers" id="s2" />
               <dl className="grid grid-cols-[minmax(0,1fr)_auto] border-t border-black/10 dark:border-white/10">
                 <dt className="border-b border-black/10 py-3 pr-3 font-medium dark:border-white/10">
                   <Tip id="t-price" text="The price of one token is simply the money in the pool divided by the tokens in the pool (y ÷ x).">
                     Price
                   </Tip>
-                  <span className="mt-0.5 block text-sm font-normal text-gray-500 dark:text-white/45">money ÷ tokens, y ÷ x</span>
+                  <span className="mt-0.5 block text-base font-normal text-gray-500 dark:text-white/45">how much money for one token</span>
+                  <span className="block text-sm font-normal text-gray-500 dark:text-white/45">y ÷ x</span>
                 </dt>
                 <dd className="m-0 max-w-[62%] border-b border-black/10 py-3 text-right font-bold tabular-nums dark:border-white/10">
-                  {view.priceUsd}
-                  {view.priceQuote ? <small className="mt-0.5 block text-sm font-normal text-gray-500 dark:text-white/45">{view.priceQuote}</small> : null}
+                  {view.ok ? view.priceUsd : "Set both jars above zero."}
+                  {view.ok && view.priceQuote ? <small className="mt-0.5 block text-base font-normal text-gray-500 dark:text-white/45">{view.priceQuote}</small> : null}
                 </dd>
 
                 <dt className="border-b border-black/10 py-3 pr-3 font-medium dark:border-white/10">
                   <Tip id="t-mc" text="Market cap is the price of one token times every token that exists, like pricing a whole jar of marbles from the price of one.">
-                    Market cap
+                    Price of every token
                   </Tip>
-                  <span className="mt-0.5 block text-sm font-normal text-gray-500 dark:text-white/45">price × all tokens</span>
+                  <span className="mt-0.5 block text-sm font-normal text-gray-500 dark:text-white/45">market cap</span>
                 </dt>
                 <dd className="m-0 max-w-[62%] border-b border-black/10 py-3 text-right font-bold tabular-nums dark:border-white/10">
-                  {view.mcap}
-                  {view.mcapQ ? <small className="mt-0.5 block text-sm font-normal text-gray-500 dark:text-white/45">{view.mcapQ}</small> : null}
+                  {view.ok ? view.mcap : "Set both jars above zero."}
+                  {view.ok && view.mcapQ ? <small className="mt-0.5 block text-base font-normal text-gray-500 dark:text-white/45">{view.mcapQ}</small> : null}
                 </dd>
 
                 <dt className="border-b border-black/10 py-3 pr-3 font-medium dark:border-white/10">
                   <Tip id="t-k" text="k is tokens times money (x × y), a magic number the pool keeps the same whenever someone trades.">
-                    k
+                    Pool constant
                   </Tip>
-                  <span className="mt-0.5 block text-sm font-normal text-gray-500 dark:text-white/45">tokens × money</span>
+                  <span className="mt-0.5 block text-sm font-normal text-gray-500 dark:text-white/45">k, tokens × money</span>
                 </dt>
-                <dd className="m-0 max-w-[62%] border-b border-black/10 py-3 text-right font-bold tabular-nums dark:border-white/10">{view.k}</dd>
+                <dd className="m-0 max-w-[62%] border-b border-black/10 py-3 text-right font-bold tabular-nums dark:border-white/10">{view.ok ? view.k : "Set both jars above zero."}</dd>
 
                 <dt className="border-b border-black/10 py-3 pr-3 font-medium dark:border-white/10">
-                  Pool balances
-                  <span className="mt-0.5 block text-sm font-normal text-gray-500 dark:text-white/45">what&apos;s in the jar right now</span>
+                  What&apos;s in the jars
+                  <span className="mt-0.5 block text-sm font-normal text-gray-500 dark:text-white/45">balances</span>
                 </dt>
                 <dd className="m-0 max-w-[62%] border-b border-black/10 py-3 text-right font-bold tabular-nums dark:border-white/10">
                   {view.balX}
@@ -774,12 +829,20 @@ export default function AmmDemoPage() {
                 </dd>
               </dl>
             </section>
+            )}
 
-            <section className="mt-11 border-t-[3px] border-black pt-4 dark:border-white" aria-labelledby="s3">
-              <Step kicker="STEP 3" title="See the pool" id="s3" />
+            <section id="look" className="mt-11 border-t-[3px] border-black pt-4 dark:border-white" aria-labelledby="s3">
+              <Step kicker="1" title="Look at the pool" id="s3" />
+              <p className="mb-4 text-3xl font-bold tabular-nums tracking-tight">
+                {view.ok ? view.priceUsd : "Set both jars above zero."}
+              </p>
+              <p className="-mt-3 mb-4 text-gray-500 dark:text-white/45">
+                Price of one token
+                <span className="mt-0.5 block text-sm">money ÷ tokens</span>
+              </p>
               <div className="grid items-end gap-7 sm:grid-cols-[1fr_1.25fr]">
                 <div className="min-w-0">
-                  <div className="grid h-[260px] grid-cols-2 gap-5">
+                  <div className="grid h-[220px] grid-cols-2 gap-3 sm:h-[260px] sm:gap-5">
                     <Jar
                       hatch
                       height={view.barX}
@@ -800,23 +863,27 @@ export default function AmmDemoPage() {
                       }
                     />
                   </div>
-                  <p className="mt-2.5 text-sm text-gray-500 dark:text-white/45">
-                    Bar heights show each side in dollars, so you can compare them. At today&apos;s price, both sides of a pool are always worth the same.
+                  <p className="mt-2.5 text-base text-gray-500 dark:text-white/45">
+                    The bars are drawn in dollars, so you can compare the jars. At today&apos;s price they are the same height.
                   </p>
                 </div>
                 <div className="min-w-0">
                   <Curve ok={view.ok} curve={curve} quote={unit} />
-                  <p className="mt-2.5 text-sm text-gray-500 dark:text-white/45">
-                    Every spot on this curve has the same k. Buying slides the dot left and up: fewer tokens, more money, higher price.
+                  <p className="mt-2.5 text-base text-gray-500 dark:text-white/45">
+                    Every spot on this curve is the same pool constant
+                    <span className="text-sm"> (k)</span>. Buying slides the dot left and up: fewer tokens, more money, higher price.
                   </p>
                 </div>
               </div>
             </section>
 
-            <section className="mt-11 border-t-[3px] border-black pt-4 dark:border-white" aria-labelledby="s4">
-              <Step kicker="STEP 4" title="Buy some tokens" id="s4" />
+            <section id="buy" className="mt-11 border-t-[3px] border-black pt-4 dark:border-white" aria-labelledby="s4">
+              <Step kicker="2" title="Buy some" id="s4" />
               {loaded ? <p className="mb-3 font-medium">Simulation, no real trade.</p> : null}
-              <div className="flex flex-wrap items-end gap-3.5">
+              <p className="mb-3 text-base text-gray-500 sm:hidden dark:text-white/45">
+                The Buy button stays at the bottom of the screen.
+              </p>
+              <div className="hidden flex-wrap items-end gap-3.5 sm:flex">
                 <div className="min-w-0 flex-1 basis-[min(100%,12rem)]">
                   <label htmlFor="amm-spend" className="mb-1 block font-medium">
                     Dollars to spend
@@ -843,7 +910,7 @@ export default function AmmDemoPage() {
                   Buy tokens
                 </button>
               </div>
-              <div className="mt-3 flex flex-wrap gap-2" aria-label="Quick amounts">
+              <div className="mt-3 hidden flex-wrap gap-2 sm:flex" aria-label="Quick amounts">
                 {[
                   [10, "$10"],
                   [100, "$100"],
@@ -854,6 +921,7 @@ export default function AmmDemoPage() {
                     key={label}
                     type="button"
                     className={btnUtility}
+                    style={{ minHeight: 44 }}
                     onClick={() => {
                       const n = Number(amt);
                       setSpendStr(inputFmt(n));
@@ -901,7 +969,7 @@ export default function AmmDemoPage() {
             </section>
 
             <footer className="mt-14 border-t border-black/10 pt-4 dark:border-white/10">
-              <p className="text-sm text-gray-500 dark:text-white/45">
+              <p className="text-base text-gray-500 dark:text-white/45">
                 Made for learning. No fees unless you switch them on, no real money, and prices are pretend.
               </p>
               <div className="mt-4 flex flex-col gap-2 min-[420px]:flex-row min-[420px]:flex-wrap">
@@ -913,8 +981,59 @@ export default function AmmDemoPage() {
                 </Link>
               </div>
             </footer>
+            <div className="h-36 sm:hidden" aria-hidden="true" />
           </PageTransition>
         </main>
+        <div
+          className="fixed inset-x-0 z-[85] border-t border-black/10 bg-white/95 px-3 pt-2 backdrop-blur sm:hidden dark:border-white/10 dark:bg-black/95"
+          style={{ bottom: "calc(3.75rem + env(safe-area-inset-bottom))", paddingBottom: "0.5rem" }}
+        >
+          <div className="flex items-center gap-2">
+            <div className="flex min-w-0 flex-1 items-baseline gap-1 border-b-2 border-black dark:border-white">
+              <span className="font-bold">$</span>
+              <input
+                id="amm-spend-mobile"
+                aria-label="Dollars to spend"
+                className="min-h-11 w-full border-0 bg-transparent py-1 text-base tabular-nums text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-500 dark:text-white"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                spellCheck={false}
+                value={spendStr}
+                onChange={(e) => setSpendStr(e.target.value)}
+                onBlur={() => reformat(spendStr, setSpendStr)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") doBuy(parseNum(spendStr));
+                }}
+              />
+            </div>
+            <button type="button" className={btnPrimary} onClick={() => doBuy(parseNum(spendStr))}>
+              Buy
+            </button>
+          </div>
+          <div className="mt-2 flex flex-wrap gap-2" aria-label="Quick amounts">
+            {[
+              [10, "$10"],
+              [100, "$100"],
+              [1000, "$1,000"],
+              [5000, "$5,000"],
+            ].map(([amt, label]) => (
+              <button
+                key={label}
+                type="button"
+                className={btnUtility}
+                style={{ minHeight: 44 }}
+                onClick={() => {
+                  const n = Number(amt);
+                  setSpendStr(inputFmt(n));
+                  doBuy(n);
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
     </Tips.Provider>
   );
@@ -968,7 +1087,7 @@ function Jar({
           }}
         />
       </div>
-      <div className="mt-2 text-sm leading-snug">
+      <div className="mt-2 text-base leading-snug">
         <b className="block tabular-nums">{value}</b>
         <span className="text-gray-500 dark:text-white/45">{caption}</span>
       </div>
@@ -995,7 +1114,7 @@ function Curve({ ok, curve, quote }: { ok: boolean; curve: ReturnType<typeof cur
             tokens in pool (x) →
           </text>
           <text
-            transform={`translate(14 ${(T + H - B) / 2}) rotate(-90)`}
+            transform={`translate(28 ${(T + H - B) / 2}) rotate(-90)`}
             textAnchor="middle"
             fontSize={12}
             fill="currentColor"
@@ -1014,7 +1133,7 @@ function Curve({ ok, curve, quote }: { ok: boolean; curve: ReturnType<typeof cur
         </>
       ) : (
         <text x={W / 2} y={H / 2} textAnchor="middle" fontSize={12} fill="currentColor">
-          Fix the pool settings to see the curve.
+          Set both jars above zero to see the curve.
         </text>
       )}
     </svg>
@@ -1028,6 +1147,9 @@ function Result({ t, quote }: { t: NonNullable<Pool["last"]>; quote: string }) {
         You spent <b>{usd(t.dollars)}</b> and got <b>{fmt(t.out)} tokens</b>. The price went up{" "}
         <b className="text-purple-600 dark:text-purple-400">{pct(t.move)}</b>.
       </p>
+      <p id="after" className="text-base leading-snug">
+        {whatHappened(t)}
+      </p>
       <dl className="grid grid-cols-[minmax(0,1fr)_auto] text-[0.97rem]">
         <dt className="border-b border-dashed border-black/15 py-1.5 pr-3 dark:border-white/15">Price before</dt>
         <dd className="m-0 border-b border-dashed border-black/15 py-1.5 text-right font-medium tabular-nums dark:border-white/15">{usd(t.before * t.qu)}</dd>
@@ -1035,9 +1157,9 @@ function Result({ t, quote }: { t: NonNullable<Pool["last"]>; quote: string }) {
         <dd className="m-0 border-b border-dashed border-black/15 py-1.5 text-right font-medium tabular-nums dark:border-white/15">{usd((t.qIn / t.out) * t.qu)}</dd>
         <dt className="border-b border-dashed border-black/15 py-1.5 pr-3 dark:border-white/15">
           <Tip id="t-slip" text="Slippage is how much more you paid per token than the price showing before you bought, because your own buy pushed the price up.">
-            Slippage
+            Price impact
           </Tip>
-          <span className="mt-0.5 block text-sm font-normal text-gray-500 dark:text-white/45">how much extra you paid per token</span>
+          <span className="mt-0.5 block text-sm font-normal text-gray-500 dark:text-white/45">slippage, how much extra you paid per token</span>
         </dt>
         <dd className="m-0 border-b border-dashed border-black/15 py-1.5 text-right font-medium tabular-nums dark:border-white/15">{pct(t.slip)}</dd>
         <dt className="border-b border-dashed border-black/15 py-1.5 pr-3 dark:border-white/15">Price after</dt>
@@ -1068,10 +1190,10 @@ function History({ trades, qu }: { trades: Pool["trades"]; qu: number }) {
     <>
       <ul className="divide-y divide-black/10 sm:hidden dark:divide-white/10">
         {trades.map((t) => (
-          <li key={t.n} className="py-2.5 text-sm leading-relaxed">
+          <li key={t.n} className="py-2.5 text-base leading-relaxed">
             <b>#{t.n}</b> · spent {usd(t.dollars)} → got <b>{fmt(t.out)}</b> tokens
             <br />
-            price after {usd(t.after * qu)} · slippage {pct(t.slip)} · move{" "}
+            price after {usd(t.after * qu)} · price impact {pct(t.slip)} · move{" "}
             <span className="text-purple-600 dark:text-purple-400">{pct(t.move)}</span>
           </li>
         ))}
