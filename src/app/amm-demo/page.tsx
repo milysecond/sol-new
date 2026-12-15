@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import Link from "next/link";
+import { AlertTriangle, ExternalLink, FlaskConical, Loader2, ListOrdered, RotateCcw, Search } from "lucide-react";
 import { Navbar } from "@/components/navbar";
 import { PageTransition } from "@/components/page-transition";
 import { btnPrimary, btnSecondary, btnUtility } from "@/lib/ui-buttons";
@@ -57,13 +58,22 @@ function dexLabel(dex: string, labels: string[]) {
   return labels.length ? `${name} ${labels.join(" ")}` : name;
 }
 
+const card =
+  "rounded-3xl border border-black/10 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:border-white/10 dark:bg-white/[0.03] sm:p-6";
+const inner = "rounded-2xl border border-black/10 bg-black/[0.02] dark:border-white/10 dark:bg-white/[0.03]";
+
 const seg =
-  "inline-flex items-center justify-center rounded-full touch-manipulation select-none whitespace-normal text-center leading-tight transition active:scale-[0.98] cursor-pointer min-h-12 px-3.5 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-500";
-const segOn = `${seg} bg-black text-white hover:bg-zinc-800 dark:bg-white dark:text-black dark:hover:bg-zinc-200`;
-const segOff = `${seg} text-gray-900 dark:text-white bg-black/[0.04] hover:bg-black/[0.08] border border-black/15 dark:bg-white/[0.06] dark:hover:bg-white/[0.12] dark:border-white/15`;
+  "inline-flex items-center justify-center rounded-full touch-manipulation select-none whitespace-normal text-center leading-tight transition active:scale-[0.98] cursor-pointer min-h-10 px-4 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-500";
+const segOn = `${seg} bg-white text-gray-900 shadow-sm ring-1 ring-black/10 dark:bg-white dark:text-black dark:ring-white`;
+const segOff = `${seg} text-gray-600 hover:text-gray-900 dark:text-white/60 dark:hover:text-white`;
+const segTrack = "grid grid-cols-2 gap-1 rounded-full bg-black/[0.05] p-1 dark:bg-white/[0.08]";
 
 const numInput =
-  "w-[10.5em] max-w-[46%] shrink-0 border-0 border-b-2 border-black bg-transparent px-0.5 py-1 text-right font-[inherit] tabular-nums text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-500 dark:border-white dark:text-white";
+  "h-11 w-[9.5em] max-w-[48%] shrink-0 rounded-xl border border-black/10 bg-white px-3 text-right font-[inherit] font-semibold tabular-nums text-gray-900 transition focus:border-purple-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-purple-500 dark:border-white/15 dark:bg-black/40 dark:text-white";
+const numBad = "border-red-500 underline decoration-wavy decoration-2 underline-offset-4 dark:border-red-400";
+
+const alertBox =
+  "mt-3 flex items-start gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-[0.9rem] font-medium text-amber-800 dark:text-amber-300";
 
 const Tips = createContext<{ openId: string | null; toggle: (id: string) => void }>({
   openId: null,
@@ -139,7 +149,7 @@ function Tip({ id, text, children }: { id: string; text: string; children: React
           visibility: shown && pos ? "visible" : "hidden",
           zIndex: 40,
         }}
-        className="pointer-events-none rounded-md bg-black px-2.5 py-2 text-left text-[13px] font-normal leading-snug text-white dark:bg-white dark:text-black"
+        className="pointer-events-none rounded-xl bg-black px-3 py-2 text-left text-[13px] shadow-lg font-normal leading-snug text-white dark:bg-white dark:text-black"
       >
         {text}
       </span>
@@ -147,13 +157,22 @@ function Tip({ id, text, children }: { id: string; text: string; children: React
   );
 }
 
-function Step({ kicker, title, id }: { kicker: string; title: string; id: string }) {
+function Step({ n, kicker, title, sub, id }: { n: ReactNode; kicker: string; title: string; sub?: string; id: string }) {
   return (
-    <div className="mb-4 flex items-baseline gap-3">
-      <b className="text-xs font-medium tracking-[0.12em] text-gray-500 dark:text-white/45">{kicker}</b>
-      <h2 id={id} className="text-2xl font-bold tracking-tight">
-        {title}
-      </h2>
+    <div className="mb-5 flex items-start gap-3">
+      <span
+        aria-hidden
+        className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-purple-500/10 text-sm font-bold text-purple-600 dark:bg-purple-400/15 dark:text-purple-300"
+      >
+        {n}
+      </span>
+      <div className="min-w-0">
+        <p className="text-[0.7rem] font-semibold uppercase tracking-[0.14em] text-gray-500 dark:text-white/45">{kicker}</p>
+        <h2 id={id} className="text-xl font-bold tracking-tight sm:text-2xl">
+          {title}
+        </h2>
+        {sub ? <p className="mt-1 text-[0.92rem] leading-snug text-gray-500 dark:text-white/50">{sub}</p> : null}
+      </div>
     </div>
   );
 }
@@ -434,61 +453,89 @@ export default function AmmDemoPage() {
     <Tips.Provider value={{ openId, toggle: (id) => setOpenId((cur) => (cur === id ? null : id)) }}>
       <style>{`
         .amm-range{-webkit-appearance:none;appearance:none;height:32px;background:transparent;margin:0;cursor:pointer}
-        .amm-range::-webkit-slider-runnable-track{height:3px;background:currentColor;border-radius:999px}
-        .amm-range::-moz-range-track{height:3px;background:currentColor;border-radius:999px;border:0}
-        .amm-range::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;margin-top:-9.5px;border-radius:999px;background:#fff;border:3px solid currentColor}
-        .amm-range::-moz-range-thumb{width:22px;height:22px;border-radius:999px;background:#fff;border:3px solid currentColor}
-        html.dark .amm-range::-webkit-slider-thumb,html.dark .amm-range::-moz-range-thumb{background:#000}
-        .amm-range:focus-visible{outline:3px solid #a855f7;outline-offset:2px}
+        .amm-range::-webkit-slider-runnable-track{height:6px;background:color-mix(in srgb, currentColor 14%, transparent);border-radius:999px}
+        .amm-range::-moz-range-track{height:6px;background:color-mix(in srgb, currentColor 14%, transparent);border-radius:999px;border:0}
+        .amm-range::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;margin-top:-9px;border-radius:999px;background:#a855f7;border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.25)}
+        .amm-range::-moz-range-thumb{width:18px;height:18px;border-radius:999px;background:#a855f7;border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.25)}
+        html.dark .amm-range::-webkit-slider-thumb,html.dark .amm-range::-moz-range-thumb{border-color:#18181b}
+        .amm-range:focus-visible{outline:3px solid #a855f7;outline-offset:2px;border-radius:999px}
         .amm-fill{transition:height .6s cubic-bezier(.2,.8,.2,1)}
         .amm-dot{transition:cx .6s cubic-bezier(.2,.8,.2,1),cy .6s cubic-bezier(.2,.8,.2,1)}
         .amm-guide{transition:x1 .6s cubic-bezier(.2,.8,.2,1),y1 .6s cubic-bezier(.2,.8,.2,1),x2 .6s cubic-bezier(.2,.8,.2,1),y2 .6s cubic-bezier(.2,.8,.2,1)}
         @media (prefers-reduced-motion:reduce){.amm-fill,.amm-dot,.amm-guide{transition:none!important}}
       `}</style>
-      <div className="min-h-screen bg-white text-gray-900 dark:bg-black dark:text-white">
+      <div className="min-h-screen bg-zinc-50 text-gray-900 dark:bg-black dark:text-white">
         <Navbar />
-        <main className="mx-auto w-full min-w-0 max-w-2xl px-4 pb-16 pt-6 sm:px-6 sm:pt-10">
+        <main className="mx-auto w-full min-w-0 max-w-3xl px-4 pb-20 pt-5 sm:px-6 sm:pt-8">
           <PageTransition>
-            <header>
-              <p className="mb-2.5 text-[0.78rem] font-medium uppercase tracking-[0.14em] text-gray-500 dark:text-white/45">
+            <header className="relative overflow-hidden rounded-3xl border border-purple-500/20 bg-gradient-to-br from-purple-500/[0.12] via-purple-500/[0.04] to-transparent p-5 sm:p-8">
+              <div
+                aria-hidden
+                className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-purple-500/20 blur-3xl"
+              />
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-purple-500/25 bg-white/70 px-3 py-1 text-[0.72rem] font-semibold uppercase tracking-[0.12em] text-purple-700 dark:bg-black/30 dark:text-purple-300">
+                <FlaskConical size={13} strokeWidth={2.25} aria-hidden />
                 Pool jar · a tiny playground
-              </p>
-              <h1 className="text-[clamp(2.6rem,9vw,4.4rem)] font-bold leading-[0.95] tracking-tight">
-                <span className="font-normal">x</span> × y = k
+              </span>
+              <h1 className="mt-4 text-[clamp(2.4rem,8vw,3.8rem)] font-bold leading-none tracking-tight">
+                <span className="font-normal text-purple-600 dark:text-purple-400">x</span> × y = k
               </h1>
-              <p className="mt-4 max-w-[34em] text-lg leading-snug text-gray-800 dark:text-white/80">
-                A liquidity pool is a jar holding two things: tokens and money. Nobody sets the price. The jar does, by
-                keeping the two amounts multiplied together the same. Fill the jar, then buy some tokens and watch the
-                price move.
+              <p className="mt-3 max-w-[34em] text-lg font-medium leading-snug sm:text-xl">
+                Nobody sets a pool&apos;s price. The pool does, by keeping tokens × money the same.
               </p>
+              <p className="mt-2 max-w-[36em] text-[0.98rem] leading-snug text-gray-600 dark:text-white/65">
+                A liquidity pool is a jar holding two things: tokens and money. Fill the jar, then buy some tokens and
+                watch the price move.
+              </p>
+              <ol className="mt-5 flex flex-wrap gap-2" aria-label="Steps">
+                {[
+                  ["s1-card", "1 · Fill"],
+                  ["s2-card", "2 · Read"],
+                  ["s3-card", "3 · See"],
+                  ["s4-card", "4 · Buy"],
+                ].map(([id, label]) => (
+                  <li key={id}>
+                    <button
+                      type="button"
+                      onClick={() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                      className="inline-flex min-h-9 cursor-pointer items-center rounded-full border border-black/10 bg-white/80 px-3.5 text-sm font-medium text-gray-800 transition hover:bg-white dark:border-white/15 dark:bg-white/[0.06] dark:text-white/85 dark:hover:bg-white/[0.12]"
+                    >
+                      {label}
+                    </button>
+                  </li>
+                ))}
+              </ol>
             </header>
 
-            <section className="mt-11 border-t-[3px] border-black pt-4 dark:border-white" aria-labelledby="s1">
-              <Step kicker="STEP 1" title="Fill the jar" id="s1" />
-              <div className="flex flex-col gap-3 border-b border-black/10 pb-3 dark:border-white/10 sm:flex-row sm:items-center sm:justify-between">
+            <section id="s1-card" className={`${card} mt-5 scroll-mt-20`} aria-labelledby="s1">
+              <Step n="1" kicker="Step 1" title="Fill the jar" sub={help} id="s1" />
+
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
                 <span id="modeLbl" className="font-medium">
                   How do you want to start?
                 </span>
-                <div role="group" aria-labelledby="modeLbl" className="grid grid-cols-2 gap-2 sm:flex">
-                  <button type="button" aria-pressed={pool.mode === "pool"} className={`${pool.mode === "pool" ? segOn : segOff} h-full`} onClick={() => onMode("pool")}>
+                <div role="group" aria-labelledby="modeLbl" className={`${segTrack} w-full sm:w-auto`}>
+                  <button type="button" aria-pressed={pool.mode === "pool"} className={pool.mode === "pool" ? segOn : segOff} onClick={() => onMode("pool")}>
                     I set the pool
                   </button>
-                  <button type="button" aria-pressed={pool.mode === "mcap"} className={`${pool.mode === "mcap" ? segOn : segOff} h-full`} onClick={() => onMode("mcap")}>
+                  <button type="button" aria-pressed={pool.mode === "mcap"} className={pool.mode === "mcap" ? segOn : segOff} onClick={() => onMode("mcap")}>
                     I pick the market cap
                   </button>
                 </div>
               </div>
-              <p className="mb-1 mt-3 text-[0.95rem] text-gray-500 dark:text-white/45">{help}</p>
 
               <form
-                className="mt-4 border-b border-black/10 pb-5 dark:border-white/10"
+                className={`${inner} mt-4 p-4`}
                 onSubmit={(e) => {
                   e.preventDefault();
                   void loadPool(address);
                 }}
               >
-                <h3 className="text-lg font-bold tracking-tight">Load a real pool</h3>
-                <p className="mt-1 max-w-[40em] text-[0.95rem] text-gray-500 dark:text-white/45">
+                <h3 className="flex items-center gap-2 text-base font-bold tracking-tight">
+                  <Search size={16} strokeWidth={2.25} className="text-purple-600 dark:text-purple-400" aria-hidden />
+                  Load a real pool
+                </h3>
+                <p className="mt-1 max-w-[40em] text-[0.9rem] leading-snug text-gray-500 dark:text-white/50">
                   Paste a token mint or a pool address. The jar fills from that pool&apos;s tokens and money. A buy here is a
                   simulation, no real trade.
                 </p>
@@ -501,39 +548,49 @@ export default function AmmDemoPage() {
                     autoComplete="off"
                     spellCheck={false}
                     aria-label="Token mint or pool address"
-                    className="min-w-0 flex-1 border-0 border-b-2 border-black bg-transparent px-0.5 py-2 font-[inherit] text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-500 dark:border-white dark:text-white"
+                    className="min-h-12 min-w-0 flex-1 rounded-full border border-black/10 bg-white px-4 font-[inherit] text-gray-900 placeholder:text-gray-400 focus:border-purple-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-purple-500 dark:border-white/15 dark:bg-black/40 dark:text-white dark:placeholder:text-white/35"
                   />
                   <button type="submit" className={`${btnPrimary} w-full min-[480px]:w-auto`} disabled={loadingPool}>
-                    {loadingPool ? "Loading" : "Load"}
+                    {loadingPool ? (
+                      <>
+                        <Loader2 size={16} className="animate-spin" aria-hidden />
+                        Loading
+                      </>
+                    ) : (
+                      "Load"
+                    )}
                   </button>
                 </div>
+                {loadingPool ? (
+                  <div className="mt-3 space-y-2" aria-hidden>
+                    <div className="h-4 w-1/3 animate-pulse rounded-full bg-black/10 dark:bg-white/10" />
+                    <div className="h-3 w-2/3 animate-pulse rounded-full bg-black/[0.06] dark:bg-white/[0.07]" />
+                  </div>
+                ) : null}
                 {loadErr ? (
-                  <p className="mt-2.5 text-[0.9rem] font-medium" role="alert">
-                    ⚠ {loadErr}
+                  <p className={alertBox} role="alert">
+                    <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden />
+                    <span>{loadErr}</span>
                   </p>
                 ) : null}
                 {loaded ? (
-                  <div className="mt-3 text-[0.95rem] leading-snug">
-                    <p>
-                      <b>
+                  <div className="mt-3 rounded-2xl border border-purple-500/20 bg-purple-500/[0.06] p-3.5 text-[0.95rem] leading-snug">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-bold">
                         {loaded.symbol}
-                        {loaded.name ? ` · ${loaded.name}` : ""}
-                      </b>
-                    </p>
-                    <p className="mt-1 text-gray-500 dark:text-white/45">
-                      {dexLabel(loaded.dex, loaded.labels)} · {fmt(loaded.tokensInPool)} {loaded.symbol} next to{" "}
-                      {fmt(loaded.quoteInPool)} {loaded.quoteSymbol} ({usd(loaded.quoteInPool * loaded.quoteUsd)}).{" "}
-                      <a
-                        href={loaded.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="underline decoration-dotted underline-offset-2"
-                      >
+                        {loaded.name ? <span className="font-medium text-gray-600 dark:text-white/65"> · {loaded.name}</span> : null}
+                      </p>
+                      <a href={loaded.url} target="_blank" rel="noreferrer" className={`${btnUtility} !min-h-9`}>
                         View the pool
+                        <ExternalLink size={14} aria-hidden />
                       </a>
+                    </div>
+                    <p className="mt-1.5 text-gray-600 dark:text-white/60">
+                      {dexLabel(loaded.dex, loaded.labels)} · {fmt(loaded.tokensInPool)} {loaded.symbol} next to{" "}
+                      {fmt(loaded.quoteInPool)} {loaded.quoteSymbol} ({usd(loaded.quoteInPool * loaded.quoteUsd)}).
                     </p>
                     {loaded.constantProduct ? null : (
-                      <p className="mt-1">
+                      <p className="mt-1.5 text-sm">
                         This pool isn&apos;t a plain x × y = k jar (concentrated liquidity), so the curve is only a sketch.
                       </p>
                     )}
@@ -541,245 +598,245 @@ export default function AmmDemoPage() {
                 ) : null}
               </form>
 
-              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 border-b border-black/10 py-3.5 dark:border-white/10">
-                <label htmlFor="amm-supply" className="min-w-0 font-medium leading-snug">
-                  All tokens that exist{" "}
-                  <span className="whitespace-nowrap">
-                    (
-                    <Tip id="t-supply" text="Every token ever made, including ones sitting outside the pool. Market cap counts all of them.">
-                      total supply
-                    </Tip>
-                    )
-                  </span>
-                </label>
-                <input
-                  id="amm-supply"
-                  className={`${numInput} ${bad("supply") ? "underline decoration-wavy decoration-2 underline-offset-4" : ""}`}
-                  type="text"
-                  inputMode="decimal"
-                  autoComplete="off"
-                  spellCheck={false}
-                  aria-invalid={bad("supply") || undefined}
-                  value={supplyStr}
-                  onChange={(e) => onSupply(e.target.value)}
-                  onBlur={() => reformat(supplyStr, setSupplyStr)}
-                />
-                <input
-                  className="amm-range col-span-2 w-full text-current"
-                  type="range"
-                  min={SLIDERS.supply.min}
-                    max={supplyCeil}
-                  step={0.01}
-                  value={supplySlider}
-                  aria-label="All tokens that exist, slider"
-                  onChange={(e) => onSupplySlide(Number(e.target.value))}
-                />
-              </div>
-
-              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 border-b border-black/10 py-3.5 dark:border-white/10">
-                <label htmlFor="amm-x" className="min-w-0 font-medium leading-snug">
-                  Tokens put in the pool (
-                  <Tip id="t-x" text="x is how many tokens are sitting in the pool right now, waiting to be bought.">
-                    x
-                  </Tip>
-                  )
-                </label>
-                <input
-                  id="amm-x"
-                  className={`${numInput} ${bad("x") ? "underline decoration-wavy decoration-2 underline-offset-4" : ""}`}
-                  type="text"
-                  inputMode="decimal"
-                  autoComplete="off"
-                  spellCheck={false}
-                  aria-invalid={bad("x") || undefined}
-                  value={xStr}
-                  onChange={(e) => onX(e.target.value)}
-                  onBlur={() => reformat(xStr, setXStr)}
-                />
-                <input
-                  className="amm-range col-span-2 w-full text-current"
-                  type="range"
-                  min={SLIDERS.x.min}
-                    max={xCeil}
-                  step={0.01}
-                  value={xSlider}
-                  aria-label="Tokens put in the pool, slider"
-                  onChange={(e) => onXSlide(Number(e.target.value))}
-                />
-                {view.xHint ? <p className="col-span-2 text-sm text-gray-500 dark:text-white/45">{view.xHint}</p> : null}
-              </div>
-
-              {pool.mode === "mcap" && (
-                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 border-b border-black/10 py-3.5 dark:border-white/10">
-                  <label htmlFor="amm-mc" className="min-w-0 font-medium leading-snug">
-                    Market cap you want to start at{" "}
+              <div className="mt-2 divide-y divide-black/[0.06] dark:divide-white/[0.08]">
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 py-3.5">
+                  <label htmlFor="amm-supply" className="min-w-0 font-medium leading-snug">
+                    All tokens that exist{" "}
                     <span className="whitespace-nowrap">
                       (
-                      <Tip
-                        id="t-mc2"
-                        text="Market cap is the price of one token times every token that exists, like pricing a whole jar of marbles from the price of one."
-                      >
-                        market cap
+                      <Tip id="t-supply" text="Every token ever made, including ones sitting outside the pool. Market cap counts all of them.">
+                        total supply
                       </Tip>
                       )
                     </span>
-                    , in dollars
                   </label>
                   <input
-                    id="amm-mc"
-                    className={`${numInput} ${bad("mc") ? "underline decoration-wavy decoration-2 underline-offset-4" : ""}`}
+                    id="amm-supply"
+                    className={`${numInput} ${bad("supply") ? numBad : ""}`}
                     type="text"
                     inputMode="decimal"
                     autoComplete="off"
                     spellCheck={false}
-                    aria-invalid={bad("mc") || undefined}
-                    value={mcStr}
-                    onChange={(e) => onMc(e.target.value)}
-                    onBlur={() => reformat(mcStr, setMcStr)}
+                    aria-invalid={bad("supply") || undefined}
+                    value={supplyStr}
+                    onChange={(e) => onSupply(e.target.value)}
+                    onBlur={() => reformat(supplyStr, setSupplyStr)}
                   />
                   <input
                     className="amm-range col-span-2 w-full text-current"
                     type="range"
-                    min={SLIDERS.mc.min}
-                    max={SLIDERS.mc.max}
+                    min={SLIDERS.supply.min}
+                    max={supplyCeil}
                     step={0.01}
-                    value={mcSlider}
-                    aria-label="Market cap you want, slider"
-                    onChange={(e) => onMcSlide(Number(e.target.value))}
+                    value={supplySlider}
+                    aria-label="All tokens that exist, slider"
+                    onChange={(e) => onSupplySlide(Number(e.target.value))}
                   />
-                  {view.mcHint ? <p className="col-span-2 text-sm text-gray-500 dark:text-white/45">{view.mcHint}</p> : null}
                 </div>
-              )}
 
-              {pool.mode === "pool" && (
-                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 border-b border-black/10 py-3.5 dark:border-white/10">
-                  <label htmlFor="amm-y" className="min-w-0 font-medium leading-snug">
-                    {unit} put in the pool (
-                    <Tip id="t-y" text="y is how much money (SOL or dollars) is sitting in the pool, ready to pay people who sell tokens back.">
-                      y
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 py-3.5">
+                  <label htmlFor="amm-x" className="min-w-0 font-medium leading-snug">
+                    Tokens put in the pool (
+                    <Tip id="t-x" text="x is how many tokens are sitting in the pool right now, waiting to be bought.">
+                      x
                     </Tip>
                     )
                   </label>
                   <input
-                    id="amm-y"
-                    className={`${numInput} ${bad("y") ? "underline decoration-wavy decoration-2 underline-offset-4" : ""}`}
+                    id="amm-x"
+                    className={`${numInput} ${bad("x") ? numBad : ""}`}
                     type="text"
                     inputMode="decimal"
                     autoComplete="off"
                     spellCheck={false}
-                    aria-invalid={bad("y") || undefined}
-                    value={yStr}
-                    onChange={(e) => onY(e.target.value)}
-                    onBlur={() => reformat(yStr, setYStr)}
+                    aria-invalid={bad("x") || undefined}
+                    value={xStr}
+                    onChange={(e) => onX(e.target.value)}
+                    onBlur={() => reformat(xStr, setXStr)}
                   />
                   <input
                     className="amm-range col-span-2 w-full text-current"
                     type="range"
-                    min={SLIDERS.y.min}
-                    max={yCeil}
+                    min={SLIDERS.x.min}
+                    max={xCeil}
                     step={0.01}
-                    value={ySlider}
-                    aria-label="Money put in the pool, slider"
-                    onChange={(e) => onYSlide(Number(e.target.value))}
+                    value={xSlider}
+                    aria-label="Tokens put in the pool, slider"
+                    onChange={(e) => onXSlide(Number(e.target.value))}
                   />
+                  {view.xHint ? <p className="col-span-2 text-sm text-gray-500 dark:text-white/45">{view.xHint}</p> : null}
                 </div>
-              )}
 
-              <div className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between">
-                <span id="quoteLbl" className="font-medium">
-                  Money in the pool is counted in
-                </span>
-                <div role="group" aria-labelledby="quoteLbl" className="grid w-full grid-cols-2 gap-2 sm:w-auto">
-                  <button type="button" aria-pressed={pool.quote === "SOL"} className={pool.quote === "SOL" ? segOn : segOff} onClick={() => onQuote("SOL")}>
-                    {pool.quoteSymbol}
-                  </button>
-                  <button type="button" aria-pressed={pool.quote === "USD"} className={pool.quote === "USD" ? segOn : segOff} onClick={() => onQuote("USD")}>
-                    USD
-                  </button>
-                </div>
-              </div>
-
-              {pool.quote === "SOL" && (
-                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-black/10 py-3 dark:border-white/10">
-                  <label htmlFor="amm-sol" className="font-medium">
-                    Price of 1 {pool.quoteSymbol} in dollars
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold">$</span>
+                {pool.mode === "mcap" && (
+                  <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 py-3.5">
+                    <label htmlFor="amm-mc" className="min-w-0 font-medium leading-snug">
+                      Market cap you want to start at{" "}
+                      <span className="whitespace-nowrap">
+                        (
+                        <Tip
+                          id="t-mc2"
+                          text="Market cap is the price of one token times every token that exists, like pricing a whole jar of marbles from the price of one."
+                        >
+                          market cap
+                        </Tip>
+                        )
+                      </span>
+                      , in dollars
+                    </label>
                     <input
-                      id="amm-sol"
-                      className={`${numInput} w-[7em] ${bad("sol") ? "underline decoration-wavy decoration-2 underline-offset-4" : ""}`}
+                      id="amm-mc"
+                      className={`${numInput} ${bad("mc") ? numBad : ""}`}
                       type="text"
                       inputMode="decimal"
                       autoComplete="off"
                       spellCheck={false}
-                      aria-invalid={bad("sol") || undefined}
-                      value={solStr}
-                      onChange={(e) => onSol(e.target.value)}
-                      onBlur={() => reformat(solStr, setSolStr)}
+                      aria-invalid={bad("mc") || undefined}
+                      value={mcStr}
+                      onChange={(e) => onMc(e.target.value)}
+                      onBlur={() => reformat(mcStr, setMcStr)}
+                    />
+                    <input
+                      className="amm-range col-span-2 w-full text-current"
+                      type="range"
+                      min={SLIDERS.mc.min}
+                      max={SLIDERS.mc.max}
+                      step={0.01}
+                      value={mcSlider}
+                      aria-label="Market cap you want, slider"
+                      onChange={(e) => onMcSlide(Number(e.target.value))}
+                    />
+                    {view.mcHint ? <p className="col-span-2 text-sm text-gray-500 dark:text-white/45">{view.mcHint}</p> : null}
+                  </div>
+                )}
+
+                {pool.mode === "pool" && (
+                  <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 py-3.5">
+                    <label htmlFor="amm-y" className="min-w-0 font-medium leading-snug">
+                      {unit} put in the pool (
+                      <Tip id="t-y" text="y is how much money (SOL or dollars) is sitting in the pool, ready to pay people who sell tokens back.">
+                        y
+                      </Tip>
+                      )
+                    </label>
+                    <input
+                      id="amm-y"
+                      className={`${numInput} ${bad("y") ? numBad : ""}`}
+                      type="text"
+                      inputMode="decimal"
+                      autoComplete="off"
+                      spellCheck={false}
+                      aria-invalid={bad("y") || undefined}
+                      value={yStr}
+                      onChange={(e) => onY(e.target.value)}
+                      onBlur={() => reformat(yStr, setYStr)}
+                    />
+                    <input
+                      className="amm-range col-span-2 w-full text-current"
+                      type="range"
+                      min={SLIDERS.y.min}
+                      max={yCeil}
+                      step={0.01}
+                      value={ySlider}
+                      aria-label="Money put in the pool, slider"
+                      onChange={(e) => onYSlide(Number(e.target.value))}
                     />
                   </div>
+                )}
+
+                <div className="flex flex-col gap-2.5 py-4 sm:flex-row sm:items-center sm:justify-between">
+                  <span id="quoteLbl" className="font-medium">
+                    Money in the pool is counted in
+                  </span>
+                  <div role="group" aria-labelledby="quoteLbl" className={`${segTrack} w-full sm:w-56`}>
+                    <button type="button" aria-pressed={pool.quote === "SOL"} className={pool.quote === "SOL" ? segOn : segOff} onClick={() => onQuote("SOL")}>
+                      {pool.quoteSymbol}
+                    </button>
+                    <button type="button" aria-pressed={pool.quote === "USD"} className={pool.quote === "USD" ? segOn : segOff} onClick={() => onQuote("USD")}>
+                      USD
+                    </button>
+                  </div>
                 </div>
-              )}
+
+                {pool.quote === "SOL" && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 py-3.5">
+                    <label htmlFor="amm-sol" className="font-medium">
+                      Price of 1 {pool.quoteSymbol} in dollars
+                    </label>
+                    <div className="relative">
+                      <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-bold text-gray-500 dark:text-white/50">$</span>
+                      <input
+                        id="amm-sol"
+                        className={`${numInput} w-[8em] max-w-none !pl-7 ${bad("sol") ? numBad : ""}`}
+                        type="text"
+                        inputMode="decimal"
+                        autoComplete="off"
+                        spellCheck={false}
+                        aria-invalid={bad("sol") || undefined}
+                        value={solStr}
+                        onChange={(e) => onSol(e.target.value)}
+                        onBlur={() => reformat(solStr, setSolStr)}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
 
               {view.errors.length > 0 && (
-                <p className="mt-2.5 text-[0.9rem] font-medium" role="alert">
-                  ⚠ {view.errors.join(" ")}
+                <p className={alertBox} role="alert">
+                  <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden />
+                  <span>{view.errors.join(" ")}</span>
                 </p>
               )}
 
               {view.solved && <SolvedBlock solved={view.solved} symbol={pool.quoteSymbol} />}
             </section>
 
-            <section className="mt-11 border-t-[3px] border-black pt-4 dark:border-white" aria-labelledby="s2">
-              <Step kicker="STEP 2" title="Read the pool" id="s2" />
-              <dl className="grid grid-cols-[minmax(0,1fr)_auto] border-t border-black/10 dark:border-white/10">
-                <dt className="border-b border-black/10 py-3 pr-3 font-medium dark:border-white/10">
-                  <Tip id="t-price" text="The price of one token is simply the money in the pool divided by the tokens in the pool (y ÷ x).">
-                    Price
-                  </Tip>
-                  <span className="mt-0.5 block text-sm font-normal text-gray-500 dark:text-white/45">money ÷ tokens, y ÷ x</span>
-                </dt>
-                <dd className="m-0 max-w-[62%] border-b border-black/10 py-3 text-right font-bold tabular-nums dark:border-white/10">
-                  {view.priceUsd}
-                  {view.priceQuote ? <small className="mt-0.5 block text-sm font-normal text-gray-500 dark:text-white/45">{view.priceQuote}</small> : null}
-                </dd>
-
-                <dt className="border-b border-black/10 py-3 pr-3 font-medium dark:border-white/10">
-                  <Tip id="t-mc" text="Market cap is the price of one token times every token that exists, like pricing a whole jar of marbles from the price of one.">
-                    Market cap
-                  </Tip>
-                  <span className="mt-0.5 block text-sm font-normal text-gray-500 dark:text-white/45">price × all tokens</span>
-                </dt>
-                <dd className="m-0 max-w-[62%] border-b border-black/10 py-3 text-right font-bold tabular-nums dark:border-white/10">
-                  {view.mcap}
-                  {view.mcapQ ? <small className="mt-0.5 block text-sm font-normal text-gray-500 dark:text-white/45">{view.mcapQ}</small> : null}
-                </dd>
-
-                <dt className="border-b border-black/10 py-3 pr-3 font-medium dark:border-white/10">
-                  <Tip id="t-k" text="k is tokens times money (x × y), a magic number the pool keeps the same whenever someone trades.">
-                    k
-                  </Tip>
-                  <span className="mt-0.5 block text-sm font-normal text-gray-500 dark:text-white/45">tokens × money</span>
-                </dt>
-                <dd className="m-0 max-w-[62%] border-b border-black/10 py-3 text-right font-bold tabular-nums dark:border-white/10">{view.k}</dd>
-
-                <dt className="border-b border-black/10 py-3 pr-3 font-medium dark:border-white/10">
-                  Pool balances
-                  <span className="mt-0.5 block text-sm font-normal text-gray-500 dark:text-white/45">what&apos;s in the jar right now</span>
-                </dt>
-                <dd className="m-0 max-w-[62%] border-b border-black/10 py-3 text-right font-bold tabular-nums dark:border-white/10">
-                  {view.balX}
-                  {view.balY ? <small className="mt-0.5 block text-sm font-normal text-gray-500 dark:text-white/45">{view.balY}</small> : null}
-                </dd>
+            <section id="s2-card" className={`${card} mt-5 scroll-mt-20`} aria-labelledby="s2">
+              <Step n="2" kicker="Step 2" title="Read the pool" id="s2" />
+              <dl className="grid grid-cols-2 gap-2.5 sm:gap-3">
+                <div className="col-span-2 rounded-2xl bg-purple-500/[0.08] p-4 sm:col-span-1 dark:bg-purple-400/[0.12]">
+                  <dt className="text-sm font-medium text-gray-600 dark:text-white/65">
+                    <Tip id="t-price" text="The price of one token is simply the money in the pool divided by the tokens in the pool (y ÷ x).">
+                      Price
+                    </Tip>
+                  </dt>
+                  <dd className="m-0 mt-1 break-words text-2xl font-bold tabular-nums tracking-tight sm:text-3xl">{view.priceUsd}</dd>
+                  {view.priceQuote ? <dd className="m-0 mt-0.5 text-sm tabular-nums text-gray-600 dark:text-white/60">{view.priceQuote}</dd> : null}
+                  <dd className="m-0 mt-1 text-xs text-gray-500 dark:text-white/45">money ÷ tokens, y ÷ x</dd>
+                </div>
+                <div className={`${inner} col-span-2 p-4 sm:col-span-1`}>
+                  <dt className="text-sm font-medium text-gray-600 dark:text-white/65">
+                    <Tip id="t-mc" text="Market cap is the price of one token times every token that exists, like pricing a whole jar of marbles from the price of one.">
+                      Market cap
+                    </Tip>
+                  </dt>
+                  <dd className="m-0 mt-1 break-words text-2xl font-bold tabular-nums tracking-tight sm:text-3xl">{view.mcap}</dd>
+                  {view.mcapQ ? <dd className="m-0 mt-0.5 text-sm tabular-nums text-gray-600 dark:text-white/60">{view.mcapQ}</dd> : null}
+                  <dd className="m-0 mt-1 text-xs text-gray-500 dark:text-white/45">price × all tokens</dd>
+                </div>
+                <div className={`${inner} p-4`}>
+                  <dt className="text-sm font-medium text-gray-600 dark:text-white/65">
+                    <Tip id="t-k" text="k is tokens times money (x × y), a magic number the pool keeps the same whenever someone trades.">
+                      k
+                    </Tip>
+                  </dt>
+                  <dd className="m-0 mt-1 break-words text-lg font-bold tabular-nums sm:text-xl">{view.k}</dd>
+                  <dd className="m-0 mt-1 text-xs text-gray-500 dark:text-white/45">tokens × money</dd>
+                </div>
+                <div className={`${inner} p-4`}>
+                  <dt className="text-sm font-medium text-gray-600 dark:text-white/65">Pool balances</dt>
+                  <dd className="m-0 mt-1 text-xs text-gray-500 dark:text-white/45">what&apos;s in the jar right now</dd>
+                  <dd className="m-0 mt-1.5 break-words text-lg font-bold tabular-nums sm:text-xl">{view.balX}</dd>
+                  {view.balY ? <dd className="m-0 mt-0.5 whitespace-pre-line text-sm tabular-nums text-gray-600 dark:text-white/60">{view.balY}</dd> : null}
+                </div>
               </dl>
             </section>
 
-            <section className="mt-11 border-t-[3px] border-black pt-4 dark:border-white" aria-labelledby="s3">
-              <Step kicker="STEP 3" title="See the pool" id="s3" />
-              <div className="grid items-end gap-7 sm:grid-cols-[1fr_1.25fr]">
-                <div className="min-w-0">
-                  <div className="grid h-[260px] grid-cols-2 gap-5">
+            <section id="s3-card" className={`${card} mt-5 scroll-mt-20`} aria-labelledby="s3">
+              <Step n="3" kicker="Step 3" title="See the pool" id="s3" />
+              <div className="grid items-stretch gap-4 sm:grid-cols-2">
+                <div className={`${inner} flex min-w-0 flex-col p-4`}>
+                  <div className="grid h-[240px] grid-cols-2 gap-4 sm:h-[260px]">
                     <Jar
                       hatch
                       height={view.barX}
@@ -800,32 +857,36 @@ export default function AmmDemoPage() {
                       }
                     />
                   </div>
-                  <p className="mt-2.5 text-sm text-gray-500 dark:text-white/45">
+                  <p className="mt-3 text-sm leading-snug text-gray-500 dark:text-white/50">
                     Bar heights show each side in dollars, so you can compare them. At today&apos;s price, both sides of a pool are always worth the same.
                   </p>
                 </div>
-                <div className="min-w-0">
+                <div className={`${inner} flex min-w-0 flex-col p-3 sm:p-4`}>
                   <Curve ok={view.ok} curve={curve} quote={unit} />
-                  <p className="mt-2.5 text-sm text-gray-500 dark:text-white/45">
+                  <p className="mt-2 px-1 text-sm leading-snug text-gray-500 dark:text-white/50">
                     Every spot on this curve has the same k. Buying slides the dot left and up: fewer tokens, more money, higher price.
                   </p>
                 </div>
               </div>
             </section>
 
-            <section className="mt-11 border-t-[3px] border-black pt-4 dark:border-white" aria-labelledby="s4">
-              <Step kicker="STEP 4" title="Buy some tokens" id="s4" />
-              {loaded ? <p className="mb-3 font-medium">Simulation, no real trade.</p> : null}
-              <div className="flex flex-wrap items-end gap-3.5">
-                <div className="min-w-0 flex-1 basis-[min(100%,12rem)]">
-                  <label htmlFor="amm-spend" className="mb-1 block font-medium">
-                    Dollars to spend
-                  </label>
-                  <div className="flex items-baseline gap-1 border-b-2 border-black dark:border-white">
-                    <span className="font-bold">$</span>
+            <section id="s4-card" className={`${card} mt-5 scroll-mt-20`} aria-labelledby="s4">
+              <Step n="4" kicker="Step 4" title="Buy some tokens" id="s4" />
+              {loaded ? (
+                <p className="mb-3 inline-flex rounded-full bg-purple-500/10 px-3 py-1 text-sm font-medium text-purple-700 dark:text-purple-300">
+                  Simulation, no real trade.
+                </p>
+              ) : null}
+              <div className={`${inner} p-4`}>
+                <label htmlFor="amm-spend" className="block text-sm font-medium text-gray-600 dark:text-white/65">
+                  Dollars to spend
+                </label>
+                <div className="mt-1 flex flex-col gap-3 min-[480px]:flex-row min-[480px]:items-center">
+                  <div className="flex min-w-0 flex-1 items-baseline gap-1">
+                    <span className="text-[1.8rem] font-bold text-gray-400 dark:text-white/40">$</span>
                     <input
                       id="amm-spend"
-                      className="w-full border-0 bg-transparent py-1 font-[inherit] text-[1.4rem] tabular-nums text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-500 dark:text-white"
+                      className="w-full min-w-0 border-0 bg-transparent py-1 font-[inherit] text-[2rem] font-bold tabular-nums tracking-tight text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-500 dark:text-white"
                       type="text"
                       inputMode="decimal"
                       autoComplete="off"
@@ -838,33 +899,33 @@ export default function AmmDemoPage() {
                       }}
                     />
                   </div>
-                </div>
-                <button type="button" className={btnPrimary} onClick={() => doBuy(parseNum(spendStr))}>
-                  Buy tokens
-                </button>
-              </div>
-              <div className="mt-3 flex flex-wrap gap-2" aria-label="Quick amounts">
-                {[
-                  [10, "$10"],
-                  [100, "$100"],
-                  [1000, "$1,000"],
-                  [5000, "$5,000"],
-                ].map(([amt, label]) => (
-                  <button
-                    key={label}
-                    type="button"
-                    className={btnUtility}
-                    onClick={() => {
-                      const n = Number(amt);
-                      setSpendStr(inputFmt(n));
-                      doBuy(n);
-                    }}
-                  >
-                    {label}
+                  <button type="button" className={`${btnPrimary} w-full min-[480px]:w-auto`} onClick={() => doBuy(parseNum(spendStr))}>
+                    Buy tokens
                   </button>
-                ))}
+                </div>
+                <div className="mt-3 grid grid-cols-4 gap-2" aria-label="Quick amounts">
+                  {[
+                    [10, "$10"],
+                    [100, "$100"],
+                    [1000, "$1,000"],
+                    [5000, "$5,000"],
+                  ].map(([amt, label]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      className={`${btnUtility} !px-2`}
+                      onClick={() => {
+                        const n = Number(amt);
+                        setSpendStr(inputFmt(n));
+                        doBuy(n);
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <label className="mt-3.5 flex min-h-11 cursor-pointer items-center gap-2 text-[0.95rem]">
+              <label className="mt-3 flex min-h-11 cursor-pointer items-center gap-2.5 text-[0.95rem]">
                 <input
                   type="checkbox"
                   className="h-[18px] w-[18px] accent-purple-500"
@@ -874,34 +935,39 @@ export default function AmmDemoPage() {
                 Take a 0.3% trading fee (kept in the pool, like many real pools)
               </label>
               {buyErr ? (
-                <p className="mt-2.5 text-[0.9rem] font-medium" role="alert">
-                  ⚠ {buyErr}
+                <p className={alertBox} role="alert">
+                  <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden />
+                  <span>{buyErr}</span>
                 </p>
               ) : null}
               {pool.last && <Result t={pool.last} quote={unit} />}
             </section>
 
-            <section className="mt-11 border-t-[3px] border-black pt-4 dark:border-white" aria-labelledby="s5">
-              <Step kicker="LOG" title="Your trades" id="s5" />
-              {pool.trades.length === 0 ? (
-                <p className="text-gray-500 dark:text-white/45">No trades yet. Buy something above.</p>
-              ) : (
-                <History trades={pool.trades} qu={qu} />
-              )}
-              <div className="mt-3.5 flex flex-wrap items-center gap-3">
-                <p className="text-sm text-gray-500 dark:text-white/45">
-                  {pool.trades.length > 0
-                    ? `${pool.trades.length} ${pool.trades.length === 1 ? "trade" : "trades"} since the pool was set.`
-                    : ""}
-                </p>
-                <button type="button" className={`${btnSecondary} ml-auto`} onClick={() => applyFresh(freshPool(pool))}>
+            <section className={`${card} mt-5`} aria-labelledby="s5">
+              <div className="flex items-start justify-between gap-3">
+                <Step n={<ListOrdered size={16} aria-hidden />} kicker="Log" title="Your trades" id="s5" />
+                <button type="button" className={`${btnSecondary} shrink-0 !min-h-10 px-4 text-sm`} onClick={() => applyFresh(freshPool(pool))}>
+                  <RotateCcw size={15} aria-hidden />
                   Reset pool
                 </button>
               </div>
+              {pool.trades.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-black/15 px-4 py-8 text-center dark:border-white/15">
+                  <p className="font-medium">No trades yet</p>
+                  <p className="mt-1 text-sm text-gray-500 dark:text-white/50">Buy something above and each trade shows up here.</p>
+                </div>
+              ) : (
+                <History trades={pool.trades} qu={qu} />
+              )}
+              {pool.trades.length > 0 ? (
+                <p className="mt-3 text-sm text-gray-500 dark:text-white/45">
+                  {`${pool.trades.length} ${pool.trades.length === 1 ? "trade" : "trades"} since the pool was set.`}
+                </p>
+              ) : null}
             </section>
 
-            <footer className="mt-14 border-t border-black/10 pt-4 dark:border-white/10">
-              <p className="text-sm text-gray-500 dark:text-white/45">
+            <footer className="mt-8 px-1">
+              <p className="text-center text-sm text-gray-500 dark:text-white/45 sm:text-left">
                 Made for learning. No fees unless you switch them on, no real money, and prices are pretend.
               </p>
               <div className="mt-4 flex flex-col gap-2 min-[420px]:flex-row min-[420px]:flex-wrap">
@@ -923,16 +989,16 @@ export default function AmmDemoPage() {
 function SolvedBlock({ solved, symbol }: { solved: Solved; symbol: string }) {
   if (!solved.ok) {
     return (
-      <p className="mt-4 border-l-[5px] border-purple-500 pl-4 text-lg leading-snug" aria-live="polite">
+      <p className="mt-4 rounded-2xl border-l-4 border-purple-500 bg-purple-500/[0.06] px-4 py-3 text-lg leading-snug" aria-live="polite">
         Fix the settings above to see how much money the pool needs.
       </p>
     );
   }
   return (
-    <p className="mt-4 border-l-[5px] border-purple-500 pl-4 text-lg leading-snug" aria-live="polite">
+    <p className="mt-4 rounded-2xl border-l-4 border-purple-500 bg-purple-500/[0.06] px-4 py-3 text-lg leading-snug" aria-live="polite">
       To start at a <b>{solved.mcap} market cap</b>, put{" "}
       <b className="text-purple-600 dark:text-purple-400">{solved.money}</b> next to your <b>{solved.tokens} tokens</b>.
-      <span className="mt-1 block text-sm font-normal text-gray-500 dark:text-white/45">
+      <span className="mt-1 block text-sm font-normal text-gray-600 dark:text-white/55">
         That makes one token cost {solved.price}
         {solved.sol ? ` (${solved.sol} ${symbol}). ` : ". "}
         <Tip
@@ -959,9 +1025,9 @@ function Jar({
 }) {
   return (
     <div className="flex h-full min-w-0 flex-col">
-      <div className="relative min-h-0 flex-1 overflow-hidden border-x-[3px] border-b-[3px] border-current">
+      <div className="relative min-h-0 flex-1 overflow-hidden rounded-t-xl rounded-b-md border-x-2 border-b-2 border-current/70 bg-white/60 dark:bg-black/30">
         <div
-          className={`amm-fill absolute inset-x-0 bottom-0 ${hatch ? "" : "bg-purple-500"}`}
+          className={`amm-fill absolute inset-x-0 bottom-0 ${hatch ? "text-purple-600 dark:text-purple-300" : "bg-purple-500"}`}
           style={{
             height: `${Math.max(0, Math.min(100, height))}%`,
             backgroundImage: hatch ? "repeating-linear-gradient(135deg, currentColor 0 3px, transparent 3px 9px)" : undefined,
@@ -978,6 +1044,7 @@ function Jar({
 
 function Curve({ ok, curve, quote }: { ok: boolean; curve: ReturnType<typeof curveModel>; quote: string }) {
   const { W, H, L, R, T, B } = CURVE;
+  const axis = "stroke-black/30 dark:stroke-white/30";
   return (
     <svg
       className="block h-auto w-full text-gray-900 dark:text-white"
@@ -988,10 +1055,10 @@ function Curve({ ok, curve, quote }: { ok: boolean; curve: ReturnType<typeof cur
     >
       {ok && curve ? (
         <>
-          <line className="stroke-current" strokeWidth={2} x1={L} y1={T} x2={L} y2={H - B} />
-          <line className="stroke-current" strokeWidth={2} x1={L} y1={H - B} x2={W - R} y2={H - B} />
-          <path className="fill-none stroke-current" strokeWidth={2.5} d={curve.d} />
-          <text x={(L + W - R) / 2} y={H - 10} textAnchor="middle" fontSize={12} fill="currentColor">
+          <line className={axis} strokeWidth={1.5} x1={L} y1={T} x2={L} y2={H - B} />
+          <line className={axis} strokeWidth={1.5} x1={L} y1={H - B} x2={W - R} y2={H - B} />
+          <path className="fill-none stroke-purple-600 dark:stroke-purple-400" strokeWidth={2.5} strokeLinecap="round" d={curve.d} />
+          <text x={(L + W - R) / 2} y={H - 10} textAnchor="middle" fontSize={12} fill="currentColor" opacity={0.6}>
             tokens in pool (x) →
           </text>
           <text
@@ -999,21 +1066,22 @@ function Curve({ ok, curve, quote }: { ok: boolean; curve: ReturnType<typeof cur
             textAnchor="middle"
             fontSize={12}
             fill="currentColor"
+            opacity={0.6}
           >
             {quote} in pool (y) →
           </text>
           {curve.trails.map((pt, i) => (
-            <circle key={i} className="fill-gray-500" cx={pt.cx} cy={pt.cy} r={3} />
+            <circle key={i} className="fill-gray-400 dark:fill-white/40" cx={pt.cx} cy={pt.cy} r={3} />
           ))}
           <line className="amm-guide stroke-purple-500" strokeDasharray="3 4" strokeWidth={1.5} x1={L} y1={curve.cy} x2={curve.cx} y2={curve.cy} />
           <line className="amm-guide stroke-purple-500" strokeDasharray="3 4" strokeWidth={1.5} x1={curve.cx} y1={H - B} x2={curve.cx} y2={curve.cy} />
-          <circle className="amm-dot fill-purple-500 stroke-current" strokeWidth={2} cx={curve.cx} cy={curve.cy} r={7} />
+          <circle className="amm-dot fill-purple-500 stroke-white dark:stroke-black" strokeWidth={2.5} cx={curve.cx} cy={curve.cy} r={7} />
           <text x={curve.nowX} y={curve.nowY} fontSize={12} fontWeight={700} fill="currentColor">
             now
           </text>
         </>
       ) : (
-        <text x={W / 2} y={H / 2} textAnchor="middle" fontSize={12} fill="currentColor">
+        <text x={W / 2} y={H / 2} textAnchor="middle" fontSize={12} fill="currentColor" opacity={0.6}>
           Fix the pool settings to see the curve.
         </text>
       )}
@@ -1022,40 +1090,42 @@ function Curve({ ok, curve, quote }: { ok: boolean; curve: ReturnType<typeof cur
 }
 
 function Result({ t, quote }: { t: NonNullable<Pool["last"]>; quote: string }) {
+  const row = "border-b border-black/[0.06] py-2 pr-3 last:border-0 dark:border-white/[0.08]";
+  const val = "m-0 border-b border-black/[0.06] py-2 text-right font-medium tabular-nums last:border-0 dark:border-white/[0.08]";
   return (
-    <div className="mt-5 border-l-[5px] border-purple-500 pl-4" aria-live="polite">
-      <p className="mb-2.5 text-[1.15rem]">
+    <div className="mt-4 rounded-2xl border border-purple-500/20 bg-purple-500/[0.05] p-4" aria-live="polite">
+      <p className="mb-2 text-[1.1rem] leading-snug">
         You spent <b>{usd(t.dollars)}</b> and got <b>{fmt(t.out)} tokens</b>. The price went up{" "}
         <b className="text-purple-600 dark:text-purple-400">{pct(t.move)}</b>.
       </p>
-      <dl className="grid grid-cols-[minmax(0,1fr)_auto] text-[0.97rem]">
-        <dt className="border-b border-dashed border-black/15 py-1.5 pr-3 dark:border-white/15">Price before</dt>
-        <dd className="m-0 border-b border-dashed border-black/15 py-1.5 text-right font-medium tabular-nums dark:border-white/15">{usd(t.before * t.qu)}</dd>
-        <dt className="border-b border-dashed border-black/15 py-1.5 pr-3 dark:border-white/15">Average price you paid</dt>
-        <dd className="m-0 border-b border-dashed border-black/15 py-1.5 text-right font-medium tabular-nums dark:border-white/15">{usd((t.qIn / t.out) * t.qu)}</dd>
-        <dt className="border-b border-dashed border-black/15 py-1.5 pr-3 dark:border-white/15">
+      <dl className="grid grid-cols-[minmax(0,1fr)_auto] text-[0.95rem]">
+        <dt className={row}>Price before</dt>
+        <dd className={val}>{usd(t.before * t.qu)}</dd>
+        <dt className={row}>Average price you paid</dt>
+        <dd className={val}>{usd((t.qIn / t.out) * t.qu)}</dd>
+        <dt className={row}>
           <Tip id="t-slip" text="Slippage is how much more you paid per token than the price showing before you bought, because your own buy pushed the price up.">
             Slippage
           </Tip>
           <span className="mt-0.5 block text-sm font-normal text-gray-500 dark:text-white/45">how much extra you paid per token</span>
         </dt>
-        <dd className="m-0 border-b border-dashed border-black/15 py-1.5 text-right font-medium tabular-nums dark:border-white/15">{pct(t.slip)}</dd>
-        <dt className="border-b border-dashed border-black/15 py-1.5 pr-3 dark:border-white/15">Price after</dt>
-        <dd className="m-0 border-b border-dashed border-black/15 py-1.5 text-right font-medium tabular-nums dark:border-white/15">
+        <dd className={val}>{pct(t.slip)}</dd>
+        <dt className={row}>Price after</dt>
+        <dd className={val}>
           {usd(t.after * t.qu)} <span className="font-normal">({fmt(t.after)} {quote})</span>
         </dd>
-        <dt className="border-b border-dashed border-black/15 py-1.5 pr-3 dark:border-white/15">Price move (before → after)</dt>
-        <dd className="m-0 border-b border-dashed border-black/15 py-1.5 text-right font-medium tabular-nums text-purple-600 dark:border-white/15 dark:text-purple-400">{pct(t.move)}</dd>
+        <dt className={row}>Price move (before → after)</dt>
+        <dd className={`${val} text-purple-600 dark:text-purple-400`}>{pct(t.move)}</dd>
         {t.feeOn && (
           <>
-            <dt className="border-b border-dashed border-black/15 py-1.5 pr-3 dark:border-white/15">Fee taken (0.3%)</dt>
-            <dd className="m-0 border-b border-dashed border-black/15 py-1.5 text-right font-medium tabular-nums dark:border-white/15">
+            <dt className={row}>Fee taken (0.3%)</dt>
+            <dd className={val}>
               {fmt(t.fee)} {quote}
             </dd>
           </>
         )}
-        <dt className="border-b border-dashed border-black/15 py-1.5 pr-3 dark:border-white/15">Pool now</dt>
-        <dd className="m-0 border-b border-dashed border-black/15 py-1.5 text-right font-medium tabular-nums dark:border-white/15">
+        <dt className={row}>Pool now</dt>
+        <dd className={val}>
           {fmt(t.x)} tokens · {fmt(t.y)} {quote}
         </dd>
       </dl>
@@ -1066,13 +1136,21 @@ function Result({ t, quote }: { t: NonNullable<Pool["last"]>; quote: string }) {
 function History({ trades, qu }: { trades: Pool["trades"]; qu: number }) {
   return (
     <>
-      <ul className="divide-y divide-black/10 sm:hidden dark:divide-white/10">
+      <ul className="divide-y divide-black/[0.06] sm:hidden dark:divide-white/[0.08]">
         {trades.map((t) => (
-          <li key={t.n} className="py-2.5 text-sm leading-relaxed">
-            <b>#{t.n}</b> · spent {usd(t.dollars)} → got <b>{fmt(t.out)}</b> tokens
-            <br />
-            price after {usd(t.after * qu)} · slippage {pct(t.slip)} · move{" "}
-            <span className="text-purple-600 dark:text-purple-400">{pct(t.move)}</span>
+          <li key={t.n} className="py-3 text-sm leading-relaxed">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold">#{t.n} · spent {usd(t.dollars)}</span>
+              <span className="rounded-full bg-purple-500/10 px-2 py-0.5 text-xs font-semibold tabular-nums text-purple-700 dark:text-purple-300">
+                {pct(t.move)}
+              </span>
+            </div>
+            <div className="mt-0.5">
+              got <b>{fmt(t.out)}</b> tokens
+            </div>
+            <div className="text-gray-500 dark:text-white/50">
+              price after {usd(t.after * qu)} · slippage {pct(t.slip)}
+            </div>
           </li>
         ))}
       </ul>
@@ -1092,12 +1170,12 @@ function History({ trades, qu }: { trades: Pool["trades"]; qu: number }) {
         <tbody>
           {trades.map((t) => (
             <tr key={t.n}>
-              <td className="border-b border-black/10 py-2 text-left dark:border-white/10">{t.n}</td>
-              <td className="border-b border-black/10 py-2 text-right dark:border-white/10">{usd(t.dollars)}</td>
-              <td className="border-b border-black/10 py-2 text-right dark:border-white/10">{fmt(t.out)}</td>
-              <td className="border-b border-black/10 py-2 text-right dark:border-white/10">{usd(t.after * qu)}</td>
-              <td className="border-b border-black/10 py-2 text-right dark:border-white/10">{pct(t.slip)}</td>
-              <td className="border-b border-black/10 py-2 text-right text-purple-600 dark:border-white/10 dark:text-purple-400">{pct(t.move)}</td>
+              <td className="border-b border-black/[0.06] py-2.5 text-left dark:border-white/[0.08]">{t.n}</td>
+              <td className="border-b border-black/[0.06] py-2.5 text-right dark:border-white/[0.08]">{usd(t.dollars)}</td>
+              <td className="border-b border-black/[0.06] py-2.5 text-right dark:border-white/[0.08]">{fmt(t.out)}</td>
+              <td className="border-b border-black/[0.06] py-2.5 text-right dark:border-white/[0.08]">{usd(t.after * qu)}</td>
+              <td className="border-b border-black/[0.06] py-2.5 text-right dark:border-white/[0.08]">{pct(t.slip)}</td>
+              <td className="border-b border-black/[0.06] py-2.5 text-right text-purple-600 dark:border-white/[0.08] dark:text-purple-400">{pct(t.move)}</td>
             </tr>
           ))}
         </tbody>
