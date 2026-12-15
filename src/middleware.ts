@@ -8,6 +8,7 @@ import {
   makeNonce,
   WALLET_SECURITY_HEADERS,
 } from "@/lib/csp";
+import { claimHostRewrite, isClaimHost } from "@/lib/claim-fees";
 
 /**
  * SEO / host hygiene + default entry:
@@ -56,6 +57,16 @@ async function route(request: NextRequest): Promise<NextResponse> {
     url.host = "sol.new";
     url.protocol = "https:";
     return NextResponse.redirect(url, 308);
+  }
+
+  // claim.sol.new — dedicated fee-claim site, served by the /claim-fees route.
+  if (isClaimHost(host) || isClaimHost(request.nextUrl.hostname)) {
+    const to = claimHostRewrite(path);
+    if (to) {
+      url.pathname = to;
+      return NextResponse.rewrite(url);
+    }
+    return NextResponse.next();
   }
 
   // Default product entry:
