@@ -3,8 +3,7 @@
 import Link from "next/link";
 import { Sparkles, TrendingUp } from "lucide-react";
 import { btnSecondary } from "@/lib/ui-buttons";
-import { SolUsd } from "@/components/sol-balance";
-import { CURVE_LAUNCH_SOL } from "@/lib/curve-launch";
+import { CURVE_CREATOR_FEE_SHARE_PCT } from "@/lib/curve-launch";
 
 /**
  * Flat vs Curve picker shown at the top of /create and /curve.
@@ -41,8 +40,7 @@ export function LaunchTypeChoice({ active }: { active: "flat" | "curve" }) {
           <TrendingUp size={14} className="text-orange-500" aria-hidden /> Curve
         </span>
         <span className="text-[11px] font-normal leading-snug text-gray-500 dark:text-white/50">
-          Tradable instantly · ~{CURVE_LAUNCH_SOL} SOL
-          <SolUsd sol={CURVE_LAUNCH_SOL} />
+          Tradable instantly · {CURVE_CREATOR_FEE_SHARE_PCT}% of fees to you · free, sol.new pays
         </span>
       </Link>
     </div>

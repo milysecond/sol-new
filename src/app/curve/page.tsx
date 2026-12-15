@@ -10,7 +10,6 @@ import { AnimatedIcon } from "@/components/animated-icon";
 import { Spinner } from "@/components/spinner";
 import { ImageDropZone } from "@/components/image-drop";
 import { LaunchTypeChoice } from "@/components/launch-type-choice";
-import { SolBalance, SolUsd } from "@/components/sol-balance";
 import { useWallet } from "@/lib/wallet-context";
 import { useNetwork } from "@/lib/network";
 import { getPasskeyKeypair } from "@/lib/passkey-wallet";
@@ -21,7 +20,14 @@ import { jupiterBuyUrl } from "@/lib/manage-token/links";
 import { shareOrCopy, tokenLaunchSharePayload } from "@/lib/share-copy";
 import { IMAGE_TYPES, uploadTokenImage } from "@/lib/create-token/image";
 import { NAME_MAX_BYTES, SYMBOL_MAX_BYTES } from "@/lib/create-token/token";
-import { CURVE_GRADUATION_SOL, CURVE_LAUNCH_SOL, DBC_PARTNER_CONFIG_MAINNET, verifyCurveTx } from "@/lib/curve-launch";
+import {
+  CURVE_CREATOR_FEE_SHARE_PCT,
+  CURVE_GRADUATION_SOL,
+  CURVE_SPONSOR_COST_SOL,
+  CURVE_TRADING_FEE_PCT,
+  DBC_PARTNER_CONFIG_MAINNET,
+  verifyCurveTx,
+} from "@/lib/curve-launch";
 import { btnPrimary, btnSecondary, btnUtility } from "@/lib/ui-buttons";
 
 type Status = "idle" | "auth" | "uploading" | "building" | "signing" | "sending" | "confirming" | "done" | "error";
@@ -63,7 +69,7 @@ function CopyButton({ value }: { value: string }) {
 }
 
 export default function CurveLaunchPage() {
-  const { publicKey, walletLabel, walletKind, connect, connectExternal, loading: walletLoading, refreshBalance, balance } = useWallet();
+  const { publicKey, walletLabel, walletKind, connect, connectExternal, loading: walletLoading, refreshBalance } = useWallet();
   const { network, rpc, rotateMainnetRpc } = useNetwork();
 
   const [name, setName] = useState("");
@@ -314,7 +320,6 @@ export default function CurveLaunchPage() {
     else void handleLaunch();
   };
   const primaryDisabled = publicKey ? !canSubmit : walletLoading;
-  const low = publicKey && balance != null && balance < CURVE_LAUNCH_SOL;
 
   return (
     <div className="min-h-dvh bg-white dark:bg-black text-gray-900 dark:text-white flex flex-col">
@@ -326,8 +331,7 @@ export default function CurveLaunchPage() {
               <AnimatedIcon icon={TrendingUp} size={26} className="text-orange-500" />
               <h1 className="text-2xl font-bold tracking-tight">Launch on a curve</h1>
               <p className="text-xs sm:text-sm text-gray-500 dark:text-white/50" data-testid="curve-explainer">
-                Tradable instantly · graduates at ~{CURVE_GRADUATION_SOL} SOL · ~{CURVE_LAUNCH_SOL} SOL to launch
-                <SolUsd sol={CURVE_LAUNCH_SOL} />
+                Tradable instantly · graduates at ~{CURVE_GRADUATION_SOL} SOL · free, sol.new pays
               </p>
             </div>
 
@@ -412,20 +416,11 @@ export default function CurveLaunchPage() {
             <ul className="text-xs text-gray-500 dark:text-white/50 space-y-1 rounded-2xl border border-black/10 dark:border-white/10 p-3">
               <li>1B fixed supply on a Meteora bonding curve. Buyers set the price.</li>
               <li>At ~{CURVE_GRADUATION_SOL} SOL it graduates to a Meteora pool with locked liquidity.</li>
-              <li>You pay the on-chain rent (~{CURVE_LAUNCH_SOL} SOL). No platform fee.</li>
+              <li>Free to launch: sol.new pays the on-chain rent (~{CURVE_SPONSOR_COST_SOL} SOL). You just sign.</li>
+              <li>
+                {CURVE_TRADING_FEE_PCT}% trading fee on the curve. You earn {CURVE_CREATOR_FEE_SHARE_PCT}% of it as the creator.
+              </li>
             </ul>
-
-            {publicKey && (
-              <p className="text-xs text-center text-gray-500 dark:text-white/50">
-                Balance: <SolBalance sol={balance} />
-                {low && (
-                  <>
-                    {" "}·{" "}
-                    <Link href="/wallet" className="underline underline-offset-2">Add SOL</Link>
-                  </>
-                )}
-              </p>
-            )}
 
             {error && (
               <div role="alert" className="bg-red-500/10 border border-red-500/20 rounded-xl px-4 py-3 text-red-500 text-sm">{error}</div>
