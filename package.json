@@ -13,6 +13,7 @@
     "test:xss": "node scripts/test-xss.mjs",
     "test:rpc-errors": "node scripts/test-rpc-errors.mjs",
     "test:create": "node scripts/test-create-token.mjs",
+    "test:curve": "node scripts/test-curve.mjs",
     "test:manage": "node scripts/test-manage-token.mjs",
     "test:pool": "node scripts/test-pool.mjs",
     "test:amm": "node scripts/test-amm-demo.mjs",
