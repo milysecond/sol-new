@@ -10,6 +10,7 @@ import {
   ImagePlus,
 } from "lucide-react";
 import { Spinner } from "@/components/spinner";
+import { ImageDropZone } from "@/components/image-drop";
 import jsQR from "jsqr";
 
 type Props = {
@@ -488,6 +489,7 @@ export function QrScanner({ onScan, active = true, className = "" }: Props) {
         {decoding ? "Reading QR…" : "Take photo of QR"}
       </button>
 
+      <ImageDropZone onImage={(f) => void onFile(f)} enabled={active && !decoding}>
       <button
         type="button"
         disabled={decoding}
@@ -504,6 +506,7 @@ export function QrScanner({ onScan, active = true, className = "" }: Props) {
         <ImagePlus size={16} />
         Choose from photos
       </button>
+      </ImageDropZone>
 
       {error && (
         <p className="text-xs text-amber-800 dark:text-amber-200/90 bg-amber-500/10 border border-amber-500/25 rounded-lg px-3 py-2 leading-relaxed">

@@ -9,7 +9,7 @@ import { useNetwork } from "@/lib/network";
 import { broadcastSignedTx } from "@/lib/broadcast-tx";
 import { getPasskeyKeypair } from "@/lib/passkey-wallet";
 import { uploadImage, uploadMetadata } from "@/lib/api";
-import { useImagePaste } from "@/lib/use-image-paste";
+import { ImageDropZone } from "@/components/image-drop";
 import { Connection, Transaction } from "@solana/web3.js";
 import { Rocket, Plus, X, TrendingUp, Clock, Zap, ExternalLink, Image as ImageIcon } from "lucide-react";
 
@@ -98,8 +98,6 @@ function CreateModal({ onClose }: { onClose: () => void }) {
     setImageFile(file);
     setImagePreview(URL.createObjectURL(file));
   }, []);
-
-  useImagePaste(acceptImage);
 
   const handleLaunch = async () => {
     if (!name || !ticker || !imageFile || !publicKey) return;
@@ -210,6 +208,7 @@ function CreateModal({ onClose }: { onClose: () => void }) {
             className="w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-4 py-3 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:border-purple-400/50 transition resize-none disabled:opacity-50"
           />
 
+          <ImageDropZone onImage={acceptImage} enabled={!busy}>
           <label
             htmlFor="launch-image"
             className="flex items-center justify-center w-full bg-black/5 dark:bg-white/5 border border-dashed border-black/10 dark:border-white/10 rounded-xl px-4 py-4 cursor-pointer hover:border-black/20 dark:hover:border-white/20 transition overflow-hidden"
@@ -220,9 +219,10 @@ function CreateModal({ onClose }: { onClose: () => void }) {
                 <span className="text-gray-500 dark:text-white/50 text-sm">{imageFile?.name}</span>
               </div>
             ) : (
-              <span className="text-gray-400 dark:text-white/30 text-sm">Tap to upload or paste an image</span>
+              <span className="text-gray-400 dark:text-white/30 text-sm">Tap, drop or paste an image</span>
             )}
           </label>
+          </ImageDropZone>
           <input id="launch-image" ref={fileRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" onChange={(e) => { const f = e.target.files?.[0]; if (f) acceptImage(f); }} className="sr-only" />
 
           <div className="grid grid-cols-3 gap-2">

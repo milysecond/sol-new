@@ -23,7 +23,7 @@ import {
   Transaction,
 } from "@solana/web3.js";
 import { uploadImage, uploadMetadata } from "@/lib/api";
-import { useImagePaste } from "@/lib/use-image-paste";
+import { ImageDropZone } from "@/components/image-drop";
 import { useWallet } from "@/lib/wallet-context";
 import { useNetwork } from "@/lib/network";
 import { getPasskeyKeypair } from "@/lib/passkey-wallet";
@@ -124,7 +124,6 @@ function FloatLaunch() {
     setImageFile(file);
     setImagePreview(URL.createObjectURL(file));
   }, []);
-  useImagePaste(acceptImage);
 
   useEffect(() => {
     if (publicKey && !feeTouched.current) setFeeReceiver(publicKey);
@@ -666,6 +665,7 @@ function FloatLaunch() {
           onChange={(e) => setDescription(e.target.value)}
         />
 
+        <ImageDropZone onImage={acceptImage}>
         <label className="flex items-center justify-center w-full bg-black/5 dark:bg-white/5 border border-dashed border-black/10 dark:border-white/10 rounded-xl px-4 py-4 cursor-pointer hover:border-black/20 dark:hover:border-white/20 transition">
           {imagePreview ? (
             <span className="flex items-center gap-3">
@@ -674,7 +674,7 @@ function FloatLaunch() {
               <span className="text-sm text-gray-500 dark:text-white/50">{imageFile?.name}</span>
             </span>
           ) : (
-            <span className="text-sm text-gray-400 dark:text-white/30">Tap to upload or paste an image</span>
+            <span className="text-sm text-gray-400 dark:text-white/30">Tap, drop or paste an image</span>
           )}
           <input
             ref={fileRef}
@@ -687,6 +687,7 @@ function FloatLaunch() {
             }}
           />
         </label>
+        </ImageDropZone>
         <input
           className={FIELD}
           placeholder="Or paste a metadata URI (https://…)"

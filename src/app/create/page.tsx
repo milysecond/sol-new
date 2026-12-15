@@ -10,7 +10,7 @@ import { AnimatedIcon } from "@/components/animated-icon";
 import { Spinner } from "@/components/spinner";
 import { useWallet } from "@/lib/wallet-context";
 import { useNetwork } from "@/lib/network";
-import { useImagePaste } from "@/lib/use-image-paste";
+import { ImageDropZone } from "@/components/image-drop";
 import { getPasskeyKeypair } from "@/lib/passkey-wallet";
 import { broadcastSignedTx } from "@/lib/broadcast-tx";
 import { verifyCreateTx } from "@/lib/verify-tx";
@@ -194,7 +194,6 @@ export default function CreateTokenPage() {
     setImageFile(file);
     setImagePreview(URL.createObjectURL(file));
   }, []);
-  useImagePaste(acceptImage);
 
   const busy = status !== "idle" && status !== "error" && status !== "done";
   const nameBytes = new TextEncoder().encode(name.trim()).length;
@@ -501,6 +500,7 @@ export default function CreateTokenPage() {
 
             <div className="space-y-4">
             <div className="flex gap-3 items-start">
+              <ImageDropZone onImage={acceptImage} enabled={!busy}>
               <button
                 type="button"
                 onClick={() => fileRef.current?.click()}
@@ -518,6 +518,7 @@ export default function CreateTokenPage() {
                   </>
                 )}
               </button>
+              </ImageDropZone>
               <input
                 ref={fileRef}
                 type="file"

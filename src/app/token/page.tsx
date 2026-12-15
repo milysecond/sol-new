@@ -10,7 +10,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Navbar } from "@/components/navbar";
 import { uploadImage, uploadMetadata } from "@/lib/api";
-import { useImagePaste } from "@/lib/use-image-paste";
+import { ImageDropZone } from "@/components/image-drop";
 import { useWallet } from "@/lib/wallet-context";
 import { useNetwork } from "@/lib/network";
 import { getPasskeyKeypair } from "@/lib/passkey-wallet";
@@ -561,7 +561,6 @@ function PumpForm({ style, onBack }: { style: "pump" | "bags"; onBack: () => voi
     setImageFile(file);
     setImagePreview(URL.createObjectURL(file));
   }, []);
-  useImagePaste(acceptImage);
 
   const handleLaunch = async () => {
     if (!name || !ticker || !imageFile || !publicKey) return;
@@ -652,6 +651,7 @@ function PumpForm({ style, onBack }: { style: "pump" | "bags"; onBack: () => voi
           <input type="text" placeholder="Ticker (e.g. PEPE)" value={ticker} onChange={(e) => setTicker(e.target.value.toUpperCase())} maxLength={8} disabled={busy} className="w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-4 py-3.5 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:border-purple-400/50 focus:ring-1 focus:ring-purple-400/25 transition font-mono disabled:opacity-50" />
           <textarea placeholder="Description (optional)" value={description} onChange={(e) => setDescription(e.target.value)} rows={2} disabled={busy} className="w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-4 py-3.5 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:border-purple-400/50 focus:ring-1 focus:ring-purple-400/25 transition resize-none disabled:opacity-50" />
 
+          <ImageDropZone onImage={acceptImage} enabled={!busy}>
           <label htmlFor="pump-image" className="flex items-center justify-center w-full bg-black/5 dark:bg-white/5 border border-dashed border-black/10 dark:border-white/10 rounded-xl px-4 py-4 cursor-pointer hover:border-black/20 dark:hover:border-white/20 transition overflow-hidden">
             {imagePreview ? (
               <div className="flex items-center gap-3">
@@ -659,9 +659,10 @@ function PumpForm({ style, onBack }: { style: "pump" | "bags"; onBack: () => voi
                 <span className="text-gray-500 dark:text-white/50 text-sm">{imageFile?.name}</span>
               </div>
             ) : (
-              <span className="text-gray-400 dark:text-white/30 text-sm">Tap to upload or paste an image</span>
+              <span className="text-gray-400 dark:text-white/30 text-sm">Tap, drop or paste an image</span>
             )}
           </label>
+          </ImageDropZone>
           <input id="pump-image" ref={fileRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" onChange={(e) => { const f = e.target.files?.[0]; if (f) acceptImage(f); }} className="sr-only" />
 
           <div className="grid grid-cols-3 gap-2">
@@ -750,7 +751,6 @@ function MeteorForm({ onBack }: { onBack: () => void }) {
     const file = e.target.files?.[0];
     if (file) acceptImage(file);
   };
-  useImagePaste(acceptImage);
 
   const handleLaunch = async () => {
     if (!name || !ticker || !imageFile) return;
@@ -896,6 +896,7 @@ function MeteorForm({ onBack }: { onBack: () => void }) {
             <input type="text" placeholder="Ticker (e.g. SOL)" value={ticker} onChange={(e) => setTicker(e.target.value.toUpperCase())} maxLength={8} className="w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-4 py-3.5 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:border-orange-400/50 focus:ring-1 focus:ring-orange-400/25 transition font-mono" />
             <textarea placeholder="Description (optional)" value={description} onChange={(e) => setDescription(e.target.value)} rows={2} className="w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-4 py-3.5 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:border-orange-400/50 focus:ring-1 focus:ring-orange-400/25 transition resize-none" />
 
+            <ImageDropZone onImage={acceptImage}>
             <label htmlFor="token-image-upload" className="flex items-center justify-center w-full bg-black/5 dark:bg-white/5 border border-dashed border-black/10 dark:border-white/10 rounded-xl px-4 py-4 cursor-pointer hover:border-black/20 dark:hover:border-white/20 transition overflow-hidden">
               {imagePreview ? (
                 <div className="flex items-center gap-3">
@@ -903,9 +904,10 @@ function MeteorForm({ onBack }: { onBack: () => void }) {
                   <span className="text-gray-500 dark:text-white/50 text-sm">{imageFile?.name}</span>
                 </div>
               ) : (
-                <span className="text-gray-400 dark:text-white/30 text-sm">Tap to upload or paste an image</span>
+                <span className="text-gray-400 dark:text-white/30 text-sm">Tap, drop or paste an image</span>
               )}
             </label>
+            </ImageDropZone>
             <input id="token-image-upload" ref={fileRef} type="file" accept="image/png,image/jpeg" onChange={handleFile} className="sr-only" />
 
             {/* Social links */}
@@ -1027,7 +1029,6 @@ function GenesisForm({ onBack }: { onBack: () => void }) {
     setImageFile(file);
     setImagePreview(URL.createObjectURL(file));
   }, []);
-  useImagePaste(acceptImage);
 
   const handleLaunch = async () => {
     if (!name || !ticker || !imageFile) return;
@@ -1167,6 +1168,7 @@ function GenesisForm({ onBack }: { onBack: () => void }) {
           <input type="text" placeholder="Ticker (e.g. GEN)" value={ticker} onChange={(e) => setTicker(e.target.value.toUpperCase())} maxLength={8} className="w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-4 py-3.5 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:border-orange-400/50 transition font-mono" />
           <textarea placeholder="Description (optional)" value={description} onChange={(e) => setDescription(e.target.value)} rows={2} className="w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-4 py-3.5 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:border-orange-400/50 transition resize-none" />
 
+          <ImageDropZone onImage={acceptImage}>
           <label htmlFor="genesis-image" className="flex items-center justify-center w-full bg-black/5 dark:bg-white/5 border border-dashed border-black/10 dark:border-white/10 rounded-xl px-4 py-4 cursor-pointer hover:border-black/20 dark:hover:border-white/20 transition overflow-hidden">
             {imagePreview ? (
               <div className="flex items-center gap-3">
@@ -1174,9 +1176,10 @@ function GenesisForm({ onBack }: { onBack: () => void }) {
                 <span className="text-gray-500 dark:text-white/50 text-sm">{imageFile?.name}</span>
               </div>
             ) : (
-              <span className="text-gray-400 dark:text-white/30 text-sm">Tap to upload or paste an image</span>
+              <span className="text-gray-400 dark:text-white/30 text-sm">Tap, drop or paste an image</span>
             )}
           </label>
+          </ImageDropZone>
           <input id="genesis-image" ref={fileRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" onChange={(e) => { const f = e.target.files?.[0]; if (f) acceptImage(f); }} className="sr-only" />
 
           {/* Deposit window */}
@@ -1383,7 +1386,6 @@ function OrynthForm({ onBack }: { onBack: () => void }) {
     setImageFile(file);
     setImagePreview(URL.createObjectURL(file));
   }, []);
-  useImagePaste(acceptImage);
 
   useEffect(() => {
     fetch("/api/orynth/quote", { cache: "no-store" })
@@ -1583,6 +1585,7 @@ function OrynthForm({ onBack }: { onBack: () => void }) {
             className="w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-4 py-3.5 resize-none disabled:opacity-50"
           />
 
+          <ImageDropZone onImage={acceptImage} enabled={!busy}>
           <label
             htmlFor="orynth-image"
             className="flex items-center justify-center w-full bg-black/5 dark:bg-white/5 border border-dashed border-black/10 dark:border-white/10 rounded-xl px-4 py-4 cursor-pointer"
@@ -1593,9 +1596,10 @@ function OrynthForm({ onBack }: { onBack: () => void }) {
                 <span className="text-sm text-gray-500">{imageFile?.name}</span>
               </div>
             ) : (
-              <span className="text-sm text-gray-400">Tap to upload or paste an image</span>
+              <span className="text-sm text-gray-400">Tap, drop or paste an image</span>
             )}
           </label>
+          </ImageDropZone>
           <input
             id="orynth-image"
             ref={fileRef}
