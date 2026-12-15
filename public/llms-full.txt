@@ -81,7 +81,7 @@
 |------|-------------|
 | / · /home | Landing / product grid |
 | /features · /dir · /docs | Overview, directory, costs |
-| /amm-demo | Constant-product pool playground (x × y = k) |
+| /amm-demo | Constant-product pool playground (x × y = k). Load a live pool with ?mint= |
 | /privacy · /terms · /copyright | Legal |
 | /llms.txt · /llms-full.txt | This map |
 

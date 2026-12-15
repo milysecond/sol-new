@@ -31,6 +31,32 @@ import {
   type Solved,
 } from "@/lib/amm-demo";
 
+type LoadedPool = {
+  mint: string;
+  symbol: string;
+  name: string | null;
+  pool: string;
+  dex: string;
+  labels: string[];
+  constantProduct: boolean;
+  quoteSymbol: string;
+  quoteUsd: number;
+  supply: number;
+  tokensInPool: number;
+  quoteInPool: number;
+  url: string;
+};
+
+function ceilLog(n: number, floor: number) {
+  if (!Number.isFinite(n) || n <= 0) return floor;
+  return Math.min(15, Math.max(floor, Math.ceil(Math.log10(n) * 100) / 100));
+}
+
+function dexLabel(dex: string, labels: string[]) {
+  const name = dex ? dex.charAt(0).toUpperCase() + dex.slice(1) : "Pool";
+  return labels.length ? `${name} ${labels.join(" ")}` : name;
+}
+
 const seg =
   "inline-flex items-center justify-center rounded-full touch-manipulation select-none whitespace-normal text-center leading-tight transition active:scale-[0.98] cursor-pointer min-h-12 px-3.5 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-500";
 const segOn = `${seg} bg-black text-white hover:bg-zinc-800 dark:bg-white dark:text-black dark:hover:bg-zinc-200`;
@@ -147,13 +173,35 @@ export default function AmmDemoPage() {
   const [xSlider, setXSlider] = useState(clampLog(INITIAL_POOL.x0, SLIDERS.x.min, SLIDERS.x.max));
   const [ySlider, setYSlider] = useState(clampLog(INITIAL_POOL.y0, SLIDERS.y.min, SLIDERS.y.max));
   const [mcSlider, setMcSlider] = useState(clampLog(INITIAL_POOL.mcap, SLIDERS.mc.min, SLIDERS.mc.max));
+  const [supplyCeil, setSupplyCeil] = useState<number>(SLIDERS.supply.max);
+  const [xCeil, setXCeil] = useState<number>(SLIDERS.x.max);
+  const [yCeil, setYCeil] = useState<number>(SLIDERS.y.max);
 
   const [buyErr, setBuyErr] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
+  const [address, setAddress] = useState("");
+  const [loadingPool, setLoadingPool] = useState(false);
+  const [loadErr, setLoadErr] = useState("");
+  const [loaded, setLoaded] = useState<LoadedPool | null>(null);
+  const loadReq = useRef(0);
 
   const view = project(pool, maxSide);
   const curve = view.ok ? curveModel(pool) : null;
   const qu = quoteUsdOf(pool.quote, pool.solUsd);
+  const unit = pool.quote === "USD" ? "USD" : pool.quoteSymbol;
+
+  useEffect(() => {
+    const mint = new URLSearchParams(window.location.search).get("mint")?.trim();
+    if (mint) {
+      setAddress(mint);
+      void loadPool(mint);
+    }
+    return () => {
+      loadReq.current += 1;
+    };
+    // Preload once from the link. Later loads go through the form.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -259,6 +307,67 @@ export default function AmmDemoPage() {
     const prev = pool;
     if (q === prev.quote) return;
     applyFresh(withQuote(prev, q));
+  }
+
+  function paintLoaded(data: LoadedPool) {
+    const supplyTop = ceilLog(data.supply, SLIDERS.supply.max);
+    const xTop = ceilLog(data.tokensInPool, SLIDERS.x.max);
+    const yTop = ceilLog(data.quoteInPool, SLIDERS.y.max);
+    setSupplyCeil(supplyTop);
+    setXCeil(xTop);
+    setYCeil(yTop);
+    setSupplyStr(inputFmt(data.supply));
+    setXStr(inputFmt(data.tokensInPool));
+    setYStr(inputFmt(data.quoteInPool));
+    setSolStr(inputFmt(data.quoteUsd));
+    setSupplySlider(clampLog(data.supply, SLIDERS.supply.min, supplyTop));
+    setXSlider(clampLog(data.tokensInPool, SLIDERS.x.min, xTop));
+    setYSlider(clampLog(data.quoteInPool, SLIDERS.y.min, yTop));
+    setLoaded(data);
+    setBuyErr("");
+    put(
+      freshPool({
+        ...pool,
+        supply: data.supply,
+        x0: data.tokensInPool,
+        y0: data.quoteInPool,
+        quote: "SOL",
+        quoteSymbol: data.quoteSymbol,
+        solUsd: data.quoteUsd,
+        mode: "pool",
+      }),
+      true,
+    );
+  }
+
+  async function loadPool(raw: string) {
+    const q = raw.trim();
+    if (!q) {
+      setLoadErr("Paste a token mint or a pool address.");
+      return;
+    }
+    const id = ++loadReq.current;
+    setLoadingPool(true);
+    setLoadErr("");
+    try {
+      const res = await fetch(`/api/amm-demo/pool?mint=${encodeURIComponent(q)}`);
+      const data = (await res.json()) as { ok?: boolean; error?: string } & Partial<LoadedPool>;
+      if (id !== loadReq.current) return;
+      if (!res.ok || !data.ok || !data.mint || !data.quoteSymbol) {
+        setLoadErr(data.error || "No liquidity pool found for that address.");
+        return;
+      }
+      paintLoaded(data as LoadedPool);
+      const url = new URL(window.location.href);
+      if (url.searchParams.get("mint") !== q) {
+        url.searchParams.set("mint", q);
+        window.history.replaceState(null, "", `${url.pathname}?${url.searchParams.toString()}`);
+      }
+    } catch {
+      if (id === loadReq.current) setLoadErr("Couldn't reach the pool data. Try again in a moment.");
+    } finally {
+      if (id === loadReq.current) setLoadingPool(false);
+    }
   }
 
   function reformat(raw: string, set: (s: string) => void) {
@@ -371,6 +480,67 @@ export default function AmmDemoPage() {
               </div>
               <p className="mb-1 mt-3 text-[0.95rem] text-gray-500 dark:text-white/45">{help}</p>
 
+              <form
+                className="mt-4 border-b border-black/10 pb-5 dark:border-white/10"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void loadPool(address);
+                }}
+              >
+                <h3 className="text-lg font-bold tracking-tight">Load a real pool</h3>
+                <p className="mt-1 max-w-[40em] text-[0.95rem] text-gray-500 dark:text-white/45">
+                  Paste a token mint or a pool address. The jar fills from that pool&apos;s tokens and money. A buy here is a
+                  simulation, no real trade.
+                </p>
+                <div className="mt-3 flex flex-col gap-2 min-[480px]:flex-row min-[480px]:items-center">
+                  <input
+                    id="amm-mint"
+                    value={address}
+                    onChange={(e) => setAddress(e.target.value)}
+                    placeholder="Token mint or pool address"
+                    autoComplete="off"
+                    spellCheck={false}
+                    aria-label="Token mint or pool address"
+                    className="min-w-0 flex-1 border-0 border-b-2 border-black bg-transparent px-0.5 py-2 font-[inherit] text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-500 dark:border-white dark:text-white"
+                  />
+                  <button type="submit" className={`${btnPrimary} w-full min-[480px]:w-auto`} disabled={loadingPool}>
+                    {loadingPool ? "Loading" : "Load"}
+                  </button>
+                </div>
+                {loadErr ? (
+                  <p className="mt-2.5 text-[0.9rem] font-medium" role="alert">
+                    ⚠ {loadErr}
+                  </p>
+                ) : null}
+                {loaded ? (
+                  <div className="mt-3 text-[0.95rem] leading-snug">
+                    <p>
+                      <b>
+                        {loaded.symbol}
+                        {loaded.name ? ` · ${loaded.name}` : ""}
+                      </b>
+                    </p>
+                    <p className="mt-1 text-gray-500 dark:text-white/45">
+                      {dexLabel(loaded.dex, loaded.labels)} · {fmt(loaded.tokensInPool)} {loaded.symbol} next to{" "}
+                      {fmt(loaded.quoteInPool)} {loaded.quoteSymbol} ({usd(loaded.quoteInPool * loaded.quoteUsd)}).{" "}
+                      <a
+                        href={loaded.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="underline decoration-dotted underline-offset-2"
+                      >
+                        View the pool
+                      </a>
+                    </p>
+                    {loaded.constantProduct ? null : (
+                      <p className="mt-1">
+                        This pool isn&apos;t a plain x × y = k jar (concentrated liquidity), so the curve is only a sketch.
+                      </p>
+                    )}
+                  </div>
+                ) : null}
+              </form>
+
               <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 border-b border-black/10 py-3.5 dark:border-white/10">
                 <label htmlFor="amm-supply" className="min-w-0 font-medium leading-snug">
                   All tokens that exist{" "}
@@ -398,7 +568,7 @@ export default function AmmDemoPage() {
                   className="amm-range col-span-2 w-full text-current"
                   type="range"
                   min={SLIDERS.supply.min}
-                  max={SLIDERS.supply.max}
+                    max={supplyCeil}
                   step={0.01}
                   value={supplySlider}
                   aria-label="All tokens that exist, slider"
@@ -430,7 +600,7 @@ export default function AmmDemoPage() {
                   className="amm-range col-span-2 w-full text-current"
                   type="range"
                   min={SLIDERS.x.min}
-                  max={SLIDERS.x.max}
+                    max={xCeil}
                   step={0.01}
                   value={xSlider}
                   aria-label="Tokens put in the pool, slider"
@@ -484,7 +654,7 @@ export default function AmmDemoPage() {
               {pool.mode === "pool" && (
                 <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 border-b border-black/10 py-3.5 dark:border-white/10">
                   <label htmlFor="amm-y" className="min-w-0 font-medium leading-snug">
-                    {pool.quote} put in the pool (
+                    {unit} put in the pool (
                     <Tip id="t-y" text="y is how much money (SOL or dollars) is sitting in the pool, ready to pay people who sell tokens back.">
                       y
                     </Tip>
@@ -506,7 +676,7 @@ export default function AmmDemoPage() {
                     className="amm-range col-span-2 w-full text-current"
                     type="range"
                     min={SLIDERS.y.min}
-                    max={SLIDERS.y.max}
+                    max={yCeil}
                     step={0.01}
                     value={ySlider}
                     aria-label="Money put in the pool, slider"
@@ -521,7 +691,7 @@ export default function AmmDemoPage() {
                 </span>
                 <div role="group" aria-labelledby="quoteLbl" className="grid w-full grid-cols-2 gap-2 sm:w-auto">
                   <button type="button" aria-pressed={pool.quote === "SOL"} className={pool.quote === "SOL" ? segOn : segOff} onClick={() => onQuote("SOL")}>
-                    SOL
+                    {pool.quoteSymbol}
                   </button>
                   <button type="button" aria-pressed={pool.quote === "USD"} className={pool.quote === "USD" ? segOn : segOff} onClick={() => onQuote("USD")}>
                     USD
@@ -532,7 +702,7 @@ export default function AmmDemoPage() {
               {pool.quote === "SOL" && (
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-black/10 py-3 dark:border-white/10">
                   <label htmlFor="amm-sol" className="font-medium">
-                    Price of 1 SOL in dollars
+                    Price of 1 {pool.quoteSymbol} in dollars
                   </label>
                   <div className="flex items-center gap-2">
                     <span className="font-bold">$</span>
@@ -558,7 +728,7 @@ export default function AmmDemoPage() {
                 </p>
               )}
 
-              {view.solved && <SolvedBlock solved={view.solved} />}
+              {view.solved && <SolvedBlock solved={view.solved} symbol={pool.quoteSymbol} />}
             </section>
 
             <section className="mt-11 border-t-[3px] border-black pt-4 dark:border-white" aria-labelledby="s2">
@@ -635,7 +805,7 @@ export default function AmmDemoPage() {
                   </p>
                 </div>
                 <div className="min-w-0">
-                  <Curve ok={view.ok} curve={curve} quote={pool.quote} />
+                  <Curve ok={view.ok} curve={curve} quote={unit} />
                   <p className="mt-2.5 text-sm text-gray-500 dark:text-white/45">
                     Every spot on this curve has the same k. Buying slides the dot left and up: fewer tokens, more money, higher price.
                   </p>
@@ -645,6 +815,7 @@ export default function AmmDemoPage() {
 
             <section className="mt-11 border-t-[3px] border-black pt-4 dark:border-white" aria-labelledby="s4">
               <Step kicker="STEP 4" title="Buy some tokens" id="s4" />
+              {loaded ? <p className="mb-3 font-medium">Simulation, no real trade.</p> : null}
               <div className="flex flex-wrap items-end gap-3.5">
                 <div className="min-w-0 flex-1 basis-[min(100%,12rem)]">
                   <label htmlFor="amm-spend" className="mb-1 block font-medium">
@@ -707,7 +878,7 @@ export default function AmmDemoPage() {
                   ⚠ {buyErr}
                 </p>
               ) : null}
-              {pool.last && <Result t={pool.last} quote={pool.quote} />}
+              {pool.last && <Result t={pool.last} quote={unit} />}
             </section>
 
             <section className="mt-11 border-t-[3px] border-black pt-4 dark:border-white" aria-labelledby="s5">
@@ -749,7 +920,7 @@ export default function AmmDemoPage() {
   );
 }
 
-function SolvedBlock({ solved }: { solved: Solved }) {
+function SolvedBlock({ solved, symbol }: { solved: Solved; symbol: string }) {
   if (!solved.ok) {
     return (
       <p className="mt-4 border-l-[5px] border-purple-500 pl-4 text-lg leading-snug" aria-live="polite">
@@ -763,7 +934,7 @@ function SolvedBlock({ solved }: { solved: Solved }) {
       <b className="text-purple-600 dark:text-purple-400">{solved.money}</b> next to your <b>{solved.tokens} tokens</b>.
       <span className="mt-1 block text-sm font-normal text-gray-500 dark:text-white/45">
         That makes one token cost {solved.price}
-        {solved.sol ? ` (${solved.sol} SOL). ` : ". "}
+        {solved.sol ? ` (${solved.sol} ${symbol}). ` : ". "}
         <Tip
           id="t-rev"
           text="The price is the market cap shared out among every token, and the pool's money must match its tokens at that price, so money needed = price × tokens in the pool."
@@ -805,7 +976,7 @@ function Jar({
   );
 }
 
-function Curve({ ok, curve, quote }: { ok: boolean; curve: ReturnType<typeof curveModel>; quote: Quote }) {
+function Curve({ ok, curve, quote }: { ok: boolean; curve: ReturnType<typeof curveModel>; quote: string }) {
   const { W, H, L, R, T, B } = CURVE;
   return (
     <svg
@@ -850,7 +1021,7 @@ function Curve({ ok, curve, quote }: { ok: boolean; curve: ReturnType<typeof cur
   );
 }
 
-function Result({ t, quote }: { t: NonNullable<Pool["last"]>; quote: Quote }) {
+function Result({ t, quote }: { t: NonNullable<Pool["last"]>; quote: string }) {
   return (
     <div className="mt-5 border-l-[5px] border-purple-500 pl-4" aria-live="polite">
       <p className="mb-2.5 text-[1.15rem]">

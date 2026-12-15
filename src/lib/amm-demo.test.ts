@@ -12,6 +12,7 @@ import {
   withMode,
   withQuote,
 } from "./amm-demo";
+import { buildLivePool, isConstantProduct, type DexPair, type JupiterToken } from "./amm-demo-live";
 
 test("parse accepts commas and a leading dollar, rejects junk", () => {
   assert.equal(parseNum("1,000,000.5"), 1000000.5);
@@ -88,4 +89,81 @@ test("switching quote keeps the dollar value; switching mode seeds market cap", 
   assert.equal(mcap.mode, "mcap");
   assert.equal(mcap.mcap, 30000);
   assert.equal(mcap.trades.length, 0);
+});
+
+const JAM = "NEWPCTezwtQ1DhUwq4UfF7Bu7eXvACC4zfVrdQ6fXkc";
+const JAM_POOL = "7fsDTxovwGXhuVtpx1qjBTzw5ywJntznf6Y56gB8gL2v";
+const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+
+const jamPair: DexPair = {
+  dexId: "meteora",
+  url: "https://dexscreener.com/solana/7fsdtxovwgxhuvtpx1qjbtzw5ywjntznf6y56gb8gl2v",
+  pairAddress: JAM_POOL,
+  labels: ["DYN2"],
+  baseToken: { address: JAM, name: "Just A Meme", symbol: "JAM" },
+  quoteToken: { address: USDC, name: "USD Coin", symbol: "USDC" },
+  priceNative: "0.001001",
+  priceUsd: "0.001001",
+  liquidity: { base: 4990.2191, quote: 5.0098, usd: 10 },
+  fdv: 1001960,
+  marketCap: 1001960,
+};
+
+const jamJup: JupiterToken[] = [{ id: JAM, totalSupply: 1_000_000_000, circSupply: 1_000_000_000, usdPrice: 0.001 }];
+
+test("JAM's Meteora DYN2 pool fills the jar from reserves and supply", () => {
+  const byMint = buildLivePool([jamPair], jamJup, JAM);
+  const byPool = buildLivePool([jamPair], jamJup, JAM_POOL);
+  assert.equal(byMint.ok, true);
+  assert.equal(byPool.ok, true);
+  if (!byMint.ok || !byPool.ok) return;
+  assert.equal(byPool.pool.mint, byMint.pool.mint);
+  const p = byMint.pool;
+  assert.equal(p.symbol, "JAM");
+  assert.equal(p.quoteSymbol, "USDC");
+  assert.equal(p.tokensInPool, 4990.2191);
+  assert.equal(p.quoteInPool, 5.0098);
+  assert.equal(p.supply, 1_000_000_000);
+  assert.equal(p.quoteUsd, 1);
+  assert.equal(p.constantProduct, true);
+  assert.ok(Math.abs(p.priceUsd - 0.001) < 0.0001);
+  assert.ok(Math.abs(p.marketCapUsd - 1_000_000) < 20_000);
+
+  const jar = freshPool({
+    ...INITIAL_POOL,
+    supply: p.supply,
+    x0: p.tokensInPool,
+    y0: p.quoteInPool,
+    quoteSymbol: p.quoteSymbol,
+    solUsd: p.quoteUsd,
+  });
+  const view = project(jar, 0);
+  assert.equal(view.ok, true);
+  assert.match(view.balY, /USDC/);
+  assert.match(view.priceQuote, /USDC per token/);
+  assert.match(view.mcap, /^\$1,00/);
+});
+
+test("a deeper pair wins, and CLMM or DLMM is not treated as x*y=k", () => {
+  const thin: DexPair = { ...jamPair, pairAddress: "thin", liquidity: { base: 1, quote: 1, usd: 1 } };
+  const deep: DexPair = { ...jamPair, pairAddress: "deep", liquidity: { base: 10, quote: 10, usd: 50 } };
+  const picked = buildLivePool([thin, deep], jamJup, JAM);
+  assert.equal(picked.ok && picked.pool.pool, "deep");
+
+  assert.equal(isConstantProduct("meteora", ["DYN2"]), true);
+  assert.equal(isConstantProduct("meteora", ["DLMM"]), false);
+  assert.equal(isConstantProduct("raydium", ["CLMM"]), false);
+  assert.equal(isConstantProduct("orca", []), false);
+
+  const dlmm = buildLivePool([{ ...jamPair, dexId: "meteora", labels: ["DLMM"] }], jamJup, JAM);
+  assert.equal(dlmm.ok && dlmm.pool.constantProduct, false);
+});
+
+test("missing supply falls back to fdv, and an empty book is no pool", () => {
+  const fromFdv = buildLivePool([jamPair], [], JAM);
+  assert.equal(fromFdv.ok, true);
+  if (fromFdv.ok) assert.ok(Math.abs(fromFdv.pool.supply - 1_000_000_000) / 1e9 < 0.002);
+  const none = buildLivePool([], [], JAM);
+  assert.equal(none.ok, false);
+  if (!none.ok) assert.equal(none.reason, "no-pool");
 });

@@ -30,6 +30,9 @@ export type Pool = {
   x0: number;
   y0: number;
   quote: Quote;
+  /** Ticker of the quote token. "SOL" in the teaching jar; "USDC" (or anything else) after a live load. */
+  quoteSymbol: string;
+  /** Dollars for one unit of `quoteSymbol`. The field is named solUsd because the teaching jar quotes SOL. */
   solUsd: number;
   mode: Mode;
   mcap: number;
@@ -55,6 +58,7 @@ export const INITIAL_POOL: Pool = {
   x0: 5e5,
   y0: 100,
   quote: "SOL",
+  quoteSymbol: "SOL",
   solUsd: 150,
   mode: "pool",
   mcap: 5e4,
@@ -138,6 +142,11 @@ export function quoteUsdOf(quote: Quote, solUsd: number): number {
   return quote === "SOL" ? solUsd : 1;
 }
 
+/** What to print next to a balance: the quote ticker, or "USD" when the jar is counted in dollars. */
+export function moneyName(p: Pick<Pool, "quote" | "quoteSymbol">): string {
+  return p.quote === "USD" ? "USD" : p.quoteSymbol || "SOL";
+}
+
 export function fmt(n: number, sig?: number): string {
   if (!Number.isFinite(n)) return "\u2013";
   const a = Math.abs(n);
@@ -178,7 +187,7 @@ export function validateSetup(p: Pool): { errors: string[]; bad: Field[] } {
     bad.push("x");
   }
   if (p.mode === "pool" && (!Number.isFinite(p.y0) || p.y0 <= 0)) {
-    errors.push(`${p.quote} in the pool must be a number bigger than zero.`);
+    errors.push(`${moneyName(p)} in the pool must be a number bigger than zero.`);
     bad.push("y");
   }
   if (p.mode === "mcap" && (!Number.isFinite(p.mcap) || p.mcap <= 0)) {
@@ -190,7 +199,7 @@ export function validateSetup(p: Pool): { errors: string[]; bad: Field[] } {
     bad.push("x");
   }
   if (p.quote === "SOL" && (!Number.isFinite(p.solUsd) || p.solUsd <= 0)) {
-    errors.push("The SOL price must be a number bigger than zero.");
+    errors.push(`The ${p.quoteSymbol || "SOL"} price must be a number bigger than zero.`);
     bad.push("sol");
   }
   return { errors, bad };
@@ -274,7 +283,7 @@ export type Projection = {
   xHint: string;
   mcHint: string;
   solved: Solved | null;
-  quoteName: Quote;
+  quoteName: string;
   priceUsd: string;
   priceQuote: string;
   mcap: string;
@@ -311,7 +320,8 @@ export function project(pool: Pool, maxSideUsd: number): Projection {
     Number.isFinite(pool.solUsd) &&
     pool.solUsd > 0
   ) {
-    mcHint = `${usd(pool.mcap)} is about ${fmt(pool.mcap / pool.solUsd)} SOL at $${fmt(pool.solUsd)} per SOL.`;
+    const sym = pool.quoteSymbol || "SOL";
+    mcHint = `${usd(pool.mcap)} is about ${fmt(pool.mcap / pool.solUsd)} ${sym} at $${fmt(pool.solUsd)} per ${sym}.`;
   }
 
   let solved: Solved | null = null;
@@ -323,7 +333,7 @@ export function project(pool: Pool, maxSideUsd: number): Projection {
       solved = {
         ok: true,
         mcap: usd(pool.mcap),
-        money: pool.quote === "SOL" ? `${fmt(r.y)} SOL` : usd(r.y),
+        money: pool.quote === "SOL" ? `${fmt(r.y)} ${pool.quoteSymbol || "SOL"}` : usd(r.y),
         tokens: fmt(pool.x0),
         price: usd(r.priceUsd),
         sol: pool.quote === "SOL" ? fmt(r.y / pool.x0) : null,
@@ -338,7 +348,7 @@ export function project(pool: Pool, maxSideUsd: number): Projection {
     xHint,
     mcHint,
     solved,
-    quoteName: pool.quote,
+    quoteName: moneyName(pool),
     priceUsd: DASH,
     priceQuote: "",
     mcap: DASH,
@@ -367,12 +377,12 @@ export function project(pool: Pool, maxSideUsd: number): Projection {
   return {
     ...empty,
     priceUsd: usd(pUsd),
-    priceQuote: pool.quote === "SOL" ? `${fmt(p)} SOL per token` : "per token",
+    priceQuote: pool.quote === "SOL" ? `${fmt(p)} ${pool.quoteSymbol || "SOL"} per token` : "per token",
     mcap: usd(mc),
-    mcapQ: pool.quote === "SOL" ? `${fmt(p * pool.supply)} SOL` : "",
+    mcapQ: pool.quote === "SOL" ? `${fmt(p * pool.supply)} ${pool.quoteSymbol || "SOL"}` : "",
     k: fmt(k(pool.x, pool.y)),
     balX: `${fmt(pool.x)} tokens`,
-    balY: `${fmt(pool.y)} ${pool.quote} · ${usd(pool.y * qu)}`,
+    balY: `${fmt(pool.y)} ${moneyName(pool)} · ${usd(pool.y * qu)}`,
     barX: (xUsd / top) * 100,
     barY: (yUsd / top) * 100,
     barXv: fmt(pool.x),
