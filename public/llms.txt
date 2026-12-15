@@ -41,6 +41,7 @@ Full product map for agents: https://sol.new/llms-full.txt · Features: https://
 - [Username](https://sol.new/creator/edit): Claim `@username` → https://sol.new/u/<name>
 - [Creator](https://sol.new/creator/edit): Profile bio, links, avatar.
 - [News](https://sol.new/news) · [Pods](https://sol.new/pods) · [Punt](https://sol.new/punt)
+- [Pool playground](https://sol.new/amm-demo): How a constant-product pool sets a price (x × y = k). Load a live pool and simulate a buy. Pretend money.
 
 ### Play
 - [Fair Draw](https://sol.new/draw): Wheel, coin, dice, 1–N with verifiable entropy.
