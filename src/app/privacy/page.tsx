@@ -1,10 +1,15 @@
+import { pageMeta } from "@/lib/seo";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Navbar } from "@/components/navbar";
 
 export const metadata: Metadata = {
-  title: "Privacy — sol.new",
-  description: "What sol.new collects, what it stores, and what stays on your device.",
+  ...pageMeta({
+    title: "Privacy — sol.new",
+    description:
+      "What sol.new collects, what it stores, and what stays on your device.",
+    path: "/privacy",
+  }),
 };
 
 const UPDATED = "July 19, 2026";

@@ -1,3 +1,4 @@
+import { pageMeta } from "@/lib/seo";
 import type { Metadata } from "next";
 import Link from "next/link";
 import {
@@ -11,31 +12,16 @@ import {
 } from "lucide-react";
 import { PageBack } from "@/components/page-back";
 
-const site = "https://sol.new";
 /** Full welcome curriculum (Solly) — primary subdomain */
 const STARTER_HOST = "https://starter.sol.new";
 
 export const metadata: Metadata = {
-  metadataBase: new URL(site),
-  title: "Starter — Welcome to Solana | sol.new",
-  description:
-    "New to Solana? Start here. Wallet, first SOL, safety, and next steps — Solana New Starter with Solly, on sol.new.",
-  alternates: { canonical: "/starter" },
-  openGraph: {
-    title: "Starter · Welcome to Solana · sol.new",
+  ...pageMeta({
+    title: "Starter — Welcome to Solana | sol.new",
     description:
-      "Friendly welcome path for newcomers. Set up a wallet, get SOL, stay safe — then explore sol.new tools.",
-    url: `${site}/starter`,
-    siteName: "sol.new",
-    type: "website",
-    images: [{ url: `${site}/opengraph-image`, width: 1200, height: 630, alt: "Starter — Welcome to Solana" }],
-  },
-  twitter: {
-    card: "summary_large_image",
-    title: "Starter · Welcome to Solana · sol.new",
-    description: "New to Solana? Your friendly start path on sol.new.",
-    images: [`${site}/opengraph-image`],
-  },
+      "New to Solana? Start here. Wallet, first SOL, safety, and next steps — Solana New Starter with Solly, on sol.new.",
+    path: "/starter",
+  }),
   robots: { index: true, follow: true },
 };
 
