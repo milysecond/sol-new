@@ -1,6 +1,7 @@
 "use client";
 
 import { AddressInput } from "@/components/address-input";
+import { AddressSkeleton } from "@/components/address-skeleton";
 import { parseSolanaAddress } from "@/lib/solana-address";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -747,9 +748,14 @@ function FloatLaunch() {
             </span>
             {vanity && (
               <span className="block text-xs mt-1 font-mono text-cyan-700 dark:text-cyan-300">
-                {vanityKp
-                  ? vanityKp.publicKey.toBase58()
-                  : `Searching… ${vanityTried.toLocaleString()} tried`}
+                {vanityKp ? (
+                  vanityKp.publicKey.toBase58()
+                ) : (
+                  <>
+                    <AddressSkeleton className="mt-0.5" label="Searching for address" />
+                    <span className="block text-[11px] text-gray-500 dark:text-white/40">{vanityTried.toLocaleString()} tried</span>
+                  </>
+                )}
               </span>
             )}
           </span>
