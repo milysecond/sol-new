@@ -15,6 +15,7 @@ export type PageOgCard = {
 
 export const PAGE_OG_CARDS: Record<string, PageOgCard> = {
   // Discover / info
+  "/card": { eyebrow: "Virtual card", title: "A card for Apple Pay & Google Pay", subtitle: "Get a virtual card with your sol.new wallet. Top it up and tap to pay anywhere.", cta: "Get your card", accent: "pink" },
   "/quantum": { eyebrow: "Quantum", title: "Are passkeys quantum-safe?", subtitle: "Not yet. But you're safe today. A simple guide to passkeys, quantum computers and ML-DSA.", cta: "Read the guide", accent: "cyan" },
   "/changelog": { eyebrow: "Changelog", title: "What's new on sol.new", subtitle: "New features, fixes, and improvements. Public release history.", cta: "See updates", accent: "blue" },
   "/compare": { eyebrow: "Compare", title: "sol.new vs launchpads", subtitle: "How sol.new compares for launching tokens, minting NFTs, staking, and wallets.", cta: "Compare", accent: "purple" },

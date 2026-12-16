@@ -226,6 +226,16 @@ export const NAV_ITEMS: NavItem[] = [
     home: true,
   },
   {
+    href: "/card",
+    label: "Card",
+    title: "Virtual card",
+    desc: "Apple Pay & Google Pay card",
+    icon: CreditCard,
+    color: "text-fuchsia-600 dark:text-fuchsia-400",
+    category: "payments",
+    home: false,
+  },
+  {
     href: "/split",
     label: "Split",
     title: "Split",
