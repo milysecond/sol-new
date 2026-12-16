@@ -1,10 +1,15 @@
+import { pageMeta } from "@/lib/seo";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Navbar } from "@/components/navbar";
 
 export const metadata: Metadata = {
-  title: "Terms — sol.new",
-  description: "Terms of use for sol.new.",
+  ...pageMeta({
+    title: "Terms — sol.new",
+    description:
+      "Terms of use for sol.new.",
+    path: "/terms",
+  }),
 };
 
 const UPDATED = "May 8, 2026";

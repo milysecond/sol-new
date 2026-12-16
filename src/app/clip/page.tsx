@@ -1,3 +1,4 @@
+import { pageMeta } from "@/lib/seo";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { PageBack } from "@/components/page-back";
@@ -7,25 +8,12 @@ import { Nfc, QrCode as QrIcon, Smartphone, Sparkles, Zap } from "lucide-react";
 const site = "https://sol.new";
 
 export const metadata: Metadata = {
-  metadataBase: new URL(site),
-  title: "App Clip · sol.new on iPhone — no install",
-  description:
-    "Open the full sol.new experience from a QR or NFC tag. Wallet, swap, gifts, POAPs — no App Store install required.",
-  alternates: { canonical: "/clip" },
-  openGraph: {
-    title: "sol.new App Clip",
-    description: "Full sol.new on iPhone. Scan and go.",
-    url: `${site}/clip`,
-    siteName: "sol.new",
-    type: "website",
-    images: [{ url: `${site}/opengraph-image`, width: 1200, height: 630, alt: "sol.new App Clip" }],
-  },
-  twitter: {
-    card: "summary_large_image",
-    title: "sol.new App Clip",
-    description: "Wallet, swap, gifts, POAPs — no install.",
-    images: [`${site}/opengraph-image`],
-  },
+  ...pageMeta({
+    title: "App Clip · sol.new on iPhone — no install",
+    description:
+      "Open the full sol.new experience from a QR or NFC tag. Wallet, swap, gifts, POAPs — no App Store install required.",
+    path: "/clip",
+  }),
 };
 
 const paths = [
