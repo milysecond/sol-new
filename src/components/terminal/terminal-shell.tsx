@@ -3,7 +3,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { WalletProvider as AdapterWalletProvider, useWallet as useAdapterWallet } from "@solana/wallet-adapter-react";
 import { WalletReadyState, type WalletName } from "@solana/wallet-adapter-base";
-import { LogOut, Wallet, X } from "lucide-react";
+import { Fingerprint, LogOut, Wallet, X } from "lucide-react";
+import { TerminalWalletProvider, useTerminalWallet } from "@/components/terminal/terminal-wallet";
 import { Navbar } from "@/components/navbar";
 import { terminal, safeAccent, shortAddr, TERMINAL_FALLBACK_ACCENT, type TerminalConfig } from "@/lib/vibed-terminal";
 
@@ -67,19 +68,38 @@ function isMobile() {
 
 function WalletSheet({ onClose }: { onClose: () => void }) {
   const { wallets, select, connect, wallet, connected, connecting } = useAdapterWallet();
+  const { choosePasskey, chooseAdapter, passkeyAddress } = useTerminalWallet();
   const { accent } = useBrand();
   const [err, setErr] = useState<string | null>(null);
+  const [noPasskey, setNoPasskey] = useState(false);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const [pickedAdapter, setPickedAdapter] = useState(false);
   const pending = useRef(false);
 
   useEffect(() => {
-    if (connected) onClose();
-  }, [connected, onClose]);
+    if (pickedAdapter && connected) onClose();
+  }, [pickedAdapter, connected, onClose]);
 
   useEffect(() => {
     if (!pending.current || !wallet || connected || connecting) return;
     pending.current = false;
     connect().catch((e: Error) => setErr(e?.message || "Wallet didn't connect. Try again."));
   }, [wallet, connected, connecting, connect]);
+
+  const pickPasskey = async () => {
+    setErr(null);
+    setNoPasskey(false);
+    setPasskeyBusy(true);
+    try {
+      const addr = await choosePasskey();
+      if (addr) onClose();
+      else setNoPasskey(true);
+    } catch (e) {
+      setErr((e as Error)?.message || "Face ID didn't finish. Try again.");
+    } finally {
+      setPasskeyBusy(false);
+    }
+  };
 
   const pick = (name: string) => {
     setErr(null);
@@ -91,6 +111,9 @@ function WalletSheet({ onClose }: { onClose: () => void }) {
       else window.open(spec.install, "_blank", "noopener,noreferrer");
       return;
     }
+    chooseAdapter();
+    setPickedAdapter(true);
+    if (connected && wallet?.adapter.name === found.adapter.name) return onClose();
     pending.current = true;
     select(found.adapter.name as WalletName);
     if (wallet?.adapter.name === found.adapter.name) {
@@ -109,6 +132,34 @@ function WalletSheet({ onClose }: { onClose: () => void }) {
           </button>
         </div>
         <div className="flex flex-col gap-2">
+          <button
+            type="button"
+            disabled={passkeyBusy}
+            onClick={pickPasskey}
+            className="flex min-h-[56px] items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.04] px-4 text-left font-semibold hover:bg-white/[0.08] active:scale-[0.99] disabled:opacity-50"
+          >
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg text-white" style={{ background: accent }}>
+              <Fingerprint size={18} />
+            </span>
+            <span className="flex-1">
+              Passkey wallet
+              <span className="block text-xs font-medium text-white/50">Your sol.new wallet · Face ID</span>
+            </span>
+            <span className="text-xs font-medium text-white/50">{passkeyBusy ? "Waiting…" : passkeyAddress ? shortAddr(passkeyAddress) : "Face ID"}</span>
+          </button>
+          {noPasskey && (
+            <div className="rounded-2xl bg-white/[0.05] p-3 text-sm text-white/75">
+              No sol.new passkey wallet on this device yet.
+              <button
+                type="button"
+                onClick={() => window.location.assign("/onboard")}
+                className="mt-2 flex min-h-[44px] w-full items-center justify-center rounded-full font-bold text-white"
+                style={{ background: accent }}
+              >
+                Create a passkey wallet
+              </button>
+            </div>
+          )}
           {WALLETS.map((w) => {
             const found = wallets.find((x) => x.adapter.name.toLowerCase() === w.name.toLowerCase());
             const installed = found?.readyState === WalletReadyState.Installed || found?.readyState === WalletReadyState.Loadable;
@@ -145,18 +196,20 @@ function WalletSheet({ onClose }: { onClose: () => void }) {
 }
 
 export function ConnectButton({ className = "" }: { className?: string }) {
-  const { publicKey, disconnect, connected } = useAdapterWallet();
+  const { active, disconnect } = useTerminalWallet();
   const { open } = useWalletSheet();
   const { accent } = useBrand();
-  if (connected && publicKey)
+  if (active)
     return (
       <button
         type="button"
-        onClick={() => disconnect().catch(() => {})}
-        title="Disconnect"
+        onClick={() => void disconnect()}
+        title={"Disconnect " + active.label}
+        aria-label={"Disconnect " + active.label}
         className={"inline-flex min-h-[44px] items-center gap-2 rounded-full border border-white/15 bg-white/[0.06] px-4 text-sm font-semibold text-white hover:bg-white/[0.12] " + className}
       >
-        <span className="font-mono">{shortAddr(publicKey.toBase58())}</span>
+        {active.kind === "passkey" ? <Fingerprint size={15} /> : <Wallet size={15} />}
+        <span className="font-mono">{shortAddr(active.address)}</span>
         <LogOut size={15} />
       </button>
     );
@@ -167,7 +220,7 @@ export function ConnectButton({ className = "" }: { className?: string }) {
       className={"inline-flex min-h-[44px] items-center gap-2 rounded-full px-4 text-sm font-bold text-white active:scale-[0.98] " + className}
       style={{ background: accent }}
     >
-      <Wallet size={16} /> Connect
+      <Wallet size={16} /> Connect wallet
     </button>
   );
 }
@@ -203,6 +256,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
   const sheetValue = useMemo(() => ({ open }), [open]);
   return (
     <AdapterWalletProvider wallets={[]} autoConnect>
+      <TerminalWalletProvider>
       <BrandProvider>
         <WalletSheetCtx.Provider value={sheetValue}>
           <div className="dark min-h-screen bg-[#0a0a0c] text-white">
@@ -215,6 +269,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
           </div>
         </WalletSheetCtx.Provider>
       </BrandProvider>
+      </TerminalWalletProvider>
     </AdapterWalletProvider>
   );
 }

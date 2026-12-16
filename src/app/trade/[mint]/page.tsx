@@ -209,10 +209,15 @@ export default function TokenTradePage() {
 
       {err && <ErrorBox msg={err} />}
 
-      <div className="grid gap-4 lg:grid-cols-[1fr_360px]">
-        <div className="min-w-0 space-y-4">
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="min-w-0 lg:col-start-1 lg:row-start-1">
           <PriceChart mint={mint} accent={accent} />
-          <div className="lg:hidden">{token ? <TradePanel token={token} /> : <div className="h-[420px] animate-pulse rounded-3xl bg-white/[0.04]" />}</div>
+        </div>
+        {/* One trade panel: under the chart on phones, a sticky right column on desktop. */}
+        <aside className="lg:col-start-2 lg:row-span-2 lg:row-start-1">
+          <div className="lg:sticky lg:top-20">{token ? <TradePanel token={token} /> : <div className="h-[420px] animate-pulse rounded-3xl bg-white/[0.04]" />}</div>
+        </aside>
+        <div className="min-w-0 space-y-4 lg:col-start-1 lg:row-start-2">
           <section aria-label="Token stats" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             {token ? (
               <>
@@ -257,9 +262,6 @@ export default function TokenTradePage() {
             {mint ? <span className="break-all font-mono">{mint}</span> : <AddressSkeleton />}
           </div>
         </div>
-        <aside className="hidden lg:block">
-          <div className="sticky top-20">{token ? <TradePanel token={token} /> : <div className="h-[420px] animate-pulse rounded-3xl bg-white/[0.04]" />}</div>
-        </aside>
       </div>
     </div>
   );
