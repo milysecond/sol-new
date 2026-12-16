@@ -537,7 +537,7 @@ export default function CreateTokenPage() {
               <div data-testid="vanity-row">
                 <p className={`${label} mb-1.5`}>Token address</p>
                 {vanityLoading && vanityCats.length === 0 ? (
-                  <AddressSkeleton variant="chips" chips={16} label="Loading address styles" />
+                  <AddressSkeleton variant="chips" chips={23} label="Loading address styles" />
                 ) : (
                 <div className="flex flex-wrap gap-1.5" data-testid="vanity-cats" role="radiogroup" aria-label="Token address style">
                   {[{ id: "", label: "Random", available: 0 }, ...vanityCats].map((c) => {
