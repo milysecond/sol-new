@@ -20,6 +20,7 @@ const DIRECTORY: { section: string; links: { label: string; href: string }[] }[]
       { label: "features at a glance", href: "/features" },
       { label: "docs and costs", href: "/docs" },
       { label: "how a pool works", href: "/amm-demo" },
+      { label: "passkeys and quantum", href: "/quantum" },
       { label: "changelog", href: "/changelog" },
       { label: "what's new", href: "/whats-new" },
       { label: "app home", href: "/home" },
