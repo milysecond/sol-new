@@ -1,5 +1,6 @@
 "use client";
 
+import { SocialLinksInput } from "@/components/social-links-input";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -156,7 +157,6 @@ export default function ManageTokenPage() {
   const [twitter, setTwitter] = useState("");
   const [telegram, setTelegram] = useState("");
   const [discord, setDiscord] = useState("");
-  const [showSocials, setShowSocials] = useState(false);
   const [hosted, setHosted] = useState<HostedState | null>(null);
   const [mode, setMode] = useState<EditMode>("hosted");
   const [extras, setExtras] = useState<Record<ExtraSocial, string>>({ instagram: "", github: "", youtube: "", tiktok: "" });
@@ -607,36 +607,23 @@ export default function ManageTokenPage() {
                       <label className={label} htmlFor="mt-desc">Description</label>
                       <textarea id="mt-desc" rows={2} maxLength={1000} className={`${input} resize-none`} value={description} onChange={(e) => setDescription(e.target.value)} disabled={!!busy} />
                     </div>
-                    <button type="button" onClick={() => setShowSocials((v) => !v)} className="w-full flex items-center justify-between text-xs font-semibold text-gray-600 dark:text-white/60" aria-expanded={showSocials}>
-                      Socials
-                      <ChevronDown size={14} className={`transition ${showSocials ? "rotate-180" : ""}`} />
-                    </button>
-                    {showSocials && (
-                      <div className="space-y-2">
-                        {(
-                          [
-                            ["Website", website, setWebsite, "https://"],
-                            ["X", twitter, setTwitter, "@handle or link"],
-                            ["Telegram", telegram, setTelegram, "t.me/…"],
-                            ["Discord", discord, setDiscord, "discord.gg/…"],
-                          ] as const
-                        ).map(([l, v, set, ph]) => (
-                          <input key={l} aria-label={l} className={input} placeholder={`${l}: ${ph}`} value={v} onChange={(e) => set(e.target.value)} disabled={!!busy} />
-                        ))}
-                        {effectiveMode === "hosted" &&
-                          HOSTED_EXTRA_SOCIALS.map((k) => (
-                            <input
-                              key={k}
-                              aria-label={EXTRA_LABEL[k][0]}
-                              className={input}
-                              placeholder={`${EXTRA_LABEL[k][0]}: ${EXTRA_LABEL[k][1]}`}
-                              value={extras[k]}
-                              onChange={(e) => setExtras((x) => ({ ...x, [k]: e.target.value }))}
-                              disabled={!!busy}
-                            />
-                          ))}
-                      </div>
-                    )}
+                    <SocialLinksInput
+                      disabled={!!busy}
+                      fields={[
+                        { key: "website", value: website, onChange: setWebsite, placeholder: "Website: https://" },
+                        { key: "twitter", value: twitter, onChange: setTwitter, placeholder: "X: @handle or link" },
+                        { key: "telegram", value: telegram, onChange: setTelegram, placeholder: "Telegram: t.me/…" },
+                        { key: "discord", value: discord, onChange: setDiscord, placeholder: "Discord: discord.gg/…" },
+                        ...(effectiveMode === "hosted"
+                          ? HOSTED_EXTRA_SOCIALS.map((k) => ({
+                              key: k,
+                              value: extras[k],
+                              onChange: (v: string) => setExtras((x) => ({ ...x, [k]: v })),
+                              placeholder: `${EXTRA_LABEL[k][0]}: ${EXTRA_LABEL[k][1]}`,
+                            }))
+                          : []),
+                      ]}
+                    />
                     <button
                       type="button"
                       className={primaryBtn}

@@ -1,4 +1,5 @@
 "use client";
+import { SocialLinksInput } from "@/components/social-links-input";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -225,23 +226,14 @@ function CreateModal({ onClose }: { onClose: () => void }) {
           </ImageDropZone>
           <input id="launch-image" ref={fileRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" onChange={(e) => { const f = e.target.files?.[0]; if (f) acceptImage(f); }} className="sr-only" />
 
-          <div className="grid grid-cols-3 gap-2">
-            {[
-              { key: "twitter", placeholder: "X / Twitter" },
-              { key: "telegram", placeholder: "Telegram" },
-              { key: "website", placeholder: "Website" },
-            ].map(({ key, placeholder }) => (
-              <input
-                key={key}
-                type="text"
-                placeholder={placeholder}
-                value={key === "twitter" ? twitter : key === "telegram" ? telegram : website}
-                onChange={(e) => { const v = e.target.value; if (key === "twitter") setTwitter(v); else if (key === "telegram") setTelegram(v); else setWebsite(v); }}
-                disabled={busy}
-                className="bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-3 py-2.5 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:border-purple-400/50 transition text-xs disabled:opacity-50"
-              />
-            ))}
-          </div>
+          <SocialLinksInput
+            disabled={busy}
+            fields={[
+              { key: "website", value: website, onChange: setWebsite },
+              { key: "twitter", value: twitter, onChange: setTwitter },
+              { key: "telegram", value: telegram, onChange: setTelegram },
+            ]}
+          />
 
           {error && <p className="text-red-400 text-sm">{error}</p>}
 

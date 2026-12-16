@@ -1,5 +1,6 @@
 "use client";
 
+import { SocialLinksInput } from "@/components/social-links-input";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Check, ChevronDown, Copy, ExternalLink, ImagePlus, Plus, Sparkles } from "lucide-react";
@@ -625,22 +626,15 @@ export default function CreateTokenPage() {
               </p>
             )}
 
-            <div className="space-y-3">
-              <p className="text-xs font-semibold text-gray-600 dark:text-white/60">Socials <span className="font-normal text-gray-400">(optional)</span></p>
-                <div className="space-y-3">
-                  {[
-                    { id: "website", label: "Website", v: website, set: setWebsite, ph: "https://…" },
-                    { id: "twitter", label: "X / Twitter", v: twitter, set: setTwitter, ph: "@handle or https://x.com/…" },
-                    { id: "telegram", label: "Telegram", v: telegram, set: setTelegram, ph: "https://t.me/…" },
-                    { id: "discord", label: "Discord", v: discord, set: setDiscord, ph: "https://discord.gg/…" },
-                  ].map((f) => (
-                    <div key={f.id}>
-                      <label className={label} htmlFor={`ct-${f.id}`}>{f.label}</label>
-                      <input id={`ct-${f.id}`} className={input} placeholder={f.ph} value={f.v} onChange={(e) => f.set(e.target.value)} disabled={busy} inputMode="url" autoCapitalize="none" autoCorrect="off" />
-                    </div>
-                  ))}
-                </div>
-            </div>
+            <SocialLinksInput
+              disabled={busy}
+              fields={[
+                { key: "website", value: website, onChange: setWebsite, placeholder: "https://…" },
+                { key: "twitter", value: twitter, onChange: setTwitter, placeholder: "@handle or https://x.com/…" },
+                { key: "telegram", value: telegram, onChange: setTelegram, placeholder: "https://t.me/…" },
+                { key: "discord", value: discord, onChange: setDiscord, placeholder: "https://discord.gg/…" },
+              ]}
+            />
 
             <div className="rounded-2xl border border-black/10 dark:border-white/10 px-4 divide-y divide-black/5 dark:divide-white/5">
               <Toggle testId="toggle-revoke-mint" checked={revokeMint} onChange={setRevokeMint} disabled={busy} title="Revoke mint authority" desc="Fixed supply forever. Off = you can mint more later." />

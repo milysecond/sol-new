@@ -1,5 +1,6 @@
 "use client";
 
+import { SocialLinksInput } from "@/components/social-links-input";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Check, Copy, ExternalLink, ImagePlus, Plus, Share2, TrendingUp } from "lucide-react";
@@ -77,7 +78,6 @@ export default function CurveLaunchPage() {
   const [description, setDescription] = useState("");
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
-  const [showSocials, setShowSocials] = useState(false);
   const [website, setWebsite] = useState("");
   const [twitter, setTwitter] = useState("");
   const [telegram, setTelegram] = useState("");
@@ -401,17 +401,14 @@ export default function CurveLaunchPage() {
               aria-label="Description"
             />
 
-            {showSocials ? (
-              <div className="space-y-2">
-                <input className={input} placeholder="Website (optional)" value={website} onChange={(e) => setWebsite(e.target.value)} disabled={busy} aria-label="Website" />
-                <input className={input} placeholder="X handle or link (optional)" value={twitter} onChange={(e) => setTwitter(e.target.value)} disabled={busy} aria-label="X" />
-                <input className={input} placeholder="Telegram (optional)" value={telegram} onChange={(e) => setTelegram(e.target.value)} disabled={busy} aria-label="Telegram" />
-              </div>
-            ) : (
-              <button type="button" onClick={() => setShowSocials(true)} className={btnUtility}>
-                <Plus size={14} /> Add socials
-              </button>
-            )}
+            <SocialLinksInput
+              disabled={busy}
+              fields={[
+                { key: "website", value: website, onChange: setWebsite },
+                { key: "twitter", value: twitter, onChange: setTwitter },
+                { key: "telegram", value: telegram, onChange: setTelegram },
+              ]}
+            />
 
             <ul className="text-xs text-gray-500 dark:text-white/50 space-y-1 rounded-2xl border border-black/10 dark:border-white/10 p-3">
               <li>1B fixed supply on a Meteora bonding curve. Buyers set the price.</li>
