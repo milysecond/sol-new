@@ -6,6 +6,7 @@
 
 import type { LucideIcon } from "lucide-react";
 import {
+  ChartCandlestick,
   Activity,
   ArrowLeftRight,
   Atom,
@@ -540,6 +541,16 @@ export const NAV_ITEMS: NavItem[] = [
     icon: HandCoins,
     color: "text-orange-500 dark:text-orange-400",
     category: "create",
+    home: false,
+  },
+  {
+    href: "/trade",
+    label: "Trade",
+    title: "Trade",
+    desc: "Charts, buy & sell with USDC",
+    icon: ChartCandlestick,
+    color: "text-violet-500 dark:text-violet-400",
+    category: "defi",
     home: false,
   },
   {
