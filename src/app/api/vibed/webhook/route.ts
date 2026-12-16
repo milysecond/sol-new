@@ -27,8 +27,8 @@ const ok = (body: Record<string, unknown> = { ok: true }) => Response.json(body,
 export async function POST(req: Request) {
   const secret = vibedWebhookSecret();
   const raw = new Uint8Array(await req.arrayBuffer());
-  if (!secret) return Response.json({ error: "Webhook not configured" }, { status: 503, headers: noStore });
-  const valid = await verifyVibedSignature(raw, req.headers.get("x-vibed-signature"), secret);
+  // No secret yet → nothing can be verified → 401 like any bad signature (Vibed retries later).
+  const valid = !!secret && (await verifyVibedSignature(raw, req.headers.get("x-vibed-signature"), secret));
   if (!valid) return Response.json({ error: "Bad signature" }, { status: 401, headers: noStore });
 
   let evt: VibedEvent;
