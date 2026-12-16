@@ -30,6 +30,7 @@ import {
 import { btnPrimary, btnSecondary, btnUtility } from "@/lib/ui-buttons";
 import { IMAGE_TYPES, uploadTokenImage } from "@/lib/create-token/image";
 import { LaunchTypeChoice } from "@/components/launch-type-choice";
+import { AddressSkeleton } from "@/components/address-skeleton";
 
 /** "1,000,000,000" → "1B", "2,500,000" → "2.5M" (display only). */
 function shortSupply(s: string): string {
@@ -145,6 +146,7 @@ export default function CreateTokenPage() {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [vanityCats, setVanityCats] = useState<{ id: string; label: string; kind: "prefix" | "suffix"; available: number }[]>([]);
   const [vanityCategory, setVanityCategory] = useState("");
+  const [vanityLoading, setVanityLoading] = useState(true);
   const [website, setWebsite] = useState("");
   const [twitter, setTwitter] = useState("");
   const [telegram, setTelegram] = useState("");
@@ -187,6 +189,9 @@ export default function CreateTokenPage() {
       })
       .catch(() => {
         /* styles just stay hidden; Random is used */
+      })
+      .finally(() => {
+        if (alive) setVanityLoading(false);
       });
     return () => {
       alive = false;
@@ -528,9 +533,12 @@ export default function CreateTokenPage() {
               <textarea id="ct-desc" rows={2} maxLength={1000} className={`${input} resize-none`} placeholder="What's it for?" value={description} onChange={(e) => setDescription(e.target.value)} disabled={busy} />
             </div>
 
-            {vanityCats.length > 0 && (
+            {(vanityLoading || vanityCats.length > 0) && (
               <div data-testid="vanity-row">
                 <p className={`${label} mb-1.5`}>Token address</p>
+                {vanityLoading && vanityCats.length === 0 ? (
+                  <AddressSkeleton variant="chips" chips={16} label="Loading address styles" />
+                ) : (
                 <div className="flex flex-wrap gap-1.5" data-testid="vanity-cats" role="radiogroup" aria-label="Token address style">
                   {[{ id: "", label: "Random", available: 0 }, ...vanityCats].map((c) => {
                     const on = vanityCategory === c.id;
@@ -554,6 +562,7 @@ export default function CreateTokenPage() {
                     );
                   })}
                 </div>
+                )}
               </div>
             )}
 
