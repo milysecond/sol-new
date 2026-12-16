@@ -1,4 +1,5 @@
 "use client";
+import { SocialLinksInput } from "@/components/social-links-input";
 import { useState, useEffect, useCallback } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
@@ -285,19 +286,11 @@ function EditInner() {
         maxLength={280}
         className="w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-4 py-3 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:border-purple-400/50 transition resize-none text-sm"
       />
-      <input
-        type="text"
-        placeholder="X / Twitter (optional)"
-        value={twitter}
-        onChange={(e) => setTwitter(e.target.value)}
-        className="w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-4 py-3 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:border-purple-400/50 transition text-sm"
-      />
-      <input
-        type="url"
-        placeholder="Website (optional)"
-        value={website}
-        onChange={(e) => setWebsite(e.target.value)}
-        className="w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-4 py-3 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:border-purple-400/50 transition text-sm"
+      <SocialLinksInput
+        fields={[
+          { key: "website", value: website, onChange: setWebsite, placeholder: "Website (optional)" },
+          { key: "twitter", value: twitter, onChange: setTwitter, placeholder: "X / Twitter (optional)" },
+        ]}
       />
 
       {error && <p className="text-red-400 text-sm">{error}</p>}
