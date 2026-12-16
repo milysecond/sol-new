@@ -482,27 +482,51 @@ function StylePicker({ onSelect }: { onSelect: (s: Exclude<Style, "pick">) => vo
           <p className="text-gray-500 dark:text-white/50 text-sm">Choose your launch style.</p>
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
-          {STYLE_OPTIONS.map((opt) => {
+        <div className="grid grid-cols-2 gap-2.5 sm:gap-3 auto-rows-fr">
+          {STYLE_OPTIONS.map((opt, idx) => {
             const ac = ACCENT_CLASSES[opt.accent];
+            const lastOdd =
+              idx === STYLE_OPTIONS.length - 1 && STYLE_OPTIONS.length % 2 === 1;
             return (
-              <div key={opt.key} className="relative">
+              <div key={opt.key} className={"relative " + (lastOdd ? "col-span-2" : "")}>
                 <button
+                  type="button"
                   onClick={() => onSelect(opt.key)}
                   disabled={opt.disabled}
-                  className={`w-full h-full text-left p-4 rounded-2xl border transition group ${ac.border} ${ac.bg} ${opt.disabled ? "opacity-60 cursor-not-allowed" : "cursor-pointer hover:border-opacity-80"}`}
+                  className={"w-full h-full min-h-[124px] text-left p-3.5 sm:p-4 rounded-2xl border transition group flex flex-col " + ac.border + " " + ac.bg + " " +
+                    (opt.disabled
+                      ? "cursor-not-allowed"
+                      : "cursor-pointer hover:border-opacity-80 active:scale-[0.99]")}
                 >
-                  <span className={`${ac.text} mb-2 block`}>{opt.icon}</span>
-                  <p className="font-bold text-gray-900 dark:text-white">{opt.label}</p>
-                  <p className="text-xs text-gray-500 dark:text-white/40 mt-0.5 leading-relaxed">{opt.subtitle}</p>
-                  <p className={`text-xs font-mono mt-2 ${ac.text}`}>{opt.cost}</p>
+                  <span className={ac.text + " mb-2 flex items-center gap-2"}>
+                    {opt.icon}
+                    {opt.disabled && (
+                      <span className="text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded-full border border-current opacity-80">
+                        Soon
+                      </span>
+                    )}
+                  </span>
+                  <span className={"flex flex-col flex-1 min-w-0"}>
+                    <span className="block min-w-0">
+                      <span className={"block font-bold truncate pr-8 " + (opt.disabled ? "text-gray-600 dark:text-white/70" : "text-gray-900 dark:text-white")}>
+                        {opt.label}
+                      </span>
+                      <span className="block text-xs text-gray-500 dark:text-white/45 mt-0.5 leading-snug line-clamp-2 min-h-[2.1em]">
+                        {opt.subtitle}
+                      </span>
+                    </span>
+                    <span className={"block text-xs font-mono mt-auto pt-2 " + ac.text}>
+                      {opt.cost}
+                    </span>
+                  </span>
                 </button>
                 {opt.example && (
                   <button
+                    type="button"
                     onClick={() => setExampleFor(opt)}
-                    aria-label={`See how ${opt.example.name} was launched with ${opt.label}`}
-                    title={`$${opt.example.ticker} launched this way`}
-                    className="absolute top-1.5 right-1.5 p-1.5 rounded-full transition cursor-pointer hover:scale-110 focus-visible:ring-2 focus-visible:ring-purple-400 outline-none"
+                    aria-label={"See how " + opt.example.name + " was launched with " + opt.label}
+                    title={"$" + opt.example.ticker + " launched this way"}
+                    className="absolute top-1 right-1 w-10 h-10 flex items-center justify-center rounded-full transition cursor-pointer hover:scale-110 focus-visible:ring-2 focus-visible:ring-purple-400 outline-none"
                   >
                     <img
                       src={opt.example.image}

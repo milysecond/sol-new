@@ -212,7 +212,7 @@ export function Navbar() {
   );
 
   return (
-    <nav className="relative z-[80]">
+    <nav className="sticky top-0 z-[80]">
       <div ref={headerRef} className="sticky top-0 z-[80] border-b border-black/10 dark:border-white/10 bg-white/90 dark:bg-black/90 backdrop-blur-md safe-top">
         <div className="flex items-center justify-between gap-2 px-2 sm:px-5 lg:px-6 py-2 sm:py-3 max-w-[1400px] mx-auto w-full">
           <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
@@ -308,7 +308,7 @@ export function Navbar() {
               })}
               <button
                 type="button"
-                onClick={() => setShowMore(true)}
+                onClick={() => setShowMore((v) => !v)}
                 className={`inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-lg text-sm transition cursor-pointer ${
                   moreActive
                     ? "bg-purple-500/15 text-purple-800 dark:text-purple-200"
@@ -615,7 +615,7 @@ export function Navbar() {
         ))}
         <button
           type="button"
-          onClick={() => setShowMore(true)}
+          onClick={() => setShowMore((v) => !v)}
           className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 rounded-xl flex-1 max-w-[72px] min-h-[52px] transition active:scale-95 touch-manipulation cursor-pointer ${
             moreActive ? "text-purple-600 dark:text-purple-400" : "text-gray-500 dark:text-white/40"
           }`}
