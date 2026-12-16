@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import { pageMeta } from "@/lib/seo";
 
 export const metadata: Metadata = pageMeta({
-  title: "Are passkeys quantum resistant? ML-DSA explained — sol.new",
+  title: "Are passkeys safe from quantum computers? — sol.new",
   description:
-    "Plain-language guide: why today's passkeys (and Solana wallets) aren't quantum resistant, what ML-DSA is, how much bigger its keys and signatures are, and where post-quantum work stands.",
+    "A simple guide: passkeys aren't quantum-safe yet, but no quantum computer can break them today, and safer locks are on the way. Also what it means for your Solana wallet.",
   path: "/quantum",
 });
 
