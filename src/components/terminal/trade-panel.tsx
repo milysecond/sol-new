@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useWallet as useAdapterWallet } from "@solana/wallet-adapter-react";
 import { VersionedTransaction } from "@solana/web3.js";
 import { CheckCircle2, ExternalLink } from "lucide-react";
 import { useBrand, useWalletSheet } from "@/components/terminal/terminal-shell";
+import { useTerminalWallet } from "@/components/terminal/terminal-wallet";
 import { ErrorBox } from "@/components/terminal/terminal-ui";
 import {
   BUY_MAX_USD,
@@ -28,7 +28,7 @@ const QUICK_USD = [10, 25, 50, 100];
 type Step = "idle" | "building" | "signing" | "sending";
 
 export function TradePanel({ token }: { token: TerminalToken }) {
-  const { publicKey, connected, signTransaction } = useAdapterWallet();
+  const { active } = useTerminalWallet();
   const { open: openWallet } = useWalletSheet();
   const { accent, config } = useBrand();
   const [side, setSide] = useState<"buy" | "sell">("buy");
@@ -43,7 +43,7 @@ export function TradePanel({ token }: { token: TerminalToken }) {
   const busy = useRef(false);
 
   const decimals = token.decimals ?? 0;
-  const wallet = connected && publicKey ? publicKey.toBase58() : null;
+  const wallet = active?.address ?? null;
   const maxUsd = Math.min(BUY_MAX_USD, token.maxBuyUsd && token.maxBuyUsd > 0 ? token.maxBuyUsd : BUY_MAX_USD);
 
   let inputErr: string | null = null;
@@ -103,10 +103,8 @@ export function TradePanel({ token }: { token: TerminalToken }) {
     if (busy.current) return;
     if (!wallet) return openWallet();
     if (!body) return;
-    if (!signTransaction) {
-      setTradeErr("This wallet can't sign transactions here. Try Phantom, Solflare or Backpack.");
-      return;
-    }
+    if (!active) return openWallet();
+    const signer = active;
     busy.current = true;
     setTradeErr(null);
     setSig(null);
@@ -117,7 +115,7 @@ export function TradePanel({ token }: { token: TerminalToken }) {
       setStep("signing");
       // Sign exactly what /build returned. Never modify the transaction.
       const tx = VersionedTransaction.deserialize(b64ToBytes(built.transaction));
-      const signed = await signTransaction(tx);
+      const signed = await signer.sign(tx);
       setStep("sending");
       const res = await terminal.submit({
         wallet,
@@ -140,7 +138,9 @@ export function TradePanel({ token }: { token: TerminalToken }) {
     step === "building"
       ? "Preparing…"
       : step === "signing"
-        ? "Confirm in your wallet…"
+        ? active?.kind === "passkey"
+          ? "Confirm with Face ID…"
+          : "Confirm in your wallet…"
         : step === "sending"
           ? "Sending…"
           : !wallet
