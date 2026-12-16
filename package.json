@@ -18,6 +18,7 @@
     "test:manage": "node scripts/test-manage-token.mjs",
     "test:pool": "node scripts/test-pool.mjs",
     "test:amm": "node scripts/test-amm-demo.mjs",
+    "test:vibed": "node scripts/test-vibed.mjs",
     "test:verify-tx": "node scripts/test-verify-tx.mjs",
     "test:strangers": "node scripts/test-strangers.mjs",
     "test:mediums": "node scripts/test-mediums.mjs",
