@@ -267,7 +267,7 @@ export function Navbar() {
               </span>
             </button>
 
-            <div className="hidden md:flex lg:hidden items-center gap-0.5 ml-1">
+            <div className="hidden md:flex xl:hidden items-center gap-0.5 ml-1">
               {TABLET_NAV.map((item) => {
                 const active = isActive(item.href);
                 return (
@@ -288,7 +288,7 @@ export function Navbar() {
               })}
             </div>
 
-            <div className="hidden lg:flex items-center gap-0.5 ml-1">
+            <div className="hidden xl:flex items-center gap-0.5 ml-1">
               {NAV_ITEMS.map((item) => {
                 const active = isActive(item.href);
                 return (
@@ -309,7 +309,7 @@ export function Navbar() {
               <button
                 type="button"
                 onClick={() => setShowMore(true)}
-                className={`px-2.5 py-1.5 rounded-lg text-sm transition cursor-pointer ${
+                className={`inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-lg text-sm transition cursor-pointer ${
                   moreActive
                     ? "bg-purple-500/15 text-purple-800 dark:text-purple-200"
                     : "text-gray-500 dark:text-white/40 hover:bg-black/5 dark:hover:bg-white/5"
