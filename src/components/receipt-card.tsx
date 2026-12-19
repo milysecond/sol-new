@@ -1,15 +1,20 @@
 "use client";
 
 import { forwardRef, useState, type RefObject } from "react";
+import Link from "next/link";
 import {
+  ArrowRight,
   Check,
   Copy,
-  Printer,
+  ExternalLink,
+  Link2,
+  MessageSquareText,
   Share2,
   XCircle,
 } from "lucide-react";
 import { Spinner } from "@/components/spinner";
 import { toast } from "@/lib/toast";
+import { btnFull, btnPrimary, btnSecondary } from "@/lib/ui-buttons";
 import {
   type ReceiptData,
   formatLamportsAsSol,
@@ -20,69 +25,74 @@ import {
   shortSig,
 } from "@/lib/receipt";
 
-function Copyable({
-  text,
-  display,
-  mono = true,
-}: {
-  text: string;
-  display?: string;
-  mono?: boolean;
-}) {
+function useCopy() {
   const [copied, setCopied] = useState(false);
-  const copy = async () => {
+  const copy = async (text: string, label = "Copied") => {
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
-      toast.success("Copied");
+      toast.success(label);
       setTimeout(() => setCopied(false), 1500);
+      return true;
     } catch {
       toast.error("Couldn't copy");
+      return false;
     }
   };
+  return { copied, copy };
+}
+
+/** Address / signature row with an always-visible copy button. */
+function CopyRow({
+  label,
+  value,
+  display,
+  href,
+}: {
+  label: string;
+  value: string;
+  display?: string;
+  href?: string;
+}) {
+  const { copied, copy } = useCopy();
   return (
-    <button
-      type="button"
-      onClick={copy}
-      className={`inline-flex items-center gap-1.5 max-w-full text-right rounded-lg px-2 py-1 hover:bg-black/5 dark:hover:bg-white/5 transition group ${
-        mono ? "font-mono text-xs sm:text-sm" : "text-sm"
-      }`}
-      title={text}
-    >
-      <span className="break-all text-gray-900 dark:text-white">
-        {display ?? text}
+    <div className="flex items-center justify-between gap-3 py-3">
+      <span className="text-sm text-gray-500 dark:text-white/45 shrink-0">{label}</span>
+      <div className="flex items-center gap-1.5 min-w-0">
+        {href ? (
+          <Link
+            href={href}
+            className="font-mono text-sm text-gray-900 dark:text-white truncate hover:text-purple-600 dark:hover:text-purple-300 transition"
+            title={value}
+          >
+            {display ?? value}
+          </Link>
+        ) : (
+          <span className="font-mono text-sm text-gray-900 dark:text-white truncate" title={value}>
+            {display ?? value}
+          </span>
+        )}
+        <button
+          type="button"
+          onClick={() => void copy(value, `${label} copied`)}
+          aria-label={`Copy ${label.toLowerCase()}`}
+          title={`Copy ${label.toLowerCase()}`}
+          className="print:hidden shrink-0 inline-flex items-center justify-center w-8 h-8 rounded-full text-gray-500 dark:text-white/50 bg-black/[0.04] hover:bg-black/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.12] border border-black/10 dark:border-white/10 transition active:scale-95"
+        >
+          {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function DetailRow({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
+  return (
+    <div className="flex items-center justify-between gap-3 py-3">
+      <span className="text-sm text-gray-500 dark:text-white/45">{label}</span>
+      <span className={`text-sm text-gray-900 dark:text-white text-right ${mono ? "font-mono" : ""}`}>
+        {value}
       </span>
-      {copied ? (
-        <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-      ) : (
-        <Copy className="w-3.5 h-3.5 text-gray-400 opacity-0 group-hover:opacity-100 transition shrink-0" />
-      )}
-    </button>
-  );
-}
-
-function SolanaMark({ className = "w-6 h-5" }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 397.7 311.7"
-      fill="currentColor"
-      className={className}
-      aria-hidden
-    >
-      <path d="M64.6 237.9c2.4-2.4 5.7-3.8 9.2-3.8h317.4c5.8 0 8.7 7 4.6 11.1l-62.7 62.7c-2.4 2.4-5.7 3.8-9.2 3.8H6.5c-5.8 0-8.7-7-4.6-11.1l62.7-62.7z" />
-      <path d="M64.6 3.8C67.1 1.4 70.4 0 73.8 0h317.4c5.8 0 8.7 7 4.6 11.1l-62.7 62.7c-2.4 2.4-5.7 3.8-9.2 3.8H6.5c-5.8 0-8.7-7-4.6-11.1L64.6 3.8z" />
-      <path d="M333.1 120.1c-2.4-2.4-5.7-3.8-9.2-3.8H6.5c-5.8 0-8.7 7-4.6 11.1l62.7 62.7c2.4 2.4 5.7 3.8 9.2 3.8h317.4c5.8 0 8.7-7 4.6-11.1l-62.7-62.7z" />
-    </svg>
-  );
-}
-
-/** Dashed ticket-style divider with punch holes */
-function TicketDivider() {
-  return (
-    <div className="relative flex items-center my-1">
-      <div className="absolute -left-3 w-6 h-6 rounded-full bg-white dark:bg-black border border-black/10 dark:border-white/10" />
-      <div className="absolute -right-3 w-6 h-6 rounded-full bg-white dark:bg-black border border-black/10 dark:border-white/10" />
-      <div className="w-full border-t border-dashed border-black/15 dark:border-white/15" />
     </div>
   );
 }
@@ -92,73 +102,62 @@ export const ReceiptCard = forwardRef<HTMLDivElement, { tx: ReceiptData }>(
     const amount = formatReceiptAmount(tx);
     const symbol = tx.tokenSymbol || "SOL";
     const failed = tx.status === "failed";
+    const hasAmount = tx.type !== "unknown" && tx.amount > 0;
     const [sharing, setSharing] = useState(false);
+    const link = useCopy();
+    const memoCopy = useCopy();
+
+    const receiptUrl = () =>
+      `${typeof window !== "undefined" ? window.location.origin : "https://sol.new"}/receipt/${tx.signature}`;
+
+    const sharePayload = async () => {
+      const { receiptSharePayload } = await import("@/lib/share-copy");
+      return receiptSharePayload({
+        amount,
+        symbol,
+        signature: tx.signature,
+        counterparty: tx.to || tx.from || null,
+        direction: failed ? null : "sent",
+        failed,
+      });
+    };
 
     const handleShare = async () => {
       const el = (ref as RefObject<HTMLDivElement | null>)?.current;
-      if (!el) return;
       setSharing(true);
       try {
-        const { toPng } = await import("html-to-image");
-        const dataUrl = await toPng(el, {
-          pixelRatio: 2,
-          backgroundColor: document.documentElement.classList.contains("dark")
-            ? "#0a0a0a"
-            : "#ffffff",
-          cacheBust: true,
-        });
-        const res = await fetch(dataUrl);
-        const blob = await res.blob();
-        const file = new File([blob], `sol-new-receipt-${tx.signature.slice(0, 8)}.png`, {
-          type: "image/png",
-        });
-        const { receiptSharePayload } = await import("@/lib/share-copy");
-        const payload = receiptSharePayload({
-          amount,
-          symbol,
-          signature: tx.signature,
-          counterparty: tx.to || tx.from || null,
-          direction: failed ? null : "sent",
-          failed,
-        });
-
-        if (navigator.share && navigator.canShare?.({ files: [file] })) {
-          await navigator.share({
-            title: payload.title,
-            text: payload.text,
-            url: payload.url,
-            files: [file],
-          });
+        const payload = await sharePayload();
+        let file: File | null = null;
+        if (el) {
+          try {
+            const { toPng } = await import("html-to-image");
+            const dark = document.documentElement.classList.contains("dark");
+            const dataUrl = await toPng(el, {
+              pixelRatio: 2,
+              backgroundColor: dark ? "#000000" : "#ffffff",
+              cacheBust: true,
+            });
+            const blob = await (await fetch(dataUrl)).blob();
+            file = new File([blob], `sol-new-receipt-${tx.signature.slice(0, 8)}.png`, {
+              type: "image/png",
+            });
+          } catch {
+            file = null;
+          }
+        }
+        if (file && navigator.share && navigator.canShare?.({ files: [file] })) {
+          await navigator.share({ title: payload.title, text: payload.text, url: payload.url, files: [file] });
         } else if (navigator.share) {
-          await navigator.share({
-            title: payload.title,
-            text: payload.text,
-            url: payload.url,
-          });
+          await navigator.share({ title: payload.title, text: payload.text, url: payload.url });
         } else {
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement("a");
-          a.href = url;
-          a.download = file.name;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          URL.revokeObjectURL(url);
-          await navigator.clipboard.writeText(payload.text);
-          toast.success("Image saved · share text copied");
+          await navigator.clipboard.writeText(`${payload.text}`);
+          toast.success("Receipt link copied");
         }
       } catch (e) {
         if ((e as Error)?.name !== "AbortError") {
           try {
-            const { receiptSharePayload } = await import("@/lib/share-copy");
-            const p = receiptSharePayload({
-              amount,
-              symbol,
-              signature: tx.signature,
-              counterparty: tx.to || tx.from || null,
-            });
-            await navigator.clipboard.writeText(p.text);
-            toast.success("Share text copied");
+            await navigator.clipboard.writeText(receiptUrl());
+            toast.success("Receipt link copied");
           } catch {
             toast.error("Share failed");
           }
@@ -168,230 +167,219 @@ export const ReceiptCard = forwardRef<HTMLDivElement, { tx: ReceiptData }>(
       }
     };
 
-    const copyTx = async () => {
-      try {
-        await navigator.clipboard.writeText(tx.signature);
-        toast.success("Transaction ID copied");
-      } catch {
-        toast.error("Couldn't copy");
-      }
-    };
+    const typeLabel = failed
+      ? tx.type === "spl-transfer"
+        ? `Failed ${symbol} transfer`
+        : tx.type === "sol-transfer"
+          ? "Failed SOL transfer"
+          : "Failed transaction"
+      : tx.type === "spl-transfer"
+        ? `${symbol} transfer`
+        : tx.type === "sol-transfer"
+          ? "SOL transfer"
+          : "Transaction";
 
-    const title =
-      failed
-        ? tx.type === "spl-transfer"
-          ? `Failed ${symbol} transfer`
-          : tx.type === "sol-transfer"
-            ? "Failed SOL transfer"
-            : "Failed transaction"
-        : tx.type === "spl-transfer"
-          ? `${symbol} Transfer`
-          : tx.type === "sol-transfer"
-            ? "SOL Transfer"
-            : "Transaction";
-
-    const statusLabel =
-      tx.status === "failed"
-        ? "Failed"
-        : tx.status === "finalized"
-          ? "Finalized"
-          : "Confirmed";
+    const statusLabel = failed ? "Failed" : tx.status === "finalized" ? "Finalized" : "Confirmed";
+    const memoLines = tx.memo ? tx.memo.split("\n").filter(Boolean) : [];
 
     return (
-      <div
-        ref={ref}
-        className={`rounded-3xl overflow-hidden bg-black/[0.03] dark:bg-white/[0.04] border shadow-lg ${
-          failed
-            ? "border-rose-500/40"
-            : "border-black/10 dark:border-white/10"
-        }`}
-      >
-        <div className="m-1 rounded-2xl overflow-hidden bg-white dark:bg-[#111113] border border-black/5 dark:border-white/5">
-          {/* Header */}
+      <div className="space-y-3">
+        <div
+          ref={ref}
+          data-testid="receipt-card"
+          className={`relative overflow-hidden rounded-[28px] border bg-white dark:bg-[#07070b] shadow-[0_20px_60px_-30px_rgba(153,69,255,0.45)] ${
+            failed ? "border-rose-500/40" : "border-black/10 dark:border-white/10"
+          }`}
+        >
+          {/* Brand accent: Solana purple → green hairline across the top */}
           <div
-            className={`p-4 flex items-center justify-between bg-gradient-to-r ${
-              failed
-                ? "from-rose-500/15 to-rose-400/5"
-                : "from-purple-500/10 to-emerald-400/10"
+            aria-hidden
+            className={`h-1 w-full ${
+              failed ? "bg-rose-500" : "bg-gradient-to-r from-[#9945FF] via-[#7c6cff] to-[#14F195]"
             }`}
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-12 h-12 rounded-full bg-white dark:bg-white/10 flex items-center justify-center shadow-sm shrink-0 text-purple-500">
-                {tx.tokenLogoURI ? (
+          />
+          {/* Soft brand glows */}
+          <div
+            aria-hidden
+            className="pointer-events-none absolute -top-24 -right-20 h-64 w-64 rounded-full bg-[#9945FF]/15 dark:bg-[#9945FF]/25 blur-3xl"
+          />
+          <div
+            aria-hidden
+            className="pointer-events-none absolute top-40 -left-24 h-56 w-56 rounded-full bg-[#14F195]/10 dark:bg-[#14F195]/10 blur-3xl"
+          />
+
+          <div className="relative px-5 sm:px-6 pt-5 pb-5">
+            {/* Brand header */}
+            <div className="flex items-center justify-between gap-3">
+              <Link href="/home" className="flex items-center gap-2 min-w-0" aria-label="sol.new home">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src="/icon-192.png" alt="" className="w-8 h-8 rounded-lg" />
+                <span className="text-lg font-bold tracking-tight text-gray-900 dark:text-white">
+                  sol<span className="text-purple-500 dark:text-purple-400">.new</span>
+                </span>
+                <span className="ml-1 rounded-full border border-black/10 dark:border-white/15 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-gray-500 dark:text-white/55">
+                  Receipt
+                </span>
+              </Link>
+              <div
+                data-testid="receipt-status"
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold shrink-0 border ${
+                  failed
+                    ? "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30"
+                    : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+                }`}
+              >
+                {failed ? <XCircle className="w-3.5 h-3.5" /> : <Check className="w-3.5 h-3.5" />}
+                {failed ? statusLabel : `Verified · ${statusLabel}`}
+              </div>
+            </div>
+
+            {/* Amount hero */}
+            <div className="mt-6 text-center">
+              <div className="flex items-center justify-center gap-2 text-sm text-gray-500 dark:text-white/50">
+                {tx.tokenLogoURI && tx.type === "spl-transfer" ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
                     src={tx.tokenLogoURI}
                     alt=""
-                    className="w-8 h-8 rounded-full"
+                    className="w-4 h-4 rounded-full"
                     onError={(e) => {
                       (e.target as HTMLImageElement).style.display = "none";
                     }}
                   />
-                ) : (
-                  <SolanaMark className="w-7 h-5" />
-                )}
+                ) : null}
+                <span>{typeLabel}</span>
               </div>
-              <div className="min-w-0">
-                <div className="text-lg font-semibold text-gray-900 dark:text-white truncate">
-                  {title}
+              {hasAmount ? (
+                <div
+                  data-testid="receipt-amount"
+                  className={`mt-1 text-4xl sm:text-5xl font-extrabold tracking-tight ${
+                    failed ? "text-gray-400 line-through" : "text-gray-900 dark:text-white"
+                  }`}
+                >
+                  {amount}{" "}
+                  <span className="text-2xl sm:text-3xl font-bold text-purple-500 dark:text-purple-400">
+                    {symbol}
+                  </span>
                 </div>
-                <p className="text-sm text-gray-500 dark:text-white/40">
-                  {formatTimestamp(tx.timestamp)}
+              ) : (
+                <div className="mt-1 text-3xl font-extrabold tracking-tight text-gray-900 dark:text-white">
+                  On-chain transaction
+                </div>
+              )}
+              {hasAmount && tx.usdValue != null && tx.usdValue > 0 && (
+                <div className="mt-1 text-base text-gray-500 dark:text-white/50">≈ {formatUSD(tx.usdValue)}</div>
+              )}
+              <div className="mt-2 text-xs text-gray-400 dark:text-white/40">{formatTimestamp(tx.timestamp)}</div>
+            </div>
+
+            {failed && (
+              <div className="mt-4 rounded-2xl border border-rose-500/25 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300">
+                <p className="font-semibold mb-0.5">This transaction failed on-chain</p>
+                <p className="opacity-90 break-all">
+                  {tx.error
+                    ? String(tx.error).slice(0, 280)
+                    : "The network rejected or reverted this transfer. No funds should have moved."}
                 </p>
               </div>
-            </div>
-            <div
-              className={`px-2.5 py-1 rounded-full flex items-center gap-1 text-xs font-medium shrink-0 ${
-                failed
-                  ? "bg-rose-500/15 text-rose-600 dark:text-rose-400"
-                  : "bg-emerald-500/10 text-emerald-500"
-              }`}
-            >
-              {failed ? (
-                <>
-                  <XCircle className="w-3.5 h-3.5" /> {statusLabel}
-                </>
-              ) : (
-                <>
-                  <Check className="w-3.5 h-3.5" /> {statusLabel}
-                </>
-              )}
-            </div>
-          </div>
-
-          {failed && (
-            <div className="mx-4 mt-3 rounded-xl border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-              <p className="font-semibold mb-0.5">This transaction failed on-chain</p>
-              <p className="opacity-90 break-all">
-                {tx.error
-                  ? String(tx.error).slice(0, 280)
-                  : "The network rejected or reverted this transfer. No funds should have moved."}
-              </p>
-              <p className="mt-1 opacity-80">
-                Status is <strong>Failed</strong> only — it was not successfully sent.
-              </p>
-            </div>
-          )}
-
-          <TicketDivider />
-
-          {/* Details */}
-          <div className="px-4 py-3 space-y-3">
-            <div className="flex justify-between items-start gap-3">
-              <span className="text-xs uppercase tracking-wider text-gray-500 dark:text-white/40 pt-1">
-                Tx
-              </span>
-              <Copyable text={tx.signature} display={shortSig(tx.signature)} />
-            </div>
-
-            <div className="flex justify-between items-center gap-3">
-              <span className="text-sm text-gray-500 dark:text-white/40">Amount</span>
-              <div className="text-right">
-                <div className="text-2xl font-bold text-purple-500 dark:text-purple-400">
-                  {amount} {symbol}
-                </div>
-                {tx.usdValue != null && tx.usdValue > 0 && (
-                  <div className="text-sm text-gray-500 dark:text-white/40">
-                    ~{formatUSD(tx.usdValue)}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="flex justify-between items-start gap-3">
-              <span className="text-sm text-gray-500 dark:text-white/40 pt-1">From</span>
-              <Copyable text={tx.from} display={shortAddr(tx.from, 6)} />
-            </div>
-
-            {tx.to && (
-              <div className="flex justify-between items-start gap-3">
-                <span className="text-sm text-gray-500 dark:text-white/40 pt-1">To</span>
-                <Copyable text={tx.to} display={shortAddr(tx.to, 6)} />
-              </div>
             )}
 
-            <div className="flex justify-between items-center gap-3">
-              <span className="text-sm text-gray-500 dark:text-white/40">Fee</span>
-              <span className="text-sm text-gray-900 dark:text-white">
-                {formatLamportsAsSol(tx.fee)} SOL
-              </span>
-            </div>
-
-            {tx.memo && (
-              <div className="rounded-xl bg-black/[0.03] dark:bg-white/[0.04] border border-black/5 dark:border-white/5 p-3 flex justify-between items-start gap-3">
-                <span className="text-sm font-medium text-gray-500 dark:text-white/40 pt-0.5">
-                  Memo
-                </span>
-                <Copyable text={tx.memo} display={tx.memo} mono={false} />
-              </div>
-            )}
-
-            {tx.slot > 0 && (
-              <div className="flex justify-between items-center gap-3 text-xs text-gray-400 dark:text-white/30">
-                <span>Slot</span>
-                <span className="font-mono">{tx.slot.toLocaleString()}</span>
-              </div>
-            )}
-          </div>
-
-          <TicketDivider />
-
-          {/* Total + actions */}
-          <div className="px-4 py-3 space-y-3">
-            <div className="flex justify-between items-center">
-              <span className="text-sm text-gray-500 dark:text-white/40">Total</span>
-              <span className="text-xl font-bold text-gray-900 dark:text-white">
-                {amount} {symbol}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-3 gap-1.5 print:hidden">
-              <button
-                type="button"
-                onClick={copyTx}
-                className="touch-target flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/10 dark:border-white/10 text-xs font-medium text-gray-700 dark:text-white/80 hover:bg-black/[0.07] dark:hover:bg-white/[0.1] transition"
+            {/* On-chain memo callout */}
+            {memoLines.length > 0 && (
+              <div
+                data-testid="receipt-memo"
+                className="mt-5 rounded-2xl border border-purple-500/25 bg-gradient-to-br from-purple-500/[0.08] to-[#14F195]/[0.06] dark:from-purple-500/[0.14] dark:to-[#14F195]/[0.06] px-4 py-3"
               >
-                <Copy className="w-3.5 h-3.5" /> Copy ID
-              </button>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-purple-600 dark:text-purple-300">
+                    <MessageSquareText className="w-3.5 h-3.5" />
+                    On-chain memo
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void memoCopy.copy(tx.memo || "", "Memo copied")}
+                    className="print:hidden inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-gray-500 dark:text-white/55 hover:text-gray-900 dark:hover:text-white transition"
+                    aria-label="Copy memo"
+                  >
+                    {memoCopy.copied ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                    Copy
+                  </button>
+                </div>
+                <div className="mt-1.5 space-y-1">
+                  {memoLines.map((line, i) => (
+                    <p
+                      key={i}
+                      className="text-base sm:text-lg font-medium leading-snug text-gray-900 dark:text-white break-words whitespace-pre-wrap"
+                    >
+                      {line}
+                    </p>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Parties + details */}
+            <div className="mt-5 divide-y divide-black/[0.06] dark:divide-white/[0.08] border-y border-black/[0.06] dark:border-white/[0.08]">
+              {tx.from && (
+                <CopyRow label="From" value={tx.from} display={shortAddr(tx.from, 6)} href={`/address/${tx.from}`} />
+              )}
+              {tx.to && <CopyRow label="To" value={tx.to} display={shortAddr(tx.to, 6)} href={`/address/${tx.to}`} />}
+              <DetailRow label="Network fee" value={`${formatLamportsAsSol(tx.fee)} SOL`} />
+              {tx.slot > 0 && <DetailRow label="Slot" value={tx.slot.toLocaleString("en-US")} mono />}
+              <CopyRow label="Signature" value={tx.signature} display={shortSig(tx.signature)} />
+            </div>
+
+            {/* Actions */}
+            <div className="print:hidden mt-5 grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={handleShare}
                 disabled={sharing}
-                className="touch-target flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/10 dark:border-white/10 text-xs font-medium text-gray-700 dark:text-white/80 hover:bg-black/[0.07] dark:hover:bg-white/[0.1] transition disabled:opacity-60"
+                className={`${btnPrimary} ${btnFull} text-sm`}
               >
-                {sharing ? (
-                  <Spinner size={16} className="w-3.5 h-3.5" />
-                ) : (
-                  <Share2 className="w-3.5 h-3.5" />
-                )}
-                Share
+                {sharing ? <Spinner size={16} className="w-4 h-4" /> : <Share2 className="w-4 h-4" />}
+                Share receipt
               </button>
               <button
                 type="button"
-                onClick={() => window.print()}
-                className="touch-target flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/10 dark:border-white/10 text-xs font-medium text-gray-700 dark:text-white/80 hover:bg-black/[0.07] dark:hover:bg-white/[0.1] transition"
+                onClick={() => void link.copy(receiptUrl(), "Receipt link copied")}
+                className={`${btnSecondary} ${btnFull} text-sm`}
               >
-                <Printer className="w-3.5 h-3.5" /> Print
+                {link.copied ? <Check className="w-4 h-4 text-emerald-500" /> : <Link2 className="w-4 h-4" />}
+                {link.copied ? "Copied" : "Copy link"}
               </button>
             </div>
 
-            <a
-              href={`/receipt/${tx.signature}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="print:hidden flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-gradient-to-r from-purple-500 to-emerald-400 text-white text-sm font-semibold hover:opacity-90 transition"
-            >
-              View transaction
-            </a>
-          </div>
-
-          {!failed && (
-            <div className="flex justify-end items-center gap-1.5 px-4 pb-4 text-[11px] text-gray-400 dark:text-white/30">
-              <SolanaMark className="w-3 h-2.5 opacity-50" />
-              <span>Verified on sol.new</span>
+            <div className="mt-4 flex items-center justify-between gap-3 text-xs">
+              <a
+                href={`https://solscan.io/tx/${tx.signature}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="print:hidden inline-flex items-center gap-1 font-medium text-gray-500 dark:text-white/55 hover:text-gray-900 dark:hover:text-white transition"
+              >
+                View on Solscan <ExternalLink className="w-3 h-3" />
+              </a>
+              <span className="inline-flex items-center gap-1 text-gray-400 dark:text-white/35">
+                Verified on sol.new
+              </span>
             </div>
-          )}
+          </div>
         </div>
+
+        {/* Subtle sol.new CTA */}
+        <Link
+          href="/pay"
+          className="print:hidden group flex items-center justify-between gap-3 rounded-2xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] px-4 py-3 hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition"
+        >
+          <span className="flex items-center gap-2.5 min-w-0">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/icon-192.png" alt="" className="w-6 h-6 rounded-md" />
+            <span className="text-sm text-gray-600 dark:text-white/65 truncate">
+              Send SOL with a memo on <span className="font-semibold text-gray-900 dark:text-white">sol.new</span>
+            </span>
+          </span>
+          <ArrowRight className="w-4 h-4 text-gray-400 dark:text-white/40 group-hover:translate-x-0.5 transition" />
+        </Link>
       </div>
     );
   },
