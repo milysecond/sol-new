@@ -590,7 +590,9 @@ export function MoneyGramRampsCard({ className = "" }: { className?: string }) {
               {isLive ? "Cash ↔ USDC" : "Cash ↔ USDC (test)"}
             </h3>
             <p className="text-sm text-gray-500 dark:text-white/50 leading-relaxed">
-              Test / sandbox only — no real cash. Switch network to devnet to try.
+              {allowedHere
+                ? "Test / sandbox only — no real cash."
+                : "Test / sandbox only — no real cash. Switch network to devnet to try."}
             </p>
           </div>
         </div>

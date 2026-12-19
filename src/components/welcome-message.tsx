@@ -10,7 +10,7 @@ type Line = { text: string; numbered: boolean; num?: number; tip?: boolean; rich
 const lines: Line[] = [
   { text: "Welcome to sol.new!", numbered: false },
   { text: "Create a wallet.", numbered: true, num: 1 },
-  { text: "Get USDC via Bridge, or ask a friend to send SOL.", numbered: true, num: 2 },
+  { text: "Receive SOL or USDC from a friend, or buy with Stripe (US & EU).", numbered: true, num: 2 },
   { text: "Create a token or NFT!", numbered: true, num: 3 },
   { text: "Not ready to start? Click LIVE to switch to test mode and get some test SOL to play with.", numbered: false, tip: true },
 ];
