@@ -2,7 +2,7 @@
 import { SocialLinksInput } from "@/components/social-links-input";
 import { AddressInput } from "@/components/address-input";
 import { cleanSolanaAddress } from "@/lib/solana-address";
-import { Coins, Rocket, Info, X, ArrowLeft, Users, Vote, Dog, Sparkles, TrendingUp } from "lucide-react";
+import { Coins, Rocket, Info, X, ArrowLeft, Users, Vote, Dog, Sparkles, TrendingUp, ShieldCheck } from "lucide-react";
 import { AnimatedIcon } from "@/components/animated-icon";
 import { PageTransition } from "@/components/page-transition";
 
@@ -481,6 +481,25 @@ function StylePicker({ onSelect }: { onSelect: (s: Exclude<Style, "pick">) => vo
           <h1 className="text-2xl font-bold tracking-tight">Launch a token</h1>
           <p className="text-gray-500 dark:text-white/50 text-sm">Choose your launch style.</p>
         </div>
+
+        <Link
+          href="/fair"
+          className="flex items-center gap-3 p-4 rounded-2xl border border-green-500/35 bg-green-500/5 hover:border-green-500/65 transition"
+        >
+          <ShieldCheck size={22} className="text-green-500 shrink-0" />
+          <span className="flex-1 min-w-0">
+            <span className="flex items-center gap-2">
+              <span className="font-bold text-gray-900 dark:text-white">Fair</span>
+              <span className="text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded-full bg-green-500/15 text-green-600 dark:text-green-400">
+                New
+              </span>
+            </span>
+            <span className="block text-xs text-gray-500 dark:text-white/45 mt-0.5">
+              69-minute fair launch. Same price for everyone, 85/15 Raydium LP.
+            </span>
+          </span>
+          <span className="text-xs font-mono text-green-600 dark:text-green-400 shrink-0">~0.025 SOL</span>
+        </Link>
 
         <div className="grid grid-cols-2 gap-2.5 sm:gap-3 auto-rows-fr">
           {STYLE_OPTIONS.map((opt, idx) => {

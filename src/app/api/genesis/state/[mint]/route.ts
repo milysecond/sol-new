@@ -1,11 +1,11 @@
-// @ts-nocheck
 import { NextResponse } from "next/server";
-import { mainnetRpcUrl } from "@/lib/rpc-server";
+import { rpcUrlFor } from "@/lib/rpc-server";
 import { redactRpcError } from "@/lib/redact-error";
-
-const MAINNET_RPC = mainnetRpcUrl();
+import { FAIR_BUCKET_INDEX } from "@/lib/fair-launch";
 
 export const runtime = "nodejs";
+
+const DEFAULT_PUBKEY = "11111111111111111111111111111111";
 
 function getTime(condition: { __kind: string; time?: bigint }): number {
   if (condition.__kind === "TimeAbsolute" && condition.time !== undefined) {
@@ -14,8 +14,34 @@ function getTime(condition: { __kind: string; time?: bigint }): number {
   return 0;
 }
 
-export async function GET(_req: Request, { params }: { params: Promise<{ mint: string }> }) {
+async function fetchOffchainMeta(uri: string): Promise<{ description: string | null; imageUrl: string | null }> {
+  const clean = uri.replace(/\0/g, "").trim();
+  if (!clean || (!clean.startsWith("https://") && !clean.startsWith("http://"))) {
+    return { description: null, imageUrl: null };
+  }
+  try {
+    const res = await fetch(clean, {
+      signal: AbortSignal.timeout(3_000),
+      headers: { Accept: "application/json" },
+    });
+    if (!res.ok) return { description: null, imageUrl: null };
+    const json = (await res.json()) as { description?: unknown; image?: unknown };
+    return {
+      description: typeof json.description === "string" && json.description.trim() ? json.description.trim() : null,
+      imageUrl: typeof json.image === "string" && json.image.trim() ? json.image.trim() : null,
+    };
+  } catch {
+    return { description: null, imageUrl: null };
+  }
+}
+
+export async function GET(req: Request, { params }: { params: Promise<{ mint: string }> }) {
   const { mint } = await params;
+  const url = new URL(req.url);
+  const networkParam = url.searchParams.get("network");
+  const network: "mainnet" | "devnet" = networkParam === "devnet" ? "devnet" : "mainnet";
+  const walletParam = url.searchParams.get("wallet")?.trim() || null;
+
   try {
     const { createUmi } = await import("@metaplex-foundation/umi-bundle-defaults");
     const {
@@ -23,14 +49,21 @@ export async function GET(_req: Request, { params }: { params: Promise<{ mint: s
       fetchGenesisAccountV2,
       findGenesisAccountV2Pda,
       findLaunchPoolBucketV2Pda,
+      findLaunchPoolDepositV2Pda,
+      findRaydiumCpmmBucketV2Pda,
       findUnlockedBucketV2Pda,
       safeFetchLaunchPoolBucketV2,
+      safeFetchLaunchPoolDepositV2,
+      safeFetchRaydiumCpmmBucketV2,
       safeFetchUnlockedBucketV2,
     } = await import("@metaplex-foundation/genesis");
-    const { mplTokenMetadata } = await import("@metaplex-foundation/mpl-token-metadata");
-    const { publicKey } = await import("@metaplex-foundation/umi");
+    const { mplTokenMetadata, safeFetchMetadataFromSeeds } = await import(
+      "@metaplex-foundation/mpl-token-metadata"
+    );
+    const { isSome, publicKey } = await import("@metaplex-foundation/umi");
 
-    const umi = createUmi(MAINNET_RPC).use(genesis()).use(mplTokenMetadata());
+    const rpcUrl = rpcUrlFor(network);
+    const umi = createUmi(rpcUrl).use(genesis()).use(mplTokenMetadata());
     const mintPk = publicKey(mint);
     const [genesisAccountPda] = findGenesisAccountV2Pda(umi, { baseMint: mintPk, genesisIndex: 0 });
 
@@ -41,11 +74,78 @@ export async function GET(_req: Request, { params }: { params: Promise<{ mint: s
       return NextResponse.json({ error: "Genesis account not found" }, { status: 404 });
     }
 
-    const [unlockedBucketPda] = findUnlockedBucketV2Pda(umi, { genesisAccount: genesisAccountPda, bucketIndex: 0 });
-    const [launchPoolBucketPda] = findLaunchPoolBucketV2Pda(umi, { genesisAccount: genesisAccountPda, bucketIndex: 1 });
+    const [unlockedBucketPda] = findUnlockedBucketV2Pda(umi, {
+      genesisAccount: genesisAccountPda,
+      bucketIndex: FAIR_BUCKET_INDEX.UNLOCKED_FEE,
+    });
+    const [raydiumBucketPda] = findRaydiumCpmmBucketV2Pda(umi, {
+      genesisAccount: genesisAccountPda,
+      bucketIndex: FAIR_BUCKET_INDEX.RAYDIUM_LP,
+    });
+    const [fairPoolBucketPda] = findLaunchPoolBucketV2Pda(umi, {
+      genesisAccount: genesisAccountPda,
+      bucketIndex: FAIR_BUCKET_INDEX.LAUNCH_POOL,
+    });
+    const [legacyPoolBucketPda] = findLaunchPoolBucketV2Pda(umi, {
+      genesisAccount: genesisAccountPda,
+      bucketIndex: 1,
+    });
 
-    const launchPoolBucket = await safeFetchLaunchPoolBucketV2(umi, launchPoolBucketPda).catch(() => null);
-    await safeFetchUnlockedBucketV2(umi, unlockedBucketPda).catch(() => null);
+    const [unlockedBucket, raydiumBucket, fairPoolBucket, legacyPoolBucket, onchainMeta] =
+      await Promise.all([
+        safeFetchUnlockedBucketV2(umi, unlockedBucketPda).catch(() => null),
+        safeFetchRaydiumCpmmBucketV2(umi, raydiumBucketPda).catch(() => null),
+        safeFetchLaunchPoolBucketV2(umi, fairPoolBucketPda).catch(() => null),
+        safeFetchLaunchPoolBucketV2(umi, legacyPoolBucketPda).catch(() => null),
+        safeFetchMetadataFromSeeds(umi, { mint: mintPk }).catch(() => null),
+      ]);
+
+    const isFairLaunch = Boolean(fairPoolBucket || raydiumBucket);
+    const launchPoolBucket = fairPoolBucket ?? legacyPoolBucket;
+    const launchPoolBucketPda = fairPoolBucket ? fairPoolBucketPda : legacyPoolBucketPda;
+
+    let token: {
+      name: string | null;
+      symbol: string | null;
+      description: string | null;
+      imageUrl: string | null;
+    } | undefined;
+
+    if (onchainMeta) {
+      const cleanName = onchainMeta.name.replace(/\0/g, "").trim() || null;
+      const cleanSymbol = onchainMeta.symbol.replace(/\0/g, "").trim() || null;
+      const offchain = await fetchOffchainMeta(onchainMeta.uri);
+      token = {
+        name: cleanName,
+        symbol: cleanSymbol,
+        description: offchain.description,
+        imageUrl: offchain.imageUrl,
+      };
+    }
+
+    let userDepositLamports: string | null = null;
+    let userClaimed = false;
+    if (walletParam && launchPoolBucket) {
+      try {
+        const walletPk = publicKey(walletParam);
+        const [depositPda] = findLaunchPoolDepositV2Pda(umi, {
+          bucket: launchPoolBucketPda,
+          recipient: walletPk,
+        });
+        const deposit = await safeFetchLaunchPoolDepositV2(umi, depositPda).catch(() => null);
+        if (deposit) {
+          userDepositLamports = deposit.amountQuoteToken.toString();
+          userClaimed = Boolean(deposit.claimed);
+        }
+      } catch {
+        // Ignore invalid wallet query parameter
+      }
+    }
+
+    const raydiumGraduated = raydiumBucket
+      ? raydiumBucket.poolState.toString() !== DEFAULT_PUBKEY ||
+        raydiumBucket.graduatedBaseTokenAmount > BigInt(0)
+      : false;
 
     const nowSecs = Math.floor(Date.now() / 1000);
     let phase = "unknown";
@@ -62,32 +162,54 @@ export async function GET(_req: Request, { params }: { params: Promise<{ mint: s
       else if (nowSecs < claimEnd) phase = "claiming";
       else phase = "ended";
 
+      const minDep = launchPoolBucket.extensions.minimumDepositAmount;
+      const maxDep = launchPoolBucket.extensions.depositLimit;
+
       return NextResponse.json({
         ok: true,
+        network,
+        isFairLaunch,
+        token,
         genesisAccount: genesisAccountPda.toString(),
         launchPoolBucket: launchPoolBucketPda.toString(),
-        unlockedBucket: unlockedBucketPda.toString(),
+        unlockedBucket: unlockedBucket ? unlockedBucketPda.toString() : undefined,
+        raydiumBucket: raydiumBucket ? raydiumBucketPda.toString() : undefined,
+        raydiumTokenAllocation: raydiumBucket
+          ? raydiumBucket.bucket.baseTokenAllocation.toString()
+          : undefined,
+        raydiumGraduated,
         phase,
         finalized: account.finalized,
         totalSupply: account.totalSupplyBaseToken.toString(),
         quoteTokenDepositTotal: launchPoolBucket.quoteTokenDepositTotal.toString(),
+        depositCount: Number(launchPoolBucket.depositCount),
         tokenAllocation: launchPoolBucket.bucket.baseTokenAllocation.toString(),
+        minimumDepositLamports: isSome(minDep) ? minDep.value.amount.toString() : null,
+        depositLimitLamports: isSome(maxDep) ? maxDep.value.limit.toString() : null,
         depositStartTs: depositStart,
         depositEndTs: depositEnd,
         claimStartTs: claimStart,
         claimEndTs: claimEnd,
+        userDepositLamports,
+        userClaimed,
       });
     }
 
     return NextResponse.json({
       ok: true,
+      network,
+      isFairLaunch,
+      token,
       genesisAccount: genesisAccountPda.toString(),
+      unlockedBucket: unlockedBucket ? unlockedBucketPda.toString() : undefined,
+      raydiumBucket: raydiumBucket ? raydiumBucketPda.toString() : undefined,
+      raydiumGraduated,
       phase,
       finalized: account.finalized,
       totalSupply: account.totalSupplyBaseToken.toString(),
     });
   } catch (e) {
-    console.error("genesis/state error", e);
+    console.error("genesis/state error", redactRpcError(e));
     return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }
