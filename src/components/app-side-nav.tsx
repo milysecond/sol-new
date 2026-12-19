@@ -3,13 +3,21 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { Home, Search, Settings, X } from "lucide-react";
+import {
+  ChevronDown,
+  CircleEllipsis,
+  Rocket,
+  Search,
+  Settings,
+  X,
+} from "lucide-react";
 import {
   NAV_ITEMS,
   filterNav,
-  groupNavByCategory,
+  sidebarMoreGroups,
+  sidebarPrimaryItems,
   sortNavAlpha,
-  type NavItem,
+  type SidebarEntry,
 } from "@/lib/nav-catalog";
 import { useWallet } from "@/lib/wallet-context";
 import { formatSol, useHideBalances } from "@/lib/privacy";
@@ -18,26 +26,29 @@ import { SocialLinks } from "@/components/social-links";
 import { ThemeToggle } from "@/components/theme-toggle";
 
 /**
- * X / LinkedIn style left drawer — sits **below** the sticky header.
- * Opened via logo (when sidebar style is on) or Menu tab.
+ * X-style left slide-over drawer (phones / tablets).
+ * Top: wallet summary. Then the sorted primary list, an expandable "More"
+ * holding every other tool, and Settings / socials at the bottom.
  */
 export function AppSideNav({
   open,
   onClose,
   isActive,
-  topOffset = 56,
+  topOffset = 0,
 }: {
   open: boolean;
   onClose: () => void;
   isActive: (href: string) => boolean;
-  /** px from top of viewport — height of sticky navbar */
+  /** px from top of viewport (0 = full-height X-style drawer) */
   topOffset?: number;
 }) {
-  const { publicKey, balance } = useWallet();
+  const { publicKey, balance, walletLabel, walletKind, connect, loading } =
+    useWallet();
   const [hideBalances] = useHideBalances();
   const [q, setQ] = useState("");
   const [portalReady, setPortalReady] = useState(false);
   const [entered, setEntered] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
 
   useEffect(() => setPortalReady(true), []);
 
@@ -45,11 +56,16 @@ export function AppSideNav({
     if (!open) {
       setEntered(false);
       setQ("");
+      setMoreOpen(false);
       return;
     }
     const id = requestAnimationFrame(() => setEntered(true));
-    // Don't lock body scroll entirely — drawer scrolls; page behind is dimmed
-    return () => cancelAnimationFrame(id);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      cancelAnimationFrame(id);
+      document.body.style.overflow = prev;
+    };
   }, [open]);
 
   useEffect(() => {
@@ -61,29 +77,33 @@ export function AppSideNav({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
 
-  const catalog = useMemo(
-    () => NAV_ITEMS.filter((i) => i.href !== "/home"),
-    [],
-  );
-  const filtered = useMemo(() => filterNav(catalog, q), [catalog, q]);
-  const searching = q.trim().length > 0;
+  const primary = useMemo(() => sidebarPrimaryItems(), []);
+  const groups = useMemo(() => sidebarMoreGroups(), []);
 
   if (!open || !portalReady) return null;
 
-  const bal =
-    balance == null ? null : formatSol(hideBalances, balance, 3);
+  const bal = balance == null ? null : formatSol(hideBalances, balance, 3);
   const shortPk = publicKey
-    ? `${publicKey.slice(0, 4)}…${publicKey.slice(-4)}`
+    ? publicKey.slice(0, 4) + "…" + publicKey.slice(-4)
     : null;
-
+  const name =
+    walletLabel && walletLabel.trim()
+      ? walletLabel
+      : publicKey
+        ? walletKind === "external"
+          ? "External wallet"
+          : "Passkey wallet"
+        : "Connect wallet";
   const top = Math.max(0, topOffset);
+  const searching = q.trim().length > 0;
+  const moreHasActive = groups.some((g) => g.items.some((i) => isActive(i.href)));
 
   let body: React.ReactNode;
   if (searching) {
-    const list = sortNavAlpha(filtered);
+    const list = sortNavAlpha(filterNav(NAV_ITEMS, q));
     body = (
       <div className="px-2 pb-4">
-        <p className="px-3 py-2 text-[11px] uppercase tracking-wide text-gray-400">
+        <p className="px-4 py-2 text-[11px] uppercase tracking-wide text-gray-400 dark:text-white/35">
           {list.length} result{list.length === 1 ? "" : "s"}
         </p>
         {list.length === 0 ? (
@@ -92,7 +112,7 @@ export function AppSideNav({
           list.map((item) => (
             <SideRow
               key={item.href}
-              item={item}
+              item={{ href: item.href, label: item.label, icon: item.icon }}
               active={isActive(item.href)}
               onNavigate={onClose}
             />
@@ -101,54 +121,81 @@ export function AppSideNav({
       </div>
     );
   } else {
-    const groups = groupNavByCategory(catalog);
     body = (
-      <div className="px-2 pb-8 space-y-1">
-        <SideRow
-          item={{
-            href: "/home",
-            label: "Home",
-            title: "Home",
-            desc: "App grid",
-            icon: Home,
-            color: "text-purple-500",
-            category: "info",
-          }}
-          active={isActive("/home")}
-          onNavigate={onClose}
-        />
-        {groups.map((g) => (
-          <div key={g.id} className="pt-3">
-            <p className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-white/30">
-              {g.title}
-            </p>
-            {g.items.map((item) => (
-              <SideRow
-                key={item.href}
-                item={item}
-                active={isActive(item.href)}
-                onNavigate={onClose}
-              />
+      <div className="px-2 pb-4">
+        <nav aria-label="Primary" className="flex flex-col gap-0.5 pt-1">
+          {primary.map((item) => (
+            <SideRow
+              key={item.href}
+              item={item}
+              active={isActive(item.href)}
+              onNavigate={onClose}
+              big
+            />
+          ))}
+          <button
+            type="button"
+            data-testid="drawer-more"
+            onClick={() => setMoreOpen((v) => !v)}
+            aria-expanded={moreOpen}
+            className={
+              "flex items-center gap-5 mx-1 px-4 min-h-[50px] rounded-full transition touch-manipulation cursor-pointer text-left " +
+              (moreHasActive && !moreOpen
+                ? "text-gray-900 dark:text-white"
+                : "text-gray-800 dark:text-white/90 hover:bg-black/5 dark:hover:bg-white/10")
+            }
+          >
+            <CircleEllipsis
+              size={25}
+              strokeWidth={moreHasActive ? 2.5 : 2}
+              className="shrink-0"
+            />
+            <span
+              className={
+                "flex-1 text-[19px] leading-none " +
+                (moreHasActive ? "font-bold" : "font-normal")
+              }
+            >
+              More
+            </span>
+            <ChevronDown
+              size={18}
+              className={
+                "text-gray-400 transition-transform " + (moreOpen ? "rotate-180" : "")
+              }
+            />
+          </button>
+        </nav>
+
+        {moreOpen && (
+          <div className="mt-1 mb-2 ml-3 border-l border-black/10 dark:border-white/10 pl-1">
+            {groups.map((g) => (
+              <div key={g.title} className="pt-2">
+                <p className="px-4 pb-1 text-[11px] font-semibold uppercase tracking-wider text-gray-400 dark:text-white/35">
+                  {g.title}
+                </p>
+                {g.items.map((item) => (
+                  <SideRow
+                    key={item.href}
+                    item={item}
+                    active={isActive(item.href)}
+                    onNavigate={onClose}
+                  />
+                ))}
+              </div>
             ))}
           </div>
-        ))}
-        <div className="pt-3">
-          <p className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-white/30">
-            Account
-          </p>
-          <SideRow
-            item={{
-              href: "/wallet/settings",
-              label: "Settings",
-              title: "Settings",
-              desc: "Privacy, lock, menu style",
-              icon: Settings,
-              color: "text-gray-500",
-              category: "wallet",
-            }}
-            active={isActive("/wallet/settings")}
-            onNavigate={onClose}
-          />
+        )}
+
+        <div className="mt-3 px-1">
+          <Link
+            href="/token"
+            onClick={onClose}
+            className="flex items-center justify-center gap-2 w-full min-h-[48px] rounded-full bg-[#7c3aed] hover:bg-[#6d28d9] text-white font-bold text-[16px] transition active:scale-[0.98]"
+          >
+            <Rocket size={19} />
+            Launch token
+          </Link>
         </div>
       </div>
     );
@@ -156,13 +203,13 @@ export function AppSideNav({
 
   return createPortal(
     <>
-      {/* Scrim starts below header so logo/nav stay tappable */}
       <button
         type="button"
         aria-label="Close menu"
-        className={`fixed left-0 right-0 bottom-0 z-[200] bg-black/45 transition-opacity duration-200 ${
-          entered ? "opacity-100" : "opacity-0"
-        }`}
+        className={
+          "fixed left-0 right-0 bottom-0 z-[200] bg-black/45 transition-opacity duration-200 " +
+          (entered ? "opacity-100" : "opacity-0")
+        }
         style={{ top }}
         onClick={onClose}
       />
@@ -170,84 +217,119 @@ export function AppSideNav({
         role="dialog"
         aria-modal="true"
         aria-label="App menu"
-        className={`fixed left-0 bottom-0 z-[210] w-[min(86vw,300px)] max-w-full bg-white dark:bg-black border-r border-black/10 dark:border-white/10 shadow-2xl flex flex-col transition-transform duration-200 ease-out ${
-          entered ? "translate-x-0" : "-translate-x-full"
-        }`}
+        className={
+          "fixed left-0 bottom-0 z-[210] w-[min(86vw,320px)] max-w-full bg-white dark:bg-black border-r border-black/10 dark:border-white/10 shadow-2xl flex flex-col transition-transform duration-200 ease-out " +
+          (entered ? "translate-x-0" : "-translate-x-full")
+        }
         style={{
           top,
           transform: entered ? "translateX(0)" : "translateX(-100%)",
         }}
       >
-        <div className="shrink-0 border-b border-black/10 dark:border-white/10 px-4 pt-3 pb-3">
+        {/* Wallet / account summary */}
+        <div className="shrink-0 border-b border-black/10 dark:border-white/10 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3">
           <div className="flex items-start justify-between gap-2">
-            <Link
-              href={publicKey ? "/wallet/get" : "/onboard"}
-              onClick={onClose}
-              className="min-w-0 flex items-center gap-3"
-            >
-              <div className="w-10 h-10 rounded-full bg-gradient-to-br from-violet-500 to-fuchsia-500 flex items-center justify-center text-white font-bold text-sm shrink-0">
-                {publicKey ? publicKey.slice(0, 2).toUpperCase() : "S"}
+            {publicKey ? (
+              <Link
+                href="/wallet"
+                onClick={onClose}
+                className="min-w-0 flex items-center gap-3"
+              >
+                <span className="w-11 h-11 rounded-full bg-gradient-to-br from-violet-500 to-fuchsia-500 flex items-center justify-center text-white font-bold text-sm shrink-0">
+                  {publicKey.slice(0, 2).toUpperCase()}
+                </span>
+                <span className="min-w-0 block">
+                  <span className="block text-[16px] font-bold text-gray-900 dark:text-white truncate">
+                    {name}
+                  </span>
+                  <span className="block text-[13px] text-gray-500 dark:text-white/50 font-mono truncate">
+                    {shortPk}
+                  </span>
+                </span>
+              </Link>
+            ) : (
+              <div className="min-w-0 flex items-center gap-3">
+                <span className="w-11 h-11 rounded-full border border-black/15 dark:border-white/20 flex items-center justify-center text-gray-800 dark:text-white font-bold shrink-0">
+                  S
+                </span>
+                <span className="min-w-0 block">
+                  <span className="block text-[16px] font-bold text-gray-900 dark:text-white truncate">
+                    Welcome
+                  </span>
+                  <span className="block text-[13px] text-gray-500 dark:text-white/50 truncate">
+                    Passkey wallet · Face ID
+                  </span>
+                </span>
               </div>
-              <div className="min-w-0">
-                <p className="text-sm font-bold text-gray-900 dark:text-white truncate">
-                  {shortPk || "Connect wallet"}
-                </p>
-                <p className="text-xs text-gray-500 dark:text-white/45 font-mono">
-                  {bal != null ? (
-                    <SolBalance sol={balance} solText={bal} hide={hideBalances} />
-                  ) : publicKey ? (
-                    "…"
-                  ) : (
-                    "sol.new"
-                  )}
-                </p>
-              </div>
-            </Link>
+            )}
             <button
               type="button"
               onClick={onClose}
-              className="p-2 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-gray-500 min-h-[40px] min-w-[40px] flex items-center justify-center"
+              className="p-2 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-gray-500 dark:text-white/60 min-h-[40px] min-w-[40px] flex items-center justify-center"
               aria-label="Close"
             >
               <X size={18} />
             </button>
           </div>
-          <div className="mt-2 flex items-center gap-1">
-            <SocialLinks />
-            <ThemeToggle />
-          </div>
+          {publicKey ? (
+            <p className="mt-3 text-[15px] text-gray-900 dark:text-white">
+              <span className="font-bold font-mono">
+                {bal != null ? (
+                  <SolBalance sol={balance} solText={bal} hide={hideBalances} />
+                ) : (
+                  "…"
+                )}
+              </span>{" "}
+              <span className="text-gray-500 dark:text-white/50">balance</span>
+            </p>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                void connect();
+              }}
+              disabled={loading}
+              className="mt-3 w-full min-h-[42px] rounded-full bg-black text-white dark:bg-white dark:text-black font-bold text-[15px] transition active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+            >
+              {loading ? "Connecting…" : "Connect wallet"}
+            </button>
+          )}
         </div>
 
-        <div className="shrink-0 px-3 py-2 border-b border-black/5 dark:border-white/5">
+        <div className="shrink-0 px-3 py-2">
           <div className="relative">
             <Search
               size={15}
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
+              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
             />
             <input
               type="search"
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Search apps…"
+              placeholder="Search tools…"
               autoComplete="off"
-              className="w-full rounded-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 pl-9 pr-3 py-2 text-sm text-gray-900 dark:text-white placeholder:text-gray-400 focus:outline-none focus:border-purple-400/50"
+              aria-label="Search tools"
+              className="w-full rounded-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 pl-9 pr-3 py-2 text-[15px] text-gray-900 dark:text-white placeholder:text-gray-400 focus:outline-none focus:border-purple-400/50"
             />
           </div>
         </div>
 
         <div className="flex-1 overflow-y-auto overscroll-contain">{body}</div>
 
-        <div className="shrink-0 border-t border-black/10 dark:border-white/10 px-4 py-2.5 safe-bottom">
-          <p className="text-[11px] text-gray-400 dark:text-white/35 leading-relaxed">
-            Logo opens this menu · edit bottom tabs in{" "}
-            <Link
-              href="/wallet/settings"
-              onClick={onClose}
-              className="text-violet-500 font-medium"
-            >
-              Settings
-            </Link>
-          </p>
+        <div className="shrink-0 border-t border-black/10 dark:border-white/10 px-3 py-2 safe-bottom flex items-center justify-between gap-2">
+          <Link
+            href="/wallet/settings"
+            onClick={onClose}
+            className="inline-flex items-center gap-2 px-3 min-h-[40px] rounded-full text-[15px] text-gray-800 dark:text-white/85 hover:bg-black/5 dark:hover:bg-white/10"
+          >
+            <Settings size={18} />
+            Settings
+          </Link>
+          <div className="flex items-center gap-1">
+            <SocialLinks />
+            <ThemeToggle />
+          </div>
         </div>
       </aside>
     </>,
@@ -259,35 +341,41 @@ function SideRow({
   item,
   active,
   onNavigate,
+  big = false,
 }: {
-  item: NavItem;
+  item: SidebarEntry;
   active: boolean;
   onNavigate: () => void;
+  big?: boolean;
 }) {
   const Icon = item.icon;
   return (
     <Link
       href={item.href}
       onClick={onNavigate}
-      className={`flex items-center gap-3 mx-1 px-3 py-2.5 min-h-[48px] rounded-xl transition touch-manipulation active:scale-[0.99] ${
-        active
-          ? "bg-violet-500/15 text-violet-800 dark:text-violet-200"
-          : "text-gray-800 dark:text-white/85 hover:bg-black/5 dark:hover:bg-white/5"
-      }`}
+      aria-current={active ? "page" : undefined}
+      className={
+        "flex items-center mx-1 rounded-full transition touch-manipulation active:scale-[0.99] " +
+        (big ? "gap-5 px-4 min-h-[50px] " : "gap-3 px-4 min-h-[44px] ") +
+        (active
+          ? "text-gray-900 dark:text-white"
+          : "text-gray-800 dark:text-white/90 hover:bg-black/5 dark:hover:bg-white/10")
+      }
     >
       <Icon
-        size={20}
-        className={active ? "text-violet-600 dark:text-violet-300" : item.color}
-        strokeWidth={active ? 2.25 : 2}
+        size={big ? 25 : 20}
+        strokeWidth={active ? 2.75 : 2}
+        className="shrink-0"
       />
-      <div className="min-w-0 flex-1">
-        <p className="text-[15px] font-semibold leading-tight truncate">{item.label}</p>
-        {item.desc && (
-          <p className="text-[11px] text-gray-500 dark:text-white/40 truncate leading-snug">
-            {item.desc}
-          </p>
-        )}
-      </div>
+      <span
+        className={
+          "truncate leading-tight " +
+          (big ? "text-[19px] " : "text-[15px] ") +
+          (active ? "font-bold" : "font-normal")
+        }
+      >
+        {item.label}
+      </span>
     </Link>
   );
 }

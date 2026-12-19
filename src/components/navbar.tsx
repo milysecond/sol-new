@@ -26,6 +26,8 @@ import { AppNavMenu } from "@/components/app-nav-menu";
 import { CopyableAddress } from "@/components/copyable-address";
 import { copyAddress } from "@/lib/copy-text";
 import { AppSideNav } from "@/components/app-side-nav";
+import { DesktopRail } from "@/components/desktop-rail";
+import { isNavActive } from "@/lib/nav-active";
 import {
   readNavMenuStyle,
   NAV_MENU_STYLE_EVENT,
@@ -189,14 +191,7 @@ export function Navbar() {
 
   const shortKey = publicKey ? `${publicKey.slice(0, 4)}...${publicKey.slice(-4)}` : null;
 
-  const isActive = (href: string) => {
-    if (href === "/") return pathname === "/";
-    return (
-      pathname === href ||
-      pathname.startsWith(href + "/") ||
-      (href === "/wallet" && pathname.startsWith("/wallet"))
-    );
-  };
+  const isActive = (href: string) => isNavActive(pathname, href);
 
   const primaryHrefs = [
     ...bottomHrefs,
@@ -225,7 +220,7 @@ export function Navbar() {
                   e.preventDefault();
                   router.push("/dir");
                 }}
-                className="flex items-center gap-2 shrink-0 min-h-[40px] pl-0.5 pr-1 justify-center cursor-pointer rounded-xl hover:bg-black/5 dark:hover:bg-white/5 transition"
+                className="hidden max-md:flex items-center gap-2 shrink-0 min-h-[40px] pl-0.5 pr-1 justify-center cursor-pointer rounded-xl hover:bg-black/5 dark:hover:bg-white/5 transition"
                 aria-label="Open app menu"
                 title="Menu · double-tap for directory"
               >
@@ -267,6 +262,8 @@ export function Navbar() {
               </span>
             </button>
 
+            {menuStyle !== "sidebar" && (
+            <>
             <div className="hidden md:flex xl:hidden items-center gap-0.5 ml-1">
               {TABLET_NAV.map((item) => {
                 const active = isActive(item.href);
@@ -315,19 +312,12 @@ export function Navbar() {
                     : "text-gray-500 dark:text-white/40 hover:bg-black/5 dark:hover:bg-white/5"
                 }`}
               >
-                {menuStyle === "sidebar" ? (
-                  <>
-                    <Menu size={15} className="inline mr-1" />
-                    Menu
-                  </>
-                ) : (
-                  <>
-                    <MoreHorizontal size={15} className="inline mr-1" />
-                    More
-                  </>
-                )}
+                <MoreHorizontal size={15} className="inline mr-1" />
+                More
               </button>
             </div>
+            </>
+            )}
           </div>
 
           <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
@@ -632,7 +622,7 @@ export function Navbar() {
           open={showMore}
           onClose={() => setShowMore(false)}
           isActive={isActive}
-          topOffset={navHeaderH}
+          topOffset={0}
         />
       ) : (
         <AppNavMenu
@@ -641,6 +631,8 @@ export function Navbar() {
           isActive={isActive}
         />
       )}
+
+      <DesktopRail enabled={menuStyle === "sidebar"} />
 
       {airdropping && (
         <div className="fixed bottom-20 sm:bottom-6 right-6 z-[100] bg-yellow-500/10 backdrop-blur-sm border border-yellow-500/30 rounded-xl px-4 py-3 flex items-center gap-3 shadow-lg">

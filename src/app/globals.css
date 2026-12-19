@@ -298,3 +298,15 @@ textarea:not(:disabled) {
     transition-duration: revert !important;
   }
 }
+
+/* X-style desktop left rail: shift page content right of the fixed rail */
+@media (min-width: 768px) {
+  body:has([data-desktop-rail]) {
+    padding-left: 76px;
+  }
+}
+@media (min-width: 1280px) {
+  body:has([data-desktop-rail]) {
+    padding-left: 260px;
+  }
+}
