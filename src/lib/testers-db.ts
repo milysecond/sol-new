@@ -10,6 +10,8 @@ export type TesterSubmission = {
   feedback: string;
   video_url: string | null;
   video_file_key: string | null;
+  /** 1 = yes, 0 = no, NULL = not answered (older submissions / old clients). */
+  can_tag_on_x: number | null;
   user_agent: string | null;
   created_at: string;
 };
@@ -29,6 +31,7 @@ export function ensureTesterTables(): Promise<void> {
           video_url TEXT,
           video_file_key TEXT,
           user_agent TEXT,
+          can_tag_on_x INTEGER,
           created_at TEXT DEFAULT (datetime('now'))
         )`,
         `CREATE INDEX IF NOT EXISTS idx_tester_submissions_email ON tester_submissions(email, created_at DESC)`,
@@ -42,7 +45,15 @@ export function ensureTesterTables(): Promise<void> {
       ],
       "write",
     )
-    .then(() => undefined)
+    .then(async () => {
+      // Idempotent migration for tables created before can_tag_on_x existed.
+      const cols = await db.execute("PRAGMA table_info(tester_submissions)");
+      if (!cols.rows.some((r) => r.name === "can_tag_on_x")) {
+        await db.execute("ALTER TABLE tester_submissions ADD COLUMN can_tag_on_x INTEGER").catch((e) => {
+          if (!/duplicate column/i.test(String(e))) throw e;
+        });
+      }
+    })
     .catch((e) => {
       ready = null;
       throw e;
@@ -54,9 +65,9 @@ export async function insertTesterSubmission(s: Omit<TesterSubmission, "created_
   await ensureTesterTables();
   await db.execute({
     sql: `INSERT INTO tester_submissions
-      (id, passkey_wallet, reward_wallet, email, x_handle, feedback, video_url, video_file_key, user_agent)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    args: [s.id, s.passkey_wallet, s.reward_wallet, s.email, s.x_handle, s.feedback, s.video_url, s.video_file_key, s.user_agent],
+      (id, passkey_wallet, reward_wallet, email, x_handle, feedback, video_url, video_file_key, can_tag_on_x, user_agent)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    args: [s.id, s.passkey_wallet, s.reward_wallet, s.email, s.x_handle, s.feedback, s.video_url, s.video_file_key, s.can_tag_on_x ?? null, s.user_agent],
   });
 }
 
