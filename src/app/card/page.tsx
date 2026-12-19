@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import { CreditCard, Eye, EyeOff, LockOpen, RefreshCw, ShieldCheck, Smartphone, Snowflake, Sparkles } from "lucide-react";
 import { Navbar } from "@/components/navbar";
 import { PageTransition } from "@/components/page-transition";
@@ -365,7 +366,12 @@ function CardPanel({
 
   return (
     <div className="space-y-4">
-      <div className="relative aspect-[1.586/1] w-full max-w-md overflow-hidden rounded-3xl bg-gradient-to-br from-purple-600 via-fuchsia-600 to-indigo-700 p-5 text-white shadow-lg">
+      <motion.div
+        initial={{ opacity: 0, y: 10, scale: 0.98 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }}
+        className="relative aspect-[1.586/1] w-full max-w-md overflow-hidden rounded-3xl bg-gradient-to-br from-purple-600 via-fuchsia-600 to-indigo-700 p-5 text-white shadow-lg"
+      >
         <div aria-hidden className="pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full bg-white/15 blur-2xl" />
         <div className="flex items-start justify-between">
           <span className="text-lg font-bold tracking-tight">sol.new</span>
@@ -375,7 +381,18 @@ function CardPanel({
         </div>
         <div className="absolute inset-x-5 bottom-5">
           <p className="font-mono text-[clamp(1.05rem,4.6vw,1.4rem)] tracking-[0.12em]" aria-label="Card number">
-            {pan ?? "•••• •••• •••• " + (view.last4 ?? "••••")}
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.span
+                key={pan ? "shown" : "masked"}
+                initial={{ opacity: 0, y: 4, filter: "blur(3px)" }}
+                animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+                exit={{ opacity: 0, y: -4, filter: "blur(3px)" }}
+                transition={{ duration: 0.16, ease: "easeOut" }}
+                className="inline-block"
+              >
+                {pan ?? "•••• •••• •••• " + (view.last4 ?? "••••")}
+              </motion.span>
+            </AnimatePresence>
           </p>
           <div className="mt-2 flex items-end justify-between text-sm">
             <span>
@@ -385,16 +402,36 @@ function CardPanel({
             <span className="text-right">
               <span className="block text-[0.65rem] uppercase opacity-70">Exp{details ? " · CVV" : ""}</span>
               <span className="font-mono font-semibold">
-                {details?.expiry ?? view.expiry ?? "••/••"}
-                {details?.cvv ? " · " + details.cvv : ""}
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.span
+                    key={details ? "shown" : "masked"}
+                    initial={{ opacity: 0, y: 3 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -3 }}
+                    transition={{ duration: 0.16, ease: "easeOut" }}
+                    className="inline-block"
+                  >
+                    {details?.expiry ?? view.expiry ?? "••/••"}
+                    {details?.cvv ? " · " + details.cvv : ""}
+                  </motion.span>
+                </AnimatePresence>
               </span>
             </span>
           </div>
         </div>
-      </div>
+      </motion.div>
       {stale && <p className="text-xs text-gray-500 dark:text-white/50">Loading your card details… showing the last known balance.</p>}
 
+      <AnimatePresence initial={false}>
       {switchingOn && (
+        <motion.div
+          key="switching-on"
+          initial={{ opacity: 0, height: 0 }}
+          animate={{ opacity: 1, height: "auto" }}
+          exit={{ opacity: 0, height: 0 }}
+          transition={{ duration: 0.2, ease: [0.2, 0, 0, 1] }}
+          className="overflow-hidden"
+        >
         <div className={card + " flex items-center gap-3"} role="status">
           <Spinner />
           <div>
@@ -402,7 +439,9 @@ function CardPanel({
             <p className="text-sm text-gray-600 dark:text-white/65">Your card switches on a few minutes after its first top-up. This page checks every minute.</p>
           </div>
         </div>
+        </motion.div>
       )}
+      </AnimatePresence>
       {view.status === "failed" && <ErrorNote msg="This card couldn't be switched on and was cancelled. Any money for it was refunded." />}
 
       {on && (
@@ -423,7 +462,16 @@ function CardPanel({
       )}
       <ErrorNote msg={err} />
 
+      <AnimatePresence initial={false}>
       {walletLink && (
+        <motion.div
+          key="wallet-qr"
+          initial={{ opacity: 0, height: 0, scale: 0.98 }}
+          animate={{ opacity: 1, height: "auto", scale: 1 }}
+          exit={{ opacity: 0, height: 0, scale: 0.98 }}
+          transition={{ duration: 0.2, ease: [0.2, 0, 0, 1] }}
+          className="overflow-hidden"
+        >
         <div className={card + " text-center"}>
           <h3 className="font-bold">Scan with your phone</h3>
           <p className="mt-1 text-sm text-gray-600 dark:text-white/65">Open your phone camera and scan to add the card to Apple Pay or Google Pay. This link is just for you and expires soon.</p>
@@ -434,7 +482,9 @@ function CardPanel({
             Done
           </button>
         </div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       <TopUp view={view} onDone={reload} />
       {on && <Codes />}
@@ -530,11 +580,21 @@ function TopUp({ view, onDone }: { view: CardView; onDone: () => Promise<void> }
       <button type="submit" disabled={busy || processing} className={btnPrimary + " " + btnFull + " mt-4"}>
         {busy ? <Spinner /> : processing ? "Top-up landing…" : "Top up"}
       </button>
+      <AnimatePresence initial={false}>
       {note && (
-        <p role="status" className="mt-3 rounded-2xl border border-green-500/25 bg-green-500/[0.06] px-4 py-3 text-sm font-medium text-green-700 dark:text-green-300">
+        <motion.p
+          key="topup-note"
+          initial={{ opacity: 0, y: -4 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18, ease: "easeOut" }}
+          role="status"
+          className="mt-3 rounded-2xl border border-green-500/25 bg-green-500/[0.06] px-4 py-3 text-sm font-medium text-green-700 dark:text-green-300"
+        >
           {note}
-        </p>
+        </motion.p>
       )}
+      </AnimatePresence>
       <ErrorNote msg={err} />
     </form>
   );
@@ -569,20 +629,39 @@ function Codes() {
         </button>
       </div>
       <p className="mt-1 text-sm text-gray-600 dark:text-white/65">Codes for online payment checks from the last 30 minutes.</p>
-      {codes && codes.length === 0 && <p className="mt-3 text-sm text-gray-500 dark:text-white/50">No codes right now.</p>}
-      {codes && codes.length > 0 && (
+      <AnimatePresence initial={false}>
+      {codes && (
+        <motion.div
+          key="codes-list"
+          initial={{ opacity: 0, height: 0 }}
+          animate={{ opacity: 1, height: "auto" }}
+          exit={{ opacity: 0, height: 0 }}
+          transition={{ duration: 0.2, ease: [0.2, 0, 0, 1] }}
+          className="overflow-hidden"
+        >
+      {codes.length === 0 && <p className="mt-3 text-sm text-gray-500 dark:text-white/50">No codes right now.</p>}
+      {codes.length > 0 && (
         <ul className="mt-3 space-y-2">
           {codes.map((c, i) => (
-            <li key={i} className="flex items-center justify-between rounded-2xl bg-black/[0.03] px-4 py-3 dark:bg-white/[0.05]">
+            <motion.li
+              key={i}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.18, ease: "easeOut", delay: Math.min(i, 5) * 0.03 }}
+              className="flex items-center justify-between rounded-2xl bg-black/[0.03] px-4 py-3 dark:bg-white/[0.05]"
+            >
               <span className="font-mono text-xl font-bold tracking-[0.2em]">{c.code}</span>
               <span className="text-right text-xs text-gray-500 dark:text-white/50">
                 {c.kind === "payment_3ds" ? "Online payment" : c.kind}
                 {c.receivedAt ? <span className="block">{new Date(c.receivedAt).toLocaleTimeString()}</span> : null}
               </span>
-            </li>
+            </motion.li>
           ))}
         </ul>
       )}
+        </motion.div>
+      )}
+      </AnimatePresence>
       <ErrorNote msg={err} />
     </section>
   );

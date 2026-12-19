@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
+import { AnimatePresence, motion } from "motion/react";
 import {
   ChevronDown,
   CircleEllipsis,
@@ -47,23 +48,19 @@ export function AppSideNav({
   const [hideBalances] = useHideBalances();
   const [q, setQ] = useState("");
   const [portalReady, setPortalReady] = useState(false);
-  const [entered, setEntered] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
 
   useEffect(() => setPortalReady(true), []);
 
   useEffect(() => {
     if (!open) {
-      setEntered(false);
       setQ("");
       setMoreOpen(false);
       return;
     }
-    const id = requestAnimationFrame(() => setEntered(true));
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
-      cancelAnimationFrame(id);
       document.body.style.overflow = prev;
     };
   }, [open]);
@@ -80,7 +77,7 @@ export function AppSideNav({
   const primary = useMemo(() => sidebarPrimaryItems(), []);
   const groups = useMemo(() => sidebarMoreGroups(), []);
 
-  if (!open || !portalReady) return null;
+  if (!portalReady) return null;
 
   const bal = balance == null ? null : formatSol(hideBalances, balance, 3);
   const shortPk = publicKey
@@ -167,7 +164,16 @@ export function AppSideNav({
           </button>
         </nav>
 
+        <AnimatePresence initial={false}>
         {moreOpen && (
+          <motion.div
+            key="drawer-more-tools"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.2, ease: [0.2, 0, 0, 1] }}
+            className="overflow-hidden"
+          >
           <div className="mt-1 mb-2 ml-3 border-l border-black/10 dark:border-white/10 pl-1">
             {groups.map((g) => (
               <div key={g.title} className="pt-2">
@@ -185,7 +191,9 @@ export function AppSideNav({
               </div>
             ))}
           </div>
+          </motion.div>
         )}
+        </AnimatePresence>
 
         <div className="mt-3 px-1">
           <Link
@@ -202,29 +210,33 @@ export function AppSideNav({
   }
 
   return createPortal(
-    <>
-      <button
+    <AnimatePresence>
+      {open && (
+      <motion.button
+        key="drawer-backdrop"
         type="button"
         aria-label="Close menu"
-        className={
-          "fixed left-0 right-0 bottom-0 z-[200] bg-black/45 transition-opacity duration-200 " +
-          (entered ? "opacity-100" : "opacity-0")
-        }
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: 0.2, ease: "easeOut" }}
+        className="fixed left-0 right-0 bottom-0 z-[200] bg-black/45"
         style={{ top }}
         onClick={onClose}
       />
-      <aside
+      )}
+      {open && (
+      <motion.aside
+        key="drawer-panel"
         role="dialog"
         aria-modal="true"
         aria-label="App menu"
-        className={
-          "fixed left-0 bottom-0 z-[210] w-[min(86vw,320px)] max-w-full bg-white dark:bg-black border-r border-black/10 dark:border-white/10 shadow-2xl flex flex-col transition-transform duration-200 ease-out " +
-          (entered ? "translate-x-0" : "-translate-x-full")
-        }
-        style={{
-          top,
-          transform: entered ? "translateX(0)" : "translateX(-100%)",
-        }}
+        initial={{ x: "-100%" }}
+        animate={{ x: 0 }}
+        exit={{ x: "-100%" }}
+        transition={{ type: "spring", stiffness: 460, damping: 42, mass: 0.9 }}
+        className="fixed left-0 bottom-0 z-[210] w-[min(86vw,320px)] max-w-full bg-white dark:bg-black border-r border-black/10 dark:border-white/10 shadow-2xl flex flex-col"
+        style={{ top }}
       >
         {/* Wallet / account summary */}
         <div className="shrink-0 border-b border-black/10 dark:border-white/10 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3">
@@ -331,8 +343,9 @@ export function AppSideNav({
             <ThemeToggle />
           </div>
         </div>
-      </aside>
-    </>,
+      </motion.aside>
+      )}
+    </AnimatePresence>,
     document.body,
   );
 }

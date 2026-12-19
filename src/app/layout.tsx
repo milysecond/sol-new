@@ -20,6 +20,7 @@ import { safeJsonLd } from "@/lib/safe-json-ld";
 import { DEEPLINK_SCRIPT, gaScript, SW_SCRIPT, THEME_SCRIPT } from "@/lib/csp";
 import { SolanaConnectorProvider } from "@/components/solana-connector-provider";
 import { ExternalWalletBridge } from "@/components/external-wallet-bridge";
+import { MotionProvider } from "@/components/motion-provider";
 
 const bricolage = Bricolage_Grotesque({
   subsets: ["latin"],
@@ -139,6 +140,7 @@ export default function RootLayout({
       </head>
       <body className={`${bricolage.variable} ${bricolage.className} antialiased`}>
         <ThemeProvider>
+        <MotionProvider>
         <NetworkProvider>
           <WalletProvider>
             <SolanaConnectorProvider>
@@ -160,6 +162,7 @@ export default function RootLayout({
         </NetworkProvider>
           <AppToaster />
           <SfxBridge />
+        </MotionProvider>
         </ThemeProvider>
         <InstallPrompt />
         <PushPrompt />
