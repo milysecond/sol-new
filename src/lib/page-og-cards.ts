@@ -15,7 +15,7 @@ export type PageOgCard = {
 
 export const PAGE_OG_CARDS: Record<string, PageOgCard> = {
   // Fair launch
-  "/fair": { eyebrow: "Fair", title: "69-minute fair launch. Same price for everyone.", subtitle: "Zero snipers. 85% pro-rata to buyers, 15% + 95% of raised SOL to Raydium LP. Powered by Metaplex Genesis.", cta: "Launch Fair", accent: "green" },
+  "/fair": { eyebrow: "Fair", title: "69-minute fair launch. Same price for everyone.", subtitle: "Zero snipers. 84% pro-rata to buyers, 15% Raydium LP, 1% to creator. Free to launch.", cta: "Launch Fair", accent: "green" },
 
   // Discover / info
   "/trade": { eyebrow: "Trade", title: "Trade Solana tokens with USDC", subtitle: "Trending, new and tokenized stocks. Live charts, trades and holders. Your wallet signs every trade.", cta: "Open the terminal", accent: "purple" },

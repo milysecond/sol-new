@@ -1,0 +1,681 @@
+"use client";
+
+import { useState, useEffect, useCallback } from "react";
+import { useParams } from "next/navigation";
+import Link from "next/link";
+import { ArrowLeft, Check, Clock, Coins, Copy, Gift, ShieldCheck, Users, Zap } from "lucide-react";
+import { Navbar } from "@/components/navbar";
+import { Spinner } from "@/components/spinner";
+import { useWallet } from "@/lib/wallet-context";
+import { useNetwork } from "@/lib/network";
+import { friendlyError } from "@/lib/friendly-errors";
+
+interface FairPoolState {
+  ok: boolean;
+  network?: "mainnet" | "devnet";
+  isFairLaunch?: boolean;
+  token?: {
+    name: string | null;
+    symbol: string | null;
+    description: string | null;
+    imageUrl: string | null;
+  };
+  launchAccount?: string;
+  genesisAccount?: string;
+  launchPoolBucket?: string;
+  unlockedBucket?: string;
+  creatorBucket?: string;
+  creatorRecipient?: string | null;
+  creatorTokenAllocation?: string | null;
+  creatorClaimed?: boolean;
+  raydiumBucket?: string;
+  raydiumTokenAllocation?: string;
+  raydiumGraduated?: boolean;
+  phase: string;
+  finalized: boolean;
+  totalSupply: string;
+  quoteTokenDepositTotal?: string;
+  depositCount?: number;
+  tokenAllocation?: string;
+  minimumDepositLamports?: string | null;
+  depositLimitLamports?: string | null;
+  depositStartTs?: number;
+  depositEndTs?: number;
+  claimStartTs?: number;
+  claimEndTs?: number;
+  userDepositLamports?: string | null;
+  userClaimed?: boolean;
+  error?: string;
+}
+
+function useCountdown(targetTs: number | undefined) {
+  const [secs, setSecs] = useState(0);
+  useEffect(() => {
+    if (!targetTs) return;
+    const tick = () => setSecs(Math.max(0, targetTs - Math.floor(Date.now() / 1000)));
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [targetTs]);
+  return secs;
+}
+
+function fmtCountdown(secs: number) {
+  if (secs <= 0) return "0s";
+  const d = Math.floor(secs / 86400);
+  const h = Math.floor((secs % 86400) / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  const s = secs % 60;
+  if (d > 0) return d + "d " + h + "h " + m + "m";
+  if (h > 0) return h + "h " + m + "m " + s + "s";
+  return m + "m " + s + "s";
+}
+
+function fmtCompact(n: number) {
+  if (!Number.isFinite(n) || n <= 0) return "0";
+  if (n >= 1_000_000_000) return (n / 1_000_000_000).toFixed(2) + "B";
+  if (n >= 1_000_000) return (n / 1_000_000).toFixed(2) + "M";
+  if (n >= 1_000) return (n / 1_000).toFixed(1) + "K";
+  return n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+}
+
+const PHASE_BADGE: Record<string, { label: string; color: string }> = {
+  upcoming: { label: "Upcoming", color: "bg-blue-500/20 text-blue-600 dark:text-blue-400 border-blue-400/30" },
+  depositing: { label: "Deposits Open", color: "bg-green-500/20 text-green-600 dark:text-green-400 border-green-400/30" },
+  transitioning: { label: "Finalizing", color: "bg-yellow-500/20 text-yellow-600 dark:text-yellow-400 border-yellow-400/30" },
+  claiming: { label: "Claim Open", color: "bg-orange-500/20 text-orange-600 dark:text-orange-400 border-orange-400/30" },
+  ended: { label: "Ended", color: "bg-black/10 dark:bg-white/10 text-gray-500 dark:text-white/50 border-black/10 dark:border-white/10" },
+  unknown: { label: "Unknown", color: "bg-black/10 dark:bg-white/10 text-gray-500 dark:text-white/50 border-black/10 dark:border-white/10" },
+};
+
+export default function FairPoolPage() {
+  const { mint } = useParams<{ mint: string }>();
+  const { publicKey, walletKind, connect, connectExternal } = useWallet();
+  const { rpc, network, toggle } = useNetwork();
+
+  const [state, setState] = useState<FairPoolState | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [depositSol, setDepositSol] = useState("0.1");
+  const [withdrawSol, setWithdrawSol] = useState("");
+  const [busyAction, setBusyAction] = useState<null | "deposit" | "withdraw" | "claim" | "trigger" | "claimCreator">(null);
+  const [txMsg, setTxMsg] = useState<string | null>(null);
+  const [txError, setTxError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const qs = new URLSearchParams({ network });
+      if (publicKey) qs.set("wallet", publicKey);
+      const res = await fetch("/api/fair/state/" + mint + "?" + qs.toString(), { cache: "no-store" });
+      const data = (await res.json()) as FairPoolState;
+      if (!res.ok) throw new Error(data.error || "Not found");
+      setState(data);
+      setError(null);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Failed to load Fair pool");
+    } finally {
+      setLoading(false);
+    }
+  }, [mint, network, publicKey]);
+
+  useEffect(() => {
+    load();
+    const id = setInterval(load, 15_000);
+    return () => clearInterval(id);
+  }, [load]);
+
+  const countdownTarget =
+    state?.phase === "upcoming"
+      ? state.depositStartTs
+      : state?.phase === "depositing"
+        ? state.depositEndTs
+        : state?.phase === "transitioning"
+          ? state.claimStartTs
+          : state?.phase === "claiming"
+            ? state.claimEndTs
+            : undefined;
+  const countdown = useCountdown(countdownTarget);
+
+  const getUmi = async () => {
+    const { createUmiWithKeypair, createUmiWithExternalWallet } = await import("@/lib/umi-passkey");
+    if (walletKind === "external" && publicKey) {
+      return createUmiWithExternalWallet(rpc, publicKey);
+    }
+    const { getPasskeyKeypair } = await import("@/lib/passkey-wallet");
+    const { keypair } = await getPasskeyKeypair();
+    return createUmiWithKeypair(rpc, keypair);
+  };
+
+  const launchAccountAddr = state?.launchAccount || state?.genesisAccount;
+
+  const doDeposit = async () => {
+    if (!state?.launchPoolBucket || !launchAccountAddr) return;
+    const solAmt = parseFloat(depositSol);
+    if (isNaN(solAmt) || solAmt <= 0) return;
+    setBusyAction("deposit");
+    setTxError(null);
+    setTxMsg(null);
+    try {
+      const umi = await getUmi();
+      const { depositLaunchPoolV2 } = await import("@metaplex-foundation/genesis");
+      const { publicKey: umiPk } = await import("@metaplex-foundation/umi");
+
+      await depositLaunchPoolV2(umi, {
+        genesisAccount: umiPk(launchAccountAddr),
+        bucket: umiPk(state.launchPoolBucket),
+        baseMint: umiPk(mint),
+        amountQuoteToken: BigInt(Math.round(solAmt * 1e9)),
+      }).sendAndConfirm(umi);
+
+      setTxMsg("Deposited " + solAmt + " SOL into the Fair pool.");
+      await load();
+    } catch (e: unknown) {
+      setTxError(friendlyError(e));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const doWithdraw = async () => {
+    if (!state?.launchPoolBucket || !launchAccountAddr) return;
+    const solAmt = parseFloat(withdrawSol);
+    if (isNaN(solAmt) || solAmt <= 0) return;
+    setBusyAction("withdraw");
+    setTxError(null);
+    setTxMsg(null);
+    try {
+      const umi = await getUmi();
+      const { withdrawLaunchPoolV2 } = await import("@metaplex-foundation/genesis");
+      const { publicKey: umiPk } = await import("@metaplex-foundation/umi");
+
+      await withdrawLaunchPoolV2(umi, {
+        genesisAccount: umiPk(launchAccountAddr),
+        bucket: umiPk(state.launchPoolBucket),
+        baseMint: umiPk(mint),
+        amountQuoteToken: BigInt(Math.round(solAmt * 1e9)),
+      }).sendAndConfirm(umi);
+
+      setTxMsg("Withdrew " + solAmt + " SOL from the pool.");
+      setWithdrawSol("");
+      await load();
+    } catch (e: unknown) {
+      setTxError(friendlyError(e));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const doClaim = async () => {
+    if (!state?.launchPoolBucket || !launchAccountAddr) return;
+    setBusyAction("claim");
+    setTxError(null);
+    setTxMsg(null);
+    try {
+      const umi = await getUmi();
+      const { claimLaunchPoolV2 } = await import("@metaplex-foundation/genesis");
+      const { publicKey: umiPk } = await import("@metaplex-foundation/umi");
+
+      await claimLaunchPoolV2(umi, {
+        genesisAccount: umiPk(launchAccountAddr),
+        bucket: umiPk(state.launchPoolBucket),
+        baseMint: umiPk(mint),
+      }).sendAndConfirm(umi);
+
+      setTxMsg("Tokens claimed to your wallet!");
+      await load();
+    } catch (e: unknown) {
+      setTxError(friendlyError(e));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const doClaimCreator = async () => {
+    if (!state?.creatorBucket || !state.creatorRecipient || !launchAccountAddr) return;
+    setBusyAction("claimCreator");
+    setTxError(null);
+    setTxMsg(null);
+    try {
+      const umi = await getUmi();
+      const { claimUnlockedV2 } = await import("@metaplex-foundation/genesis");
+      const { publicKey: umiPk } = await import("@metaplex-foundation/umi");
+
+      await claimUnlockedV2(umi, {
+        genesisAccount: umiPk(launchAccountAddr),
+        bucket: umiPk(state.creatorBucket),
+        baseMint: umiPk(mint),
+        recipient: umiPk(state.creatorRecipient),
+      }).sendAndConfirm(umi);
+
+      setTxMsg("1% creator supply (10M tokens) claimed!");
+      await load();
+    } catch (e: unknown) {
+      setTxError(friendlyError(e));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const doTrigger = async () => {
+    if (!state?.launchPoolBucket || !launchAccountAddr) return;
+    setBusyAction("trigger");
+    setTxError(null);
+    setTxMsg(null);
+    try {
+      const umi = await getUmi();
+      const { triggerBehaviorsV2 } = await import("@metaplex-foundation/genesis");
+      const { publicKey: umiPk } = await import("@metaplex-foundation/umi");
+
+      await triggerBehaviorsV2(umi, {
+        genesisAccount: umiPk(launchAccountAddr),
+        primaryBucket: umiPk(state.launchPoolBucket),
+        baseMint: umiPk(mint),
+      }).sendAndConfirm(umi);
+
+      setTxMsg("Settlement triggered — SOL routed to Raydium LP & fee bucket!");
+      await load();
+    } catch (e: unknown) {
+      setTxError(friendlyError(e));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-white dark:bg-black text-gray-900 dark:text-white flex flex-col">
+        <Navbar />
+        <div className="flex-1 flex items-center justify-center">
+          <Spinner size={24} />
+        </div>
+      </div>
+    );
+  }
+
+  if (error || !state) {
+    return (
+      <div className="min-h-screen bg-white dark:bg-black text-gray-900 dark:text-white flex flex-col">
+        <Navbar />
+        <main className="mx-auto w-full max-w-lg px-4 py-12 text-center space-y-4">
+          <p className="text-red-500 text-sm">{error || "Fair launch not found on " + network}</p>
+          <div className="flex items-center justify-center gap-4 text-sm">
+            <button
+              type="button"
+              onClick={toggle}
+              className="text-xs font-mono uppercase px-3 py-1.5 rounded-full border border-black/15 dark:border-white/15 cursor-pointer"
+            >
+              Switch to {network === "mainnet" ? "devnet" : "mainnet"}
+            </button>
+            <Link href="/fair" className="text-green-600 dark:text-green-400 hover:underline">
+              Launch a Fair token
+            </Link>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  const badge = PHASE_BADGE[state.phase] || PHASE_BADGE.unknown;
+  const totalSol = state.quoteTokenDepositTotal ? Number(state.quoteTokenDepositTotal) / 1e9 : 0;
+  const poolTokens = state.tokenAllocation ? Number(state.tokenAllocation) / 1e9 : 0;
+  const totalSupplyTokens = state.totalSupply ? Number(state.totalSupply) / 1e9 : 1_000_000_000;
+  const uniformPriceSol = poolTokens > 0 && totalSol > 0 ? totalSol / poolTokens : 0;
+  const impliedFdvSol = uniformPriceSol * totalSupplyTokens;
+  const userSol = state.userDepositLamports ? Number(state.userDepositLamports) / 1e9 : 0;
+  const userEstTokens = totalSol > 0 && userSol > 0 ? (userSol / totalSol) * poolTokens : 0;
+  const minSol = state.minimumDepositLamports ? Number(state.minimumDepositLamports) / 1e9 : null;
+  const maxSol = state.depositLimitLamports ? Number(state.depositLimitLamports) / 1e9 : null;
+  const hasCreatorAllocation = Boolean(state.creatorBucket && state.creatorRecipient);
+  const isCreator = Boolean(publicKey && state.creatorRecipient && publicKey === state.creatorRecipient);
+
+  return (
+    <div className="min-h-screen bg-white dark:bg-black text-gray-900 dark:text-white flex flex-col">
+      <Navbar />
+      <main className="mx-auto w-full max-w-lg px-4 sm:px-6 py-6 sm:py-8 space-y-5 pb-24">
+        <div className="flex items-center justify-between">
+          <Link
+            href="/fair"
+            className="inline-flex items-center gap-1.5 text-sm text-gray-500 dark:text-white/50 hover:text-gray-900 dark:hover:text-white transition"
+          >
+            <ArrowLeft size={16} /> Fair
+          </Link>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={toggle}
+              className={
+                "text-[11px] font-mono uppercase px-2.5 py-1 rounded-full border transition cursor-pointer " +
+                (network === "devnet"
+                  ? "border-amber-400/40 bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                  : "border-black/10 dark:border-white/10 text-gray-500 dark:text-white/50")
+              }
+            >
+              {network}
+            </button>
+            <button
+              type="button"
+              onClick={copyLink}
+              className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-full border border-black/10 dark:border-white/10 hover:border-green-400/50 transition cursor-pointer"
+            >
+              {copied ? <Check size={13} className="text-green-500" /> : <Copy size={13} />}
+              {copied ? "Copied link" : "Share"}
+            </button>
+          </div>
+        </div>
+
+        {/* Header */}
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            {state.token?.imageUrl ? (
+              <img
+                src={state.token.imageUrl}
+                alt={state.token.name || "Token"}
+                className="w-12 h-12 rounded-2xl object-cover shrink-0 border border-black/10 dark:border-white/10"
+              />
+            ) : (
+              <div className="w-12 h-12 rounded-2xl bg-green-500/15 text-green-500 flex items-center justify-center shrink-0">
+                <ShieldCheck size={24} />
+              </div>
+            )}
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h1 className="text-xl font-bold tracking-tight truncate">
+                  {state.token?.name || "Fair Launch"}
+                </h1>
+                {state.token?.symbol && (
+                  <span className="text-xs font-mono px-2 py-0.5 rounded-md bg-black/5 dark:bg-white/10 text-gray-600 dark:text-white/70">
+                    {"$" + state.token.symbol}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs font-mono text-gray-400 dark:text-white/40 truncate mt-0.5">{mint}</p>
+            </div>
+          </div>
+          <span className={"text-xs font-semibold px-2.5 py-1 rounded-full border shrink-0 " + badge.color}>
+            {badge.label}
+          </span>
+        </div>
+
+        {state.token?.description && (
+          <p className="text-sm text-gray-600 dark:text-white/60 leading-relaxed">{state.token.description}</p>
+        )}
+
+        {/* Stats grid */}
+        <div className="grid grid-cols-2 gap-3">
+          <div className="bg-black/[0.03] dark:bg-white/[0.04] border border-black/10 dark:border-white/10 rounded-2xl p-4">
+            <p className="text-xs text-gray-500 dark:text-white/40 flex items-center gap-1">
+              <Coins size={12} /> Total SOL Raised
+            </p>
+            <p className="text-xl font-bold font-mono mt-1">{totalSol.toFixed(4)} SOL</p>
+            {typeof state.depositCount === "number" && (
+              <p className="text-[11px] text-gray-400 dark:text-white/40 mt-0.5">
+                {state.depositCount} {state.depositCount === 1 ? "deposit" : "deposits"}
+              </p>
+            )}
+          </div>
+
+          <div className="bg-black/[0.03] dark:bg-white/[0.04] border border-black/10 dark:border-white/10 rounded-2xl p-4">
+            <p className="text-xs text-gray-500 dark:text-white/40 flex items-center gap-1">
+              <Clock size={12} />
+              {state.phase === "upcoming"
+                ? "Opens in"
+                : state.phase === "depositing"
+                  ? "Window closes in"
+                  : state.phase === "transitioning"
+                    ? "Claim opens in"
+                    : state.phase === "claiming"
+                      ? "Claim ends in"
+                      : "Status"}
+            </p>
+            <p className="text-xl font-bold font-mono mt-1">
+              {countdownTarget ? fmtCountdown(countdown) : "Closed"}
+            </p>
+            <p className="text-[11px] text-gray-400 dark:text-white/40 mt-0.5">Same price for everyone</p>
+          </div>
+
+          <div className="bg-black/[0.03] dark:bg-white/[0.04] border border-black/10 dark:border-white/10 rounded-2xl p-4">
+            <p className="text-xs text-gray-500 dark:text-white/40">Implied clearing price</p>
+            <p className="text-sm font-bold font-mono mt-1">
+              {uniformPriceSol > 0 ? uniformPriceSol.toExponential(3) + " SOL" : "Pending deposits"}
+            </p>
+            {impliedFdvSol > 0 && (
+              <p className="text-[11px] text-gray-400 dark:text-white/40 mt-0.5">
+                Implied FDV: {impliedFdvSol.toFixed(2)} SOL
+              </p>
+            )}
+          </div>
+
+          <div className="bg-black/[0.03] dark:bg-white/[0.04] border border-black/10 dark:border-white/10 rounded-2xl p-4">
+            <p className="text-xs text-gray-500 dark:text-white/40 flex items-center gap-1">
+              <Users size={12} /> Pool Allocation
+            </p>
+            <p className="text-sm font-bold font-mono mt-1">{fmtCompact(poolTokens)} tokens</p>
+            <p className="text-[11px] text-gray-400 dark:text-white/40 mt-0.5">
+              {hasCreatorAllocation ? "84% buyers · 15% LP · 1% creator" : "Pro-rata to depositors"}
+            </p>
+          </div>
+        </div>
+
+        {/* Fair rules banner */}
+        <div className="rounded-2xl border border-green-500/20 bg-green-500/5 px-4 py-3 text-xs text-green-700 dark:text-green-300 space-y-1">
+          <p className="font-semibold flex items-center gap-1.5">
+            <ShieldCheck size={14} /> Fair Launch Rules
+          </p>
+          <p className="text-green-700/80 dark:text-green-300/80 leading-relaxed">
+            {hasCreatorAllocation
+              ? "84% of supply (840M) splits pro-rata across depositors at one uniform price. 15% (150M) + 95% of raised SOL graduate to Raydium LP (locked). 1% (10M) goes to the creator. 5% fee on raised SOL."
+              : "Supply splits pro-rata across depositors at one uniform price. Liquidity + 95% of raised SOL graduate to Raydium LP (locked). 5% fee on raised SOL."}
+          </p>
+          {(minSol !== null || maxSol !== null) && (
+            <p className="font-mono text-[11px] pt-0.5">
+              {minSol !== null ? "Min: " + minSol + " SOL" : ""}
+              {minSol !== null && maxSol !== null ? " · " : ""}
+              {maxSol !== null ? "Max: " + maxSol + " SOL / wallet" : ""}
+            </p>
+          )}
+        </div>
+
+        {/* Creator 1% claim card (only shown to creator if not yet auto-delivered) */}
+        {isCreator && hasCreatorAllocation && !state.creatorClaimed && (
+          <div className="rounded-2xl border border-green-500/30 bg-green-500/10 p-4 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold flex items-center gap-1.5 text-green-700 dark:text-green-300">
+                <Gift size={14} /> Creator Allocation Ready
+              </p>
+              <p className="text-xs text-green-700/80 dark:text-green-300/80 mt-0.5">
+                Claim your 1% supply (10M {state.token?.symbol || "tokens"}).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={doClaimCreator}
+              disabled={busyAction !== null}
+              className="bg-green-600 hover:bg-green-500 disabled:opacity-50 text-white text-xs font-semibold rounded-xl px-4 py-2.5 transition cursor-pointer shrink-0 flex items-center gap-1.5"
+            >
+              {busyAction === "claimCreator" ? <Spinner size={12} /> : null}
+              Claim 1%
+            </button>
+          </div>
+        )}
+
+        {/* User position */}
+        {publicKey && userSol > 0 && (
+          <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] p-4 flex items-center justify-between gap-3">
+            <div>
+              <p className="text-xs text-gray-500 dark:text-white/40">Your deposit</p>
+              <p className="text-lg font-bold font-mono">{userSol.toFixed(4)} SOL</p>
+            </div>
+            <div className="text-right">
+              <p className="text-xs text-gray-500 dark:text-white/40">
+                {state.userClaimed ? "Claimed" : "Est. allocation"}
+              </p>
+              <p className="text-sm font-bold font-mono text-green-600 dark:text-green-400">
+                {fmtCompact(userEstTokens)} {state.token?.symbol || "tokens"}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Connect prompt if disconnected */}
+        {!publicKey && (
+          <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] p-4 space-y-2.5">
+            <p className="text-xs text-gray-500 dark:text-white/50">Connect a wallet to deposit, withdraw, or claim.</p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => connect()}
+                className="flex-1 bg-green-600 hover:bg-green-500 text-white text-xs font-semibold rounded-xl py-2.5 transition cursor-pointer"
+              >
+                Passkey wallet
+              </button>
+              <button
+                type="button"
+                onClick={() => connectExternal()}
+                className="flex-1 border border-black/15 dark:border-white/15 hover:border-green-500/50 text-xs font-semibold rounded-xl py-2.5 transition cursor-pointer"
+              >
+                External wallet
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Deposit + Withdraw controls */}
+        {state.phase === "depositing" && (
+          <div className="bg-black/[0.03] dark:bg-white/[0.04] border border-black/10 dark:border-white/10 rounded-2xl p-4 space-y-4">
+            <div className="space-y-2.5">
+              <h2 className="font-semibold text-sm">Deposit SOL</h2>
+              <div className="flex gap-2">
+                <input
+                  type="number"
+                  step="0.05"
+                  min="0.001"
+                  value={depositSol}
+                  onChange={(e) => setDepositSol(e.target.value)}
+                  className="flex-1 bg-white dark:bg-black/60 border border-black/15 dark:border-white/15 rounded-xl px-3.5 py-2.5 text-sm font-mono focus:outline-none focus:border-green-500"
+                  placeholder="0.1"
+                />
+                <button
+                  type="button"
+                  onClick={doDeposit}
+                  disabled={busyAction !== null || !publicKey}
+                  className="bg-green-600 hover:bg-green-500 disabled:opacity-50 text-white font-semibold rounded-xl px-5 py-2.5 transition cursor-pointer disabled:cursor-not-allowed text-sm flex items-center gap-1.5"
+                >
+                  {busyAction === "deposit" ? <Spinner size={14} /> : null}
+                  Deposit
+                </button>
+              </div>
+              <div className="flex gap-1.5">
+                {["0.1", "0.5", "1", "5"].map((amt) => (
+                  <button
+                    key={amt}
+                    type="button"
+                    onClick={() => setDepositSol(amt)}
+                    className="text-xs font-mono px-2.5 py-1 rounded-lg bg-black/5 dark:bg-white/10 hover:bg-green-500/15 hover:text-green-600 dark:hover:text-green-400 transition cursor-pointer"
+                  >
+                    {amt} SOL
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {publicKey && userSol > 0 && (
+              <div className="pt-3 border-t border-black/10 dark:border-white/10 space-y-2">
+                <h3 className="font-medium text-xs text-gray-500 dark:text-white/50">
+                  Withdraw SOL before window closes
+                </h3>
+                <div className="flex gap-2">
+                  <input
+                    type="number"
+                    step="0.05"
+                    min="0.001"
+                    max={userSol}
+                    value={withdrawSol}
+                    onChange={(e) => setWithdrawSol(e.target.value)}
+                    className="flex-1 bg-white dark:bg-black/60 border border-black/15 dark:border-white/15 rounded-xl px-3.5 py-2 text-sm font-mono focus:outline-none focus:border-orange-400"
+                    placeholder={"Max " + userSol.toFixed(4)}
+                  />
+                  <button
+                    type="button"
+                    onClick={doWithdraw}
+                    disabled={busyAction !== null || !withdrawSol}
+                    className="border border-black/15 dark:border-white/15 hover:border-orange-400/60 disabled:opacity-50 font-semibold rounded-xl px-4 py-2 transition cursor-pointer disabled:cursor-not-allowed text-xs flex items-center gap-1.5"
+                  >
+                    {busyAction === "withdraw" ? <Spinner size={12} /> : null}
+                    Withdraw
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Transitioning / Trigger settlement */}
+        {(state.phase === "transitioning" || state.phase === "claiming") && (
+          <div className="bg-black/[0.03] dark:bg-white/[0.04] border border-black/10 dark:border-white/10 rounded-2xl p-4 space-y-2.5">
+            <h2 className="font-semibold text-sm flex items-center gap-1.5">
+              <Zap size={14} className="text-yellow-500" /> Settle Launch Pool
+            </h2>
+            <p className="text-xs text-gray-500 dark:text-white/40">
+              After the deposit window ends, anyone can trigger settlement to route 95% of raised SOL to Raydium LP and 5% to the fee bucket.
+            </p>
+            <button
+              type="button"
+              onClick={doTrigger}
+              disabled={busyAction !== null || !publicKey}
+              className="bg-yellow-500 hover:bg-yellow-400 disabled:opacity-50 text-black font-semibold rounded-xl px-4 py-2.5 transition cursor-pointer disabled:cursor-not-allowed text-sm flex items-center gap-1.5"
+            >
+              {busyAction === "trigger" ? <Spinner size={14} /> : null}
+              Trigger settlement
+            </button>
+          </div>
+        )}
+
+        {/* Claim */}
+        {state.phase === "claiming" && (
+          <div className="bg-black/[0.03] dark:bg-white/[0.04] border border-black/10 dark:border-white/10 rounded-2xl p-4 space-y-2.5">
+            <h2 className="font-semibold text-sm">Claim your tokens</h2>
+            <p className="text-xs text-gray-500 dark:text-white/40">
+              Your share of the Fair pool is strictly proportional to your SOL deposit.
+            </p>
+            <button
+              type="button"
+              onClick={doClaim}
+              disabled={busyAction !== null || !publicKey || state.userClaimed}
+              className="bg-orange-500 hover:bg-orange-400 disabled:opacity-50 text-white font-semibold rounded-xl px-4 py-2.5 transition cursor-pointer disabled:cursor-not-allowed text-sm flex items-center gap-1.5"
+            >
+              {busyAction === "claim" ? <Spinner size={14} /> : null}
+              {state.userClaimed ? "Already claimed" : "Claim tokens"}
+            </button>
+          </div>
+        )}
+
+        {txMsg && <p className="text-green-600 dark:text-green-400 text-sm font-medium">{txMsg}</p>}
+        {txError && <p className="text-red-500 text-sm break-words">{txError}</p>}
+
+        {/* On-chain accounts */}
+        <div className="text-xs text-gray-400 dark:text-white/30 space-y-1 border-t border-black/10 dark:border-white/10 pt-4">
+          {launchAccountAddr && (
+            <p>Pool account: <span className="font-mono break-all">{launchAccountAddr}</span></p>
+          )}
+          {state.launchPoolBucket && (
+            <p>Launch pool: <span className="font-mono break-all">{state.launchPoolBucket}</span></p>
+          )}
+          {state.raydiumBucket && (
+            <p>Raydium LP vault: <span className="font-mono break-all">{state.raydiumBucket}</span></p>
+          )}
+        </div>
+      </main>
+    </div>
+  );
+}

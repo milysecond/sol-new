@@ -71,10 +71,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ mint: st
     try {
       account = await fetchGenesisAccountV2(umi, genesisAccountPda);
     } catch {
-      return NextResponse.json({ error: "Genesis account not found" }, { status: 404 });
+      return NextResponse.json({ error: "Fair launch not found" }, { status: 404 });
     }
 
-    const [unlockedBucketPda] = findUnlockedBucketV2Pda(umi, {
+    const [unlockedFeePda] = findUnlockedBucketV2Pda(umi, {
       genesisAccount: genesisAccountPda,
       bucketIndex: FAIR_BUCKET_INDEX.UNLOCKED_FEE,
     });
@@ -86,16 +86,21 @@ export async function GET(req: Request, { params }: { params: Promise<{ mint: st
       genesisAccount: genesisAccountPda,
       bucketIndex: FAIR_BUCKET_INDEX.LAUNCH_POOL,
     });
+    const [unlockedCreatorPda] = findUnlockedBucketV2Pda(umi, {
+      genesisAccount: genesisAccountPda,
+      bucketIndex: FAIR_BUCKET_INDEX.UNLOCKED_CREATOR,
+    });
     const [legacyPoolBucketPda] = findLaunchPoolBucketV2Pda(umi, {
       genesisAccount: genesisAccountPda,
       bucketIndex: 1,
     });
 
-    const [unlockedBucket, raydiumBucket, fairPoolBucket, legacyPoolBucket, onchainMeta] =
+    const [unlockedFeeBucket, raydiumBucket, fairPoolBucket, creatorBucket, legacyPoolBucket, onchainMeta] =
       await Promise.all([
-        safeFetchUnlockedBucketV2(umi, unlockedBucketPda).catch(() => null),
+        safeFetchUnlockedBucketV2(umi, unlockedFeePda).catch(() => null),
         safeFetchRaydiumCpmmBucketV2(umi, raydiumBucketPda).catch(() => null),
         safeFetchLaunchPoolBucketV2(umi, fairPoolBucketPda).catch(() => null),
+        safeFetchUnlockedBucketV2(umi, unlockedCreatorPda).catch(() => null),
         safeFetchLaunchPoolBucketV2(umi, legacyPoolBucketPda).catch(() => null),
         safeFetchMetadataFromSeeds(umi, { mint: mintPk }).catch(() => null),
       ]);
@@ -147,6 +152,12 @@ export async function GET(req: Request, { params }: { params: Promise<{ mint: st
         raydiumBucket.graduatedBaseTokenAmount > BigInt(0)
       : false;
 
+    const creatorRecipient = creatorBucket ? creatorBucket.recipient.toString() : null;
+    const creatorTokenAllocation = creatorBucket
+      ? creatorBucket.bucket.baseTokenAllocation.toString()
+      : null;
+    const creatorClaimed = creatorBucket ? Boolean(creatorBucket.claimed) : false;
+
     const nowSecs = Math.floor(Date.now() / 1000);
     let phase = "unknown";
 
@@ -171,8 +182,13 @@ export async function GET(req: Request, { params }: { params: Promise<{ mint: st
         isFairLaunch,
         token,
         genesisAccount: genesisAccountPda.toString(),
+        launchAccount: genesisAccountPda.toString(),
         launchPoolBucket: launchPoolBucketPda.toString(),
-        unlockedBucket: unlockedBucket ? unlockedBucketPda.toString() : undefined,
+        unlockedBucket: unlockedFeeBucket ? unlockedFeePda.toString() : undefined,
+        creatorBucket: creatorBucket ? unlockedCreatorPda.toString() : undefined,
+        creatorRecipient,
+        creatorTokenAllocation,
+        creatorClaimed,
         raydiumBucket: raydiumBucket ? raydiumBucketPda.toString() : undefined,
         raydiumTokenAllocation: raydiumBucket
           ? raydiumBucket.bucket.baseTokenAllocation.toString()
@@ -201,7 +217,12 @@ export async function GET(req: Request, { params }: { params: Promise<{ mint: st
       isFairLaunch,
       token,
       genesisAccount: genesisAccountPda.toString(),
-      unlockedBucket: unlockedBucket ? unlockedBucketPda.toString() : undefined,
+      launchAccount: genesisAccountPda.toString(),
+      unlockedBucket: unlockedFeeBucket ? unlockedFeePda.toString() : undefined,
+      creatorBucket: creatorBucket ? unlockedCreatorPda.toString() : undefined,
+      creatorRecipient,
+      creatorTokenAllocation,
+      creatorClaimed,
       raydiumBucket: raydiumBucket ? raydiumBucketPda.toString() : undefined,
       raydiumGraduated,
       phase,
@@ -209,7 +230,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ mint: st
       totalSupply: account.totalSupplyBaseToken.toString(),
     });
   } catch (e) {
-    console.error("genesis/state error", redactRpcError(e));
+    console.error("fair/state error", redactRpcError(e));
     return NextResponse.json({ error: redactRpcError(e) }, { status: 500 });
   }
 }
