@@ -66,7 +66,7 @@ const SECTIONS: Section[] = [
     intro: "Passkey-secured Solana. No seed phrase, no install.",
     items: [
       { href: "/wallet", title: "Wallet", blurb: "Create or recover with Face ID / fingerprint.", icon: Wallet },
-      { href: "/get", title: "Get funds", blurb: "USDC via Bridge, SOL via card, or receive on-chain.", icon: Coins },
+      { href: "/get", title: "Get funds", blurb: "Receive SOL or USDC on-chain, or buy with Stripe (US & EU).", icon: Coins },
       { href: "/wallet/send", title: "Send", blurb: "Transfer from your passkey wallet.", icon: ArrowUpRight },
       { href: "/portfolio", title: "Portfolio", blurb: "Balances and holdings overview.", icon: FolderOpen },
       { href: "/nfts", title: "Browse NFTs", blurb: "On-chain NFTs by address. Tensor and Magic Eden links.", icon: Layers },

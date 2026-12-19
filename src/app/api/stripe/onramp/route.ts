@@ -146,7 +146,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error: unsupportable
-          ? "Apple Pay / card is only available in the US and EU (not Hawaii). Use bank deposit below, or open checkout from a supported region."
+          ? "Apple Pay / card is only available in the US and EU (not Hawaii). Receive SOL or USDC on-chain instead, or open checkout from a supported region."
           : msg,
         unsupportable,
         useBankDeposit: unsupportable,

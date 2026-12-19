@@ -4,6 +4,8 @@ import { useState, useCallback, useEffect } from "react";
 import { PageTransition } from "@/components/page-transition";
 import { Navbar } from "@/components/navbar";
 import { MoneyGramRampsCard } from "@/components/moneygram-ramps";
+import { StripeOnrampPanel } from "@/components/stripe-onramp";
+import { QrCode } from "@/components/qr-code";
 import { ConnectGate } from "@/components/connect-gate";
 import { useWallet } from "@/lib/wallet-context";
 import { useNetwork } from "@/lib/network";
@@ -150,6 +152,119 @@ function CreditsBuySection() {
 }
 
 
+function StripeOnrampSection() {
+  const { publicKey, refreshBalance } = useWallet();
+  const [stripeOk, setStripeOk] = useState<boolean | null>(null);
+  const [asset, setAsset] = useState<"sol" | "usdc">("sol");
+  const [amount, setAmount] = useState(50);
+  const [showCheckout, setShowCheckout] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/stripe/onramp", { cache: "no-store" })
+      .then((res) => res.json() as Promise<{ configured?: boolean }>)
+      .then((data) => {
+        if (!cancelled) setStripeOk(data.configured === true);
+      })
+      .catch(() => {
+        if (!cancelled) setStripeOk(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  if (stripeOk !== true) return null;
+
+  const pick = (a: "sol" | "usdc") => {
+    setAsset(a);
+    setShowCheckout(false);
+  };
+
+  return (
+    <div className="bg-indigo-500/5 border border-indigo-500/25 rounded-xl p-5 space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm font-semibold text-gray-900 dark:text-white flex items-center gap-1.5">
+          <DollarSign size={16} className="text-indigo-500" /> Buy SOL or USDC
+        </p>
+        <span className="text-[10px] uppercase tracking-wide font-semibold text-indigo-600 dark:text-indigo-400 bg-indigo-500/10 px-2 py-0.5 rounded-full">
+          US &amp; EU · Stripe
+        </span>
+      </div>
+      <p className="text-xs text-gray-600 dark:text-white/50 leading-relaxed">
+        Buy SOL or USDC on Solana with Apple Pay or card via Stripe ($5–$10,000 USD), sent straight to
+        your wallet. Available in the <strong className="font-semibold">US</strong> (SOL &amp; USDC,
+        excluding Hawaii) and the <strong className="font-semibold">EU</strong> (SOL). Not available
+        in Australia yet.
+      </p>
+
+      <div className="flex gap-2" role="group" aria-label="Asset to buy">
+        {(["sol", "usdc"] as const).map((a) => (
+          <button
+            key={a}
+            type="button"
+            onClick={() => pick(a)}
+            aria-pressed={asset === a}
+            className={`flex-1 text-sm font-semibold rounded-lg px-3 py-2.5 transition cursor-pointer ${
+              asset === a
+                ? "bg-indigo-600 text-white"
+                : "bg-black/5 dark:bg-white/5 text-gray-700 dark:text-white/60"
+            }`}
+          >
+            {a.toUpperCase()}
+          </button>
+        ))}
+      </div>
+
+      <label className="block space-y-1">
+        <span className="text-xs text-gray-500 dark:text-white/40">Amount (USD)</span>
+        <div className="relative">
+          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 dark:text-gray-400">$</span>
+          <input
+            type="number"
+            inputMode="decimal"
+            min={5}
+            max={10000}
+            step={1}
+            value={amount}
+            onChange={(e) => {
+              setAmount(Math.max(5, Math.min(10000, parseInt(e.target.value, 10) || 5)));
+              setShowCheckout(false);
+            }}
+            className="w-full pl-7 pr-3 py-2.5 rounded-lg bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 text-sm text-gray-900 dark:text-white"
+          />
+        </div>
+      </label>
+
+      {!showCheckout && publicKey && (
+        <button
+          type="button"
+          onClick={() => setShowCheckout(true)}
+          className="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-xl px-4 py-3.5 transition cursor-pointer"
+        >
+          Continue with Stripe — {asset.toUpperCase()}
+        </button>
+      )}
+
+      {showCheckout && publicKey && (
+        <StripeOnrampPanel
+          key={`${asset}:${amount}`}
+          wallet={publicKey}
+          amountUsd={amount}
+          asset={asset}
+          autoOpen={false}
+          onComplete={(st) => {
+            if (st === "fulfillment_complete" || st === "fulfillment_processing") {
+              void refreshBalance();
+            }
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+
 export default function GetPage() {
   const { publicKey, refreshBalance, handleAirdrop, airdropping, airdropDone } = useWallet();
   const { network } = useNetwork();
@@ -191,7 +306,7 @@ export default function GetPage() {
                 {publicKey ? (
                   <CopyableAddress
                     address={publicKey}
-                    className="flex-1 text-sm text-purple-300"
+                    className="flex-1 text-sm text-purple-700 dark:text-purple-300"
                     onCopied={() => {
                       setCopied(true);
                       setTimeout(() => setCopied(false), 2000);
@@ -213,12 +328,9 @@ export default function GetPage() {
             <div className="bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl p-5 flex flex-col items-center gap-3">
               <p className="text-xs text-gray-500 dark:text-white/40 uppercase tracking-wider">Scan to send</p>
               <div className="bg-white rounded-xl p-4">
-                <img
-                  src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=solana:${publicKey}`}
-                  alt="QR Code"
-                  width={200}
-                  height={200}
-                />
+                {publicKey ? (
+                  <QrCode data={`solana:${publicKey}`} size={200} className="w-[200px] h-[200px]" />
+                ) : null}
               </div>
               <p className="text-xs text-gray-400 dark:text-white/30">Works with any Solana wallet</p>
             </div>
@@ -243,6 +355,9 @@ export default function GetPage() {
 
             {/* Stripe live credits — mainnet only */}
             {network === "mainnet" && <CreditsBuySection />}
+
+            {/* Stripe Crypto Onramp (SOL / USDC, US & EU) — mainnet only */}
+            {network === "mainnet" && <StripeOnrampSection />}
 
             {/* MoneyGram — sandbox/test only (devnet) */}
             {network === "devnet" && <MoneyGramRampsCard />}

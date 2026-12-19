@@ -256,8 +256,8 @@ export function StripeOnrampPanel({
         <div className="bg-amber-500/10 border border-amber-500/25 rounded-lg px-3 py-2 text-amber-800 dark:text-amber-200 text-xs space-y-2">
           <p>{error}</p>
           <p className="text-amber-700/80 dark:text-amber-200/70">
-            Stripe Crypto Onramp is US/EU only (not Hawaii). In Australia use Transak above (Apple
-            Pay via Transak). Or try from a supported region.
+            Stripe Crypto Onramp is only available in the US (not Hawaii) and the EU. It is not
+            available in Australia yet — you can still receive SOL or USDC on-chain.
           </p>
           <button
             type="button"
@@ -310,7 +310,7 @@ export function StripeOnrampPanel({
       )}
       {status === "rejected" && (
         <p className="text-xs text-amber-600 dark:text-amber-400">
-          Verification was not approved. Try again later or use bank deposit / Transak below.
+          Verification was not approved. Try again later or receive SOL or USDC on-chain.
         </p>
       )}
       <div
