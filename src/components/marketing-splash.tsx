@@ -11,7 +11,6 @@ import {
   type Variants,
 } from "motion/react";
 import { Spinner } from "@/components/spinner";
-import { ParticleReveal } from "@/components/canvasui/ParticleReveal";
 import { CreateCta } from "@/components/create-cta";
 import {
   Coins,
@@ -178,25 +177,12 @@ export function MarketingSplash({
         </div>
       </header>
 
-      {/* Hero with Canvas UI Particle Reveal */}
+      {/* Hero */}
       <section
         ref={heroRef}
         onMouseMove={handleMove}
         className="relative min-h-dvh"
       >
-        <ParticleReveal
-          className="min-h-dvh w-full"
-          background="#08070d"
-          radius={340}
-          softness={0.7}
-          scatter={32}
-          drift={0.85}
-          aberration={28}
-          bend={40}
-          fade={0.88}
-          threshold={0.12}
-          smoothing={0.22}
-        >
           <div className="relative min-h-dvh flex flex-col justify-center px-5 sm:px-8 pt-24 pb-16 bg-[#08070d]">
             <div aria-hidden className="absolute inset-0 overflow-hidden">
               <motion.div
@@ -255,10 +241,6 @@ export function MarketingSplash({
                 Ready in seconds.
               </motion.p>
 
-              <p className="mt-4 text-xs text-white/35 max-w-md">
-                Move your cursor (or finger) over the hero — dust resolves into
-                the full UI.
-              </p>
 
               <motion.div
                 variants={revealUp}
@@ -319,7 +301,6 @@ export function MarketingSplash({
               </motion.div>
             </motion.div>
           </div>
-        </ParticleReveal>
       </section>
 
       <div className="relative z-10 border-y border-white/10 bg-white/[0.02] py-5 overflow-hidden">
