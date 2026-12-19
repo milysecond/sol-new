@@ -158,14 +158,14 @@ export default function FairPoolPage() {
     setTxMsg(null);
     try {
       const umi = await getUmi();
-      const { depositLaunchPoolV2 } = await import("@metaplex-foundation/genesis");
-      const { publicKey: umiPk } = await import("@metaplex-foundation/umi");
+      const { buildFairDepositTx } = await import("@/lib/fair-pool-user-tx");
 
-      await depositLaunchPoolV2(umi, {
-        genesisAccount: umiPk(launchAccountAddr),
-        bucket: umiPk(state.launchPoolBucket),
-        baseMint: umiPk(mint),
-        amountQuoteToken: BigInt(Math.round(solAmt * 1e9)),
+      // Genesis launch pools take wrapped SOL: wrap -> deposit -> unwrap in one tx.
+      await buildFairDepositTx(umi, {
+        genesisAccount: launchAccountAddr,
+        bucket: state.launchPoolBucket,
+        baseMint: mint,
+        amountLamports: BigInt(Math.round(solAmt * 1e9)),
       }).sendAndConfirm(umi);
 
       setTxMsg("Deposited " + solAmt + " SOL into the Fair pool.");
@@ -186,14 +186,14 @@ export default function FairPoolPage() {
     setTxMsg(null);
     try {
       const umi = await getUmi();
-      const { withdrawLaunchPoolV2 } = await import("@metaplex-foundation/genesis");
-      const { publicKey: umiPk } = await import("@metaplex-foundation/umi");
+      const { buildFairWithdrawTx } = await import("@/lib/fair-pool-user-tx");
 
-      await withdrawLaunchPoolV2(umi, {
-        genesisAccount: umiPk(launchAccountAddr),
-        bucket: umiPk(state.launchPoolBucket),
-        baseMint: umiPk(mint),
-        amountQuoteToken: BigInt(Math.round(solAmt * 1e9)),
+      // Withdrawals arrive as wrapped SOL; close the WSOL ATA to return native SOL.
+      await buildFairWithdrawTx(umi, {
+        genesisAccount: launchAccountAddr,
+        bucket: state.launchPoolBucket,
+        baseMint: mint,
+        amountLamports: BigInt(Math.round(solAmt * 1e9)),
       }).sendAndConfirm(umi);
 
       setTxMsg("Withdrew " + solAmt + " SOL from the pool.");
