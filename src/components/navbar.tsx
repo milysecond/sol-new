@@ -321,7 +321,9 @@ export function Navbar() {
           </div>
 
           <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
-            <SocialLinks />
+            <div className="hidden sm:block">
+              <SocialLinks />
+            </div>
             <ThemeToggle />
             {publicKey ? (
               <div className="relative">

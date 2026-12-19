@@ -3,7 +3,7 @@
 import { useState, useCallback, useEffect } from "react";
 import Link from "next/link";
 import { BottomSheet } from "@/components/bottom-sheet";
-import { Copy, Check, Droplets, ExternalLink, DollarSign } from "lucide-react";
+import { Copy, Check, Droplets, DollarSign } from "lucide-react";
 import { QrCode } from "@/components/qr-code";
 import { WalletShell } from "@/components/wallet-shell";
 import { PageTransition } from "@/components/page-transition";
@@ -177,7 +177,7 @@ export default function WalletGetPage() {
                       href={addressPath(receivePk)}
                       className={`${btnUtility} text-xs`}
                     >
-                      <ExternalLink size={13} /> {EXPLORER_LABEL}
+                      {EXPLORER_LABEL}
                     </Link>
                   </div>
                 </div>

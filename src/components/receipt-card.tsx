@@ -4,7 +4,6 @@ import { forwardRef, useState, type RefObject } from "react";
 import {
   Check,
   Copy,
-  ExternalLink,
   Printer,
   Share2,
   XCircle,
@@ -382,7 +381,7 @@ export const ReceiptCard = forwardRef<HTMLDivElement, { tx: ReceiptData }>(
               rel="noopener noreferrer"
               className="print:hidden flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-gradient-to-r from-purple-500 to-emerald-400 text-white text-sm font-semibold hover:opacity-90 transition"
             >
-              View on sol.new <ExternalLink className="w-4 h-4" />
+              View transaction
             </a>
           </div>
 
