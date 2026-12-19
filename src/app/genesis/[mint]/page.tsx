@@ -57,11 +57,15 @@ function useCountdown(targetTs: number | undefined) {
 function fmtCountdown(secs: number) {
   if (secs <= 0) return "0s";
   const d = Math.floor(secs / 86400);
-  const h = Math.floor((secs % 86400) / 3600);
-  const m = Math.floor((secs % 3600) / 60);
+  if (d > 0) {
+    const h = Math.floor((secs % 86400) / 3600);
+    const m = Math.floor((secs % 3600) / 60);
+    return `${d}d ${h}h ${m}m`;
+  }
+  // Under a day (incl. the 69-min deposit window): show total minutes.
+  const m = Math.floor(secs / 60);
   const s = secs % 60;
-  if (d > 0) return `${d}d ${h}h ${m}m`;
-  if (h > 0) return `${h}h ${m}m ${s}s`;
+  if (m <= 0) return `${s}s`;
   return `${m}m ${s}s`;
 }
 
