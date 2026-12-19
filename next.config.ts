@@ -22,6 +22,7 @@ const nextConfig: NextConfig = {
   },
   async redirects() {
     return [
+      { source: "/fairs", destination: "/fair/launches", permanent: true },
       {
         source: "/launch/:mint",
         destination: "/token/:mint",

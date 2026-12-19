@@ -221,6 +221,32 @@ export async function POST(req: NextRequest) {
       creatorClaimed = false;
     }
 
+    // Best-effort: record the confirmed launch for the /fair/launches directory.
+    // A DB hiccup must never break a confirmed on-chain launch.
+    try {
+      const { upsertFairLaunch, fetchMetadataImage } = await import("@/lib/fair-launches-db");
+      const createdAt = Math.floor(Date.now() / 1000);
+      const startTime = Number.isFinite(built.depositStartTs) ? built.depositStartTs : null;
+      const endTime = Number.isFinite(built.depositEndTs) ? built.depositEndTs : null;
+      await upsertFairLaunch({
+        mint: built.baseMint.publicKey.toString(),
+        network,
+        launchAccount: built.launchAccount,
+        launchPoolBucket: built.launchPoolBucket,
+        raydiumBucket: built.raydiumBucket ?? null,
+        creatorBucket: built.unlockedCreatorBucket ?? null,
+        creatorWallet: walletKey,
+        name,
+        symbol,
+        imageUrl: await fetchMetadataImage(uri),
+        startTime,
+        endTime,
+        createdAt,
+      });
+    } catch (e) {
+      console.error("fair/launch record error", redactRpcError(e));
+    }
+
     return NextResponse.json({
       ok: true,
       network,

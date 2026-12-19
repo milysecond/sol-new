@@ -482,6 +482,14 @@ function StylePicker({ onSelect }: { onSelect: (s: Exclude<Style, "pick">) => vo
           </span>
           <span className="text-xs font-mono text-green-600 dark:text-green-400 shrink-0">Free</span>
         </Link>
+        <div className="flex justify-end -mt-2">
+          <Link
+            href="/fair/launches"
+            className="inline-flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-full border border-green-500/30 bg-green-500/10 text-green-600 dark:text-green-400 hover:bg-green-500/20 transition"
+          >
+            Browse live launches →
+          </Link>
+        </div>
 
         <div className="grid grid-cols-2 gap-2.5 sm:gap-3 auto-rows-fr">
           {STYLE_OPTIONS.map((opt, idx) => {

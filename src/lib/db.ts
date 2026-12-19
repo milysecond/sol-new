@@ -528,6 +528,23 @@ async function initDbSchemaStatements() {
       created_at TEXT DEFAULT (datetime('now')),
       UNIQUE(proposal_id, wallet)
     )`,
+    // Fair launches directory (/fair/launches)
+    `CREATE TABLE IF NOT EXISTS fair_launches (
+      mint TEXT PRIMARY KEY,
+      network TEXT NOT NULL,
+      launch_account TEXT NOT NULL,
+      launch_pool_bucket TEXT NOT NULL,
+      raydium_bucket TEXT,
+      creator_bucket TEXT,
+      creator_wallet TEXT NOT NULL,
+      name TEXT NOT NULL,
+      symbol TEXT NOT NULL,
+      image_url TEXT,
+      start_time INTEGER,
+      end_time INTEGER,
+      created_at INTEGER NOT NULL
+    )`,
+    "CREATE INDEX IF NOT EXISTS idx_fair_launches_network_created ON fair_launches(network, created_at DESC)",
   ]);
 
   // Usernames (global, unique) — one per wallet
