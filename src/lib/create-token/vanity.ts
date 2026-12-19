@@ -147,6 +147,7 @@ type Pool = {
 
 export const VANITY_POOLS: Pool[] = [
   { id: "NEW", label: "NEW…", db: "solnew", table: "ground_keys", keyCol: "public_key", secretCol: "secret_key", where: "consumed = 0 AND prefix = 'NEW'", kind: "prefix", tag: "NEW" },
+  { id: "FA1R", label: "FA1R…", db: "solnew", table: "ground_keys", keyCol: "public_key", secretCol: "secret_key", where: "consumed = 0 AND prefix = 'FA1R'", kind: "prefix", tag: "FA1R" },
   { id: "CLAW", label: "CLAW…", db: "addresses", table: "keypairs", keyCol: "address", secretCol: "private_key", where: "prefix = 'claw'", kind: "prefix", tag: "CLAW" },
   { id: "XXXX", label: "XXXX…", db: "addresses", table: "keypairs", keyCol: "address", secretCol: "private_key", where: "prefix = 'xxxx'", kind: "prefix", tag: "XXXX" },
   { id: "MOLT", label: "MoLT…", db: "addresses", table: "keypairs", keyCol: "address", secretCol: "private_key", where: "prefix = 'molt'", kind: "prefix", tag: "MoLT" },
