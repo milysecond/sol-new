@@ -240,6 +240,41 @@ function isAndroidUa(): boolean {
   return /Android/i.test(navigator.userAgent || "");
 }
 
+/**
+ * Brave's built-in passkey provider creates credentials with the PRF extension
+ * disabled, so a new sol.new wallet (PRF-derived, audit H1) can't be finished
+ * there. Remember that failure so the next "Create a new wallet" click asks for
+ * a cross-platform passkey (phone via QR, or a hardware security key), which
+ * can return PRF. Never falls back to credential-ID derivation.
+ */
+const CROSS_PLATFORM_RETRY_KEY = "sol.new.passkeyCrossPlatformRetry";
+
+function crossPlatformRetryPending(): boolean {
+  try {
+    return sessionStorage.getItem(CROSS_PLATFORM_RETRY_KEY) === "1" || localStorage.getItem(CROSS_PLATFORM_RETRY_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function setCrossPlatformRetry(on: boolean): void {
+  try {
+    if (on) sessionStorage.setItem(CROSS_PLATFORM_RETRY_KEY, "1");
+    else sessionStorage.removeItem(CROSS_PLATFORM_RETRY_KEY);
+  } catch {
+    /* ignore */
+  }
+  try {
+    if (on) localStorage.setItem(CROSS_PLATFORM_RETRY_KEY, "1");
+    else localStorage.removeItem(CROSS_PLATFORM_RETRY_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+export const PRF_UNSUPPORTED_CREATE_MESSAGE =
+  "This browser's built-in passkey doesn't support the secure key (PRF) sol.new wallets need. Tap “Create a new wallet” again and pick a phone (QR code) or security key, or use Chrome or Safari, or connect Phantom / Solflare.";
+
 /** Hard cap so loading UI never spins forever when OS swallows the prompt. */
 async function withWebAuthnTimeout<T>(
   promise: Promise<T>,
@@ -478,6 +513,7 @@ export async function createPasskeyWallet(label?: string): Promise<{
   }));
 
   const android = isAndroidUa();
+  const crossPlatform = crossPlatformRetryPending();
   const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
 
   const publicKeyOptions: PublicKeyCredentialCreationOptions = {
@@ -492,7 +528,15 @@ export async function createPasskeyWallet(label?: string): Promise<{
       { alg: -7, type: "public-key" },
       { alg: -257, type: "public-key" },
     ],
-    authenticatorSelection: android
+    authenticatorSelection: crossPlatform
+      ? {
+          // Retry after a PRF-less built-in passkey: phone (hybrid) or security key.
+          authenticatorAttachment: "cross-platform",
+          residentKey: "preferred",
+          requireResidentKey: false,
+          userVerification: "required",
+        }
+      : android
       ? {
           // Android PWAs often hang or no-op with platform-only attachment
           residentKey: "preferred",
@@ -563,7 +607,10 @@ export async function createPasskeyWallet(label?: string): Promise<{
   // PRF is REQUIRED for new wallets (audit H1). Many authenticators only
   // return PRF output on get(), not create(), so ask once more for this exact
   // passkey. Never fall back to the credential ID (audit C1).
-  if (!prfResult) {
+  // If create() reported prf.enabled === false, this passkey has no PRF at all,
+  // so a second prompt can't help — skip it and fail with guidance.
+  const prfDisabled = credential.getClientExtensionResults()?.prf?.enabled === false;
+  if (!prfResult && !prfDisabled) {
     try {
       ensureDocumentFocusForPasskey();
       const assertion = (await withWebAuthnTimeout(
@@ -577,7 +624,11 @@ export async function createPasskeyWallet(label?: string): Promise<{
               {
                 id: new Uint8Array(credential.rawId),
                 type: "public-key" as const,
-                transports: ["internal", "hybrid"] as AuthenticatorTransport[],
+                // Don't restrict transports: a cross-platform retry may be a USB/NFC security key.
+                ...(() => {
+                  const t = (credential.response as AuthenticatorAttestationResponse | undefined)?.getTransports?.();
+                  return t && t.length ? { transports: t as AuthenticatorTransport[] } : {};
+                })(),
               },
             ],
             extensions: { prf: { eval: { first: CHALLENGE } } },
@@ -595,8 +646,10 @@ export async function createPasskeyWallet(label?: string): Promise<{
     }
   }
   if (!prfResult) {
-    throw new PrfRequiredError();
+    setCrossPlatformRetry(true);
+    throw new PrfRequiredError(PRF_UNSUPPORTED_CREATE_MESSAGE);
   }
+  setCrossPlatformRetry(false);
 
   const seed = await sha256(new Uint8Array(prfResult));
   const keypair = Keypair.fromSeed(seed.slice(0, 32));

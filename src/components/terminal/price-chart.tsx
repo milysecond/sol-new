@@ -11,6 +11,20 @@ type ChartApi = {
 };
 type SeriesApi = { setData: (d: unknown[]) => void };
 
+function isDarkTheme() {
+  return typeof document !== "undefined" && document.documentElement.classList.contains("dark");
+}
+
+function chartTheme(dark: boolean) {
+  return {
+    layout: { textColor: dark ? "rgba(255,255,255,0.6)" : "rgba(17,24,39,0.65)" },
+    grid: {
+      vertLines: { color: dark ? "rgba(255,255,255,0.04)" : "rgba(17,24,39,0.06)" },
+      horzLines: { color: dark ? "rgba(255,255,255,0.04)" : "rgba(17,24,39,0.06)" },
+    },
+  };
+}
+
 /** Candle chart (lightweight-charts, loaded on demand so it stays out of other pages' bundles). */
 export function PriceChart({ mint, accent }: { mint: string; accent: string }) {
   const [tf, setTf] = useState<Timeframe>("5m");
@@ -20,6 +34,16 @@ export function PriceChart({ mint, accent }: { mint: string; accent: string }) {
   const [ready, setReady] = useState(0);
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<{ chart: ChartApi; candles: SeriesApi; volume: SeriesApi } | null>(null);
+  const [dark, setDark] = useState(true);
+
+  // Follow the site theme (html.dark), including toggles while the chart is open.
+  useEffect(() => {
+    const sync = () => setDark(isDarkTheme());
+    sync();
+    const mo = new MutationObserver(sync);
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    return () => mo.disconnect();
+  }, []);
 
   useEffect(() => {
     const ac = new AbortController();
@@ -69,6 +93,7 @@ export function PriceChart({ mint, accent }: { mint: string; accent: string }) {
       chart.current = { chart: c as unknown as ChartApi, candles: cs as unknown as SeriesApi, volume: vs as unknown as SeriesApi };
       ro = new ResizeObserver(() => c.applyOptions({ width: el.clientWidth, height: el.clientHeight }));
       ro.observe(el);
+      c.applyOptions(chartTheme(isDarkTheme()));
       setReady((n) => n + 1);
     });
     return () => {
@@ -78,6 +103,10 @@ export function PriceChart({ mint, accent }: { mint: string; accent: string }) {
       chart.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    chart.current?.chart.applyOptions(chartTheme(dark));
+  }, [dark, ready]);
 
   useEffect(() => {
     const c = chart.current;
