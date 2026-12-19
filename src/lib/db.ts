@@ -48,7 +48,23 @@ export const db = new Proxy({} as Client, {
   },
 });
 
-export async function initDb() {
+let initDbReady: Promise<void> | null = null;
+
+/**
+ * Run schema setup once per isolate. Previously every API request re-ran the
+ * full CREATE/ALTER batch (~100 statements), which made reads like
+ * /api/token?wallet= and /api/nft?wallet= take ~7s and left /portfolio on
+ * "Loading…" for that long.
+ */
+export function initDb(): Promise<void> {
+  initDbReady ??= initDbSchema().catch((e) => {
+    initDbReady = null;
+    throw e;
+  });
+  return initDbReady;
+}
+
+async function initDbSchema() {
   await db.batch([
     `CREATE TABLE IF NOT EXISTS ground_keys (
       id INTEGER PRIMARY KEY AUTOINCREMENT,

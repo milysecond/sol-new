@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Search, X } from "lucide-react";
 import { useBrand } from "@/components/terminal/terminal-shell";
@@ -58,10 +58,20 @@ function TokenRow({ t, onOpen }: { t: TerminalToken; onOpen: () => void }) {
   );
 }
 
+let lastGoodTokens: TerminalToken[] | null = null;
+
 export default function TradeListPage() {
   const router = useRouter();
   const { accent } = useBrand();
-  const [all, setAll] = useState<TerminalToken[] | null>(null);
+  // Last good list survives remounts (route re-entry, parent re-render), so a
+  // background refresh never drops the page back to skeletons.
+  const [all, setAllState] = useState<TerminalToken[] | null>(() => lastGoodTokens);
+  const setAll = useCallback((next: TerminalToken[]) => {
+    // Ignore an empty refresh payload when we already have tokens on screen.
+    if (Array.isArray(next) && next.length === 0 && lastGoodTokens && lastGoodTokens.length > 0) return;
+    if (Array.isArray(next)) lastGoodTokens = next;
+    setAllState(Array.isArray(next) ? next : lastGoodTokens);
+  }, []);
   const [err, setErr] = useState<string | null>(null);
   const [tab, setTab] = useState<ListTab>("trending");
   const [q, setQ] = useState("");
@@ -84,7 +94,7 @@ export default function TradeListPage() {
       ac.abort();
       clearInterval(id);
     };
-  }, [reload]);
+  }, [reload, setAll]);
 
   useEffect(() => {
     const term = q.trim();

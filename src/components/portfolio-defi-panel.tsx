@@ -180,7 +180,9 @@ export function PortfolioDefiPanel({
     setLoading(true);
     setError(null);
     setData(null);
-    fetch(`/api/portfolio?wallet=${encodeURIComponent(address)}`, { cache: "no-store" })
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 20_000);
+    fetch(`/api/portfolio?wallet=${encodeURIComponent(address)}`, { cache: "no-store", signal: ac.signal })
       .then(async (r) => {
         const j = (await r.json()) as PortfolioApi;
         if (!r.ok || j.ok === false) throw new Error(j.error || "Failed to load");
@@ -224,10 +226,13 @@ export function PortfolioDefiPanel({
         if (!cancelled) setError(e instanceof Error ? e.message : String(e));
       })
       .finally(() => {
+        clearTimeout(timer);
         if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
+      clearTimeout(timer);
+      ac.abort();
     };
   }, [address]);
 

@@ -4,6 +4,7 @@ import { AddressInput } from "@/components/address-input";
 import { fastIpfsUrl } from "@/lib/ipfs";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { Image as ImageIcon, Coins, ExternalLink, Search, X } from "lucide-react";
 import { Navbar } from "@/components/navbar";
 import { PageTransition } from "@/components/page-transition";
@@ -51,14 +52,23 @@ export default function PortfolioPage() {
     setLoading(true);
     setError(null);
     try {
-      const [tokenData, nftData] = await Promise.all([
-        fetch(`/api/token?wallet=${wallet}`).then(
-          (r) => r.json() as Promise<{ tokens?: Token[] }>,
-        ),
-        fetch(`/api/nft?wallet=${wallet}`).then(
-          (r) => r.json() as Promise<{ nfts?: Nft[] }>,
-        ),
-      ]);
+      // Never hang on "Loading…": abort if the API doesn't answer in 15s.
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), 15_000);
+      let tokenData: { tokens?: Token[] };
+      let nftData: { nfts?: Nft[] };
+      try {
+        [tokenData, nftData] = await Promise.all([
+          fetch(`/api/token?wallet=${wallet}`, { signal: ac.signal }).then(
+            (r) => r.json() as Promise<{ tokens?: Token[] }>,
+          ),
+          fetch(`/api/nft?wallet=${wallet}`, { signal: ac.signal }).then(
+            (r) => r.json() as Promise<{ nfts?: Nft[] }>,
+          ),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
       setTokens(tokenData.tokens || []);
       setNfts(nftData.nfts || []);
     } catch {
@@ -246,7 +256,12 @@ export default function PortfolioPage() {
                 ) : tab === "nfts" ? (
                   nfts.length === 0 ? (
                     <div className="text-center py-12 space-y-3">
-                      <p className="text-gray-400 dark:text-white/30">No NFTs found</p>
+                      <p className="text-gray-400 dark:text-white/30">No tokens or NFTs created yet</p>
+                      <div className="flex flex-wrap justify-center gap-2">
+                        <Link href={`/portfolio/${encodeURIComponent(owner)}`} className="px-3 py-2 rounded-full border border-black/10 dark:border-white/15 text-sm">View balances</Link>
+                        <Link href="/trade" className="px-3 py-2 rounded-full border border-black/10 dark:border-white/15 text-sm">Trade</Link>
+                        <Link href="/token" className="px-3 py-2 rounded-full border border-black/10 dark:border-white/15 text-sm">Launch a token</Link>
+                      </div>
                       <a
                         href="/nft"
                         className="text-purple-600 dark:text-purple-400 hover:underline text-sm"
