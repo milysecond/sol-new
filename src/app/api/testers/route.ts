@@ -189,11 +189,56 @@ export async function POST(req: NextRequest) {
       user_agent: (req.headers.get("user-agent") || "").slice(0, 400) || null,
     };
     await insertTesterSubmission(row);
-    await notifySubmission(req, row);
+    // Await both alerts (settled) so Workers doesn't cancel them after the response.
+    await Promise.allSettled([notifySubmission(req, row), sendTesterWebhook(row, originFrom(req))]);
     return NextResponse.json({ ok: true, id });
   } catch (e) {
     console.error("[testers] submit failed", e instanceof Error ? e.name : "error");
     return NextResponse.json({ error: redactRpcError(e, "Could not save your submission. Please try again.") }, { status: 500 });
+  }
+}
+
+/**
+ * Signed webhook for new tester submissions. Only runs when both
+ * TESTERS_WEBHOOK_URL and TESTERS_WEBHOOK_SECRET are set (Worker secrets).
+ * Stripe-style signature: x-solnew-signature: t=<unix>,v1=<hex HMAC-SHA256(`${t}.${body}`)> .
+ * Never throws.
+ */
+async function sendTesterWebhook(s: {
+  id: string; passkey_wallet: string; reward_wallet: string; email: string; x_handle: string;
+  feedback: string; video_url: string | null; video_file_key: string | null;
+}, origin: string): Promise<void> {
+  const url = process.env.TESTERS_WEBHOOK_URL;
+  const secret = process.env.TESTERS_WEBHOOK_SECRET;
+  if (!url || !secret) return;
+  try {
+    const videoUrl =
+      s.video_url ||
+      (s.video_file_key ? `${origin}/api/testers/video/${s.video_file_key.replace(/^testers\//, "")}` : null);
+    const body = JSON.stringify({
+      id: s.id,
+      passkey_wallet: s.passkey_wallet,
+      reward_wallet: s.reward_wallet,
+      email: s.email,
+      x_handle: s.x_handle,
+      feedback: s.feedback,
+      video_url: videoUrl,
+      created_at: new Date().toISOString(),
+    });
+    const t = Math.floor(Date.now() / 1000);
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const sig = await crypto.subtle.sign("HMAC", key, enc.encode(`${t}.${body}`));
+    const v1 = Array.from(new Uint8Array(sig)).map((b) => b.toString(16).padStart(2, "0")).join("");
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-solnew-signature": `t=${t},v1=${v1}` },
+      body,
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) console.warn("[testers] webhook status", res.status);
+  } catch (e) {
+    console.warn("[testers] webhook failed", e instanceof Error ? e.name : "error");
   }
 }
 
