@@ -634,6 +634,10 @@ export function Navbar() {
 
       <DesktopRail enabled={menuStyle === "sidebar"} />
 
+      {/* Mobile slot for the "Stay in the loop" push prompt (portalled from PushPrompt) so it
+          sits under the sticky header in normal flow instead of covering page content. */}
+      <div id="sol-new-push-slot" className="sm:hidden" />
+
       {airdropping && (
         <div className="fixed bottom-20 sm:bottom-6 right-6 z-[100] bg-yellow-500/10 backdrop-blur-sm border border-yellow-500/30 rounded-xl px-4 py-3 flex items-center gap-3 shadow-lg">
           <Spinner size={20} className="text-yellow-500" />
