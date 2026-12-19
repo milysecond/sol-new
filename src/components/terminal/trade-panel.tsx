@@ -169,7 +169,7 @@ export function TradePanel({ token }: { token: TerminalToken }) {
             }}
             className={
               "relative min-h-[44px] rounded-full text-sm font-bold capitalize transition-colors " +
-              (side === s ? (s === "buy" ? "text-black" : "text-white") : "text-white/60 hover:text-white/85")
+              (side === s ? (s === "buy" ? "text-black" : "text-white on-accent") : "text-white/60 hover:text-white/85")
             }
           >
             {side === s && (

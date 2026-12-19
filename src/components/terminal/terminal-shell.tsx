@@ -301,7 +301,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
       <TerminalWalletProvider>
       <BrandProvider>
         <WalletSheetCtx.Provider value={sheetValue}>
-          <div className="dark min-h-screen bg-[#0a0a0c] text-white">
+          <div className="trade-terminal min-h-screen bg-white text-gray-900 dark:bg-[#0a0a0c] dark:text-white">
             <Navbar />
             <main className="mx-auto w-full max-w-6xl px-4 pb-24">
               <TerminalHeader />

@@ -7,6 +7,10 @@ export function friendlyError(e: unknown, fallback = "Something went wrong. Plea
 
   if (msg.startsWith("Blocked unsafe transaction")) return msg;
 
+  // Passkey PRF missing (e.g. Brave's built-in passkey provider): keep the
+  // actionable explanation instead of the generic 140-char fallback.
+  if ((e instanceof Error && e.name === "PrfRequiredError") || msg.includes("(PRF)")) return msg;
+
   const m = msg.toLowerCase();
 
   // Passkey / WebAuthn cancellation
