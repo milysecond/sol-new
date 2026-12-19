@@ -413,3 +413,21 @@ export async function releaseAnyVanity(reservationId: string): Promise<void> {
     })
     .catch(() => {});
 }
+
+/** Permanently mark any vanity reservation (either pool) as used after on-chain confirmation. */
+export async function markAnyVanityUsed(reservationId: string, wallet: string): Promise<void> {
+  await db
+    .execute({
+      sql: `UPDATE ground_keys SET consumed_by = ?, reserved_at = NULL
+            WHERE consumed = 1 AND consumed_by = ?`,
+      args: [`${USED}${wallet}`, `${RESERVED}${reservationId}`],
+    })
+    .catch(() => {});
+  await db
+    .execute({
+      sql: `UPDATE create_vanity_claims SET status = 'used'
+            WHERE reservation_id = ? AND status = 'reserved'`,
+      args: [reservationId],
+    })
+    .catch(() => {});
+}

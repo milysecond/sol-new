@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -9,8 +9,8 @@ import {
   Clock,
   Copy,
   ExternalLink,
+  Gift,
   Image as ImageIcon,
-  Lock,
   ShieldCheck,
   Sparkles,
   Users,
@@ -20,31 +20,37 @@ import { Spinner } from "@/components/spinner";
 import { PageTransition } from "@/components/page-transition";
 import { ImageDropZone } from "@/components/image-drop";
 import { SocialLinksInput } from "@/components/social-links-input";
+import { AddressSkeleton } from "@/components/address-skeleton";
 import { useWallet } from "@/lib/wallet-context";
 import { useNetwork } from "@/lib/network";
 import { uploadImage, uploadMetadata } from "@/lib/api";
-import { getPasskeyKeypair } from "@/lib/passkey-wallet";
 import { friendlyError } from "@/lib/friendly-errors";
 import {
-  executeFairLaunch,
-  FAIR_ESTIMATED_RENT_SOL,
+  FAIR_CREATOR_PCT,
   FAIR_LP_PCT,
   FAIR_POOL_PCT,
   FAIR_WINDOW_MINUTES,
-  type ExecuteFairLaunchResult,
 } from "@/lib/fair-launch";
 
 type LaunchStage = "idle" | "uploading" | "launching" | "done" | "error";
 
-const LAUNCH_STEPS: { step: 1 | 2 | 3; title: string; subtitle: string }[] = [
-  { step: 1, title: "Initialize Genesis V2 + Mint", subtitle: "Creates the 1B SPL token & Metaplex metadata" },
-  { step: 2, title: "Configure LP & Fee Buckets", subtitle: "15% Raydium CPMM LP + 5% fee split" },
-  { step: 3, title: "Open 69-Min Pool & Finalize", subtitle: "85% pro-rata pool + wallet limits + lock config" },
-];
+interface VanityCategory {
+  id: string;
+  label: string;
+  kind: "prefix" | "suffix";
+  available: number;
+}
+
+interface LaunchResult {
+  mint: string;
+  network: "mainnet" | "devnet";
+  creatorClaimed: boolean;
+  signatures: string[];
+}
 
 export default function FairLaunchPage() {
-  const { publicKey, walletKind, balance, connect, connectExternal } = useWallet();
-  const { network, rpc, explorerUrl, toggle } = useNetwork();
+  const { publicKey, connect, connectExternal } = useWallet();
+  const { network, explorerUrl, toggle } = useNetwork();
 
   const [name, setName] = useState("");
   const [symbol, setSymbol] = useState("");
@@ -55,18 +61,40 @@ export default function FairLaunchPage() {
   const [twitter, setTwitter] = useState("");
   const [telegram, setTelegram] = useState("");
 
+  const [vanityCats, setVanityCats] = useState<VanityCategory[]>([]);
+  const [vanityLoading, setVanityLoading] = useState(true);
+  const [vanityCategory, setVanityCategory] = useState("");
+
   const [showLimits, setShowLimits] = useState(false);
   const [minDepositSol, setMinDepositSol] = useState("");
   const [maxDepositSol, setMaxDepositSol] = useState("");
 
   const [stage, setStage] = useState<LaunchStage>("idle");
-  const [activeStep, setActiveStep] = useState<1 | 2 | 3>(1);
   const [stepLabel, setStepLabel] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<ExecuteFairLaunchResult | null>(null);
+  const [result, setResult] = useState<LaunchResult | null>(null);
   const [copiedMint, setCopiedMint] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/create/vanity", { cache: "no-store" })
+      .then((r) => r.json() as Promise<{ ok?: boolean; categories?: VanityCategory[] }>)
+      .then((d) => {
+        if (!alive) return;
+        if (d.ok && Array.isArray(d.categories)) {
+          setVanityCats(d.categories);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (alive) setVanityLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const acceptImage = (file: File) => {
     if (!file.type.startsWith("image/")) {
@@ -86,11 +114,8 @@ export default function FairLaunchPage() {
     reader.readAsDataURL(file);
   };
 
-  const canSubmit =
-    name.trim().length > 0 &&
-    symbol.trim().length > 0 &&
-    stage !== "uploading" &&
-    stage !== "launching";
+  const busy = stage === "uploading" || stage === "launching";
+  const canSubmit = name.trim().length > 0 && symbol.trim().length > 0 && !busy;
 
   const handleLaunch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -122,7 +147,7 @@ export default function FairLaunchPage() {
       }
 
       setStage("uploading");
-      setStepLabel("Uploading token metadata…");
+      setStepLabel("Uploading token logo & metadata…");
 
       let imageUrl = "";
       if (imageFile) {
@@ -140,34 +165,43 @@ export default function FairLaunchPage() {
         telegram: telegram.trim() || undefined,
       });
 
-      let passkeyKeypair;
-      if (walletKind !== "external") {
-        const kp = await getPasskeyKeypair();
-        passkeyKeypair = kp.keypair;
-      }
-
       setStage("launching");
-      setActiveStep(1);
+      setStepLabel("Deploying Fair pool (sol.new pays all fees)…");
 
-      const res = await executeFairLaunch({
-        rpc,
-        walletKind: walletKind === "external" ? "external" : "passkey",
-        passkeyKeypair,
-        externalPublicKey: walletKind === "external" ? activePubkey : undefined,
-        params: {
+      const res = await fetch("/api/fair/launch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
           name: name.trim(),
           symbol: symbol.trim().toUpperCase(),
           uri: meta.uri,
+          creatorWallet: activePubkey,
           minDepositSol: minVal,
           maxDepositSol: maxVal,
-        },
-        onStep: (step, label) => {
-          setActiveStep(step);
-          setStepLabel(label);
-        },
+          network,
+          vanityCategory: vanityCategory || undefined,
+        }),
       });
 
-      setResult(res);
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        mint?: string;
+        network?: "mainnet" | "devnet";
+        creatorClaimed?: boolean;
+        signatures?: string[];
+      };
+
+      if (!res.ok || !data.ok || !data.mint) {
+        throw new Error(data.error || "Launch failed");
+      }
+
+      setResult({
+        mint: data.mint,
+        network: data.network || network,
+        creatorClaimed: Boolean(data.creatorClaimed),
+        signatures: data.signatures || [],
+      });
       setStage("done");
     } catch (err: unknown) {
       setError(friendlyError(err));
@@ -194,12 +228,12 @@ export default function FairLaunchPage() {
     setWebsite("");
     setTwitter("");
     setTelegram("");
+    setVanityCategory("");
     setMinDepositSol("");
     setMaxDepositSol("");
     setResult(null);
     setError(null);
     setStage("idle");
-    setActiveStep(1);
   };
 
   return (
@@ -234,11 +268,11 @@ export default function FairLaunchPage() {
             {/* Hero */}
             <div className="space-y-1.5">
               <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-green-600 dark:text-green-400 bg-green-500/10 border border-green-500/20 rounded-full px-2.5 py-0.5">
-                <ShieldCheck size={13} /> Metaplex Genesis V2
+                <ShieldCheck size={13} /> Free to launch · Zero snipers
               </div>
               <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Fair</h1>
               <p className="text-sm text-gray-500 dark:text-white/50 leading-relaxed">
-                {FAIR_WINDOW_MINUTES}-minute uniform-price fair launch. Zero snipers — every depositor gets the exact same clearing price, then Raydium LP locks automatically.
+                {FAIR_WINDOW_MINUTES}-minute uniform-price fair launch. Every buyer gets the exact same price, Raydium LP locks automatically, and you get {FAIR_CREATOR_PCT}% of supply.
               </p>
             </div>
 
@@ -249,21 +283,23 @@ export default function FairLaunchPage() {
                   <Clock size={11} /> Window
                 </p>
                 <p className="text-sm font-bold font-mono mt-0.5">{FAIR_WINDOW_MINUTES} min</p>
-                <p className="text-[10px] text-gray-400 dark:text-white/40">Uniform price</p>
+                <p className="text-[10px] text-gray-400 dark:text-white/40">Same price</p>
               </div>
               <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] p-3">
                 <p className="text-[11px] text-gray-500 dark:text-white/40 flex items-center gap-1">
                   <Users size={11} /> Split
                 </p>
-                <p className="text-sm font-bold font-mono mt-0.5">{FAIR_POOL_PCT}/{FAIR_LP_PCT}</p>
-                <p className="text-[10px] text-gray-400 dark:text-white/40">Buyers / LP</p>
+                <p className="text-sm font-bold font-mono mt-0.5">
+                  {FAIR_POOL_PCT}/{FAIR_LP_PCT}/{FAIR_CREATOR_PCT}
+                </p>
+                <p className="text-[10px] text-gray-400 dark:text-white/40">Buyers / LP / You</p>
               </div>
               <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] p-3">
                 <p className="text-[11px] text-gray-500 dark:text-white/40 flex items-center gap-1">
-                  <Lock size={11} /> Supply
+                  <Gift size={11} /> Cost
                 </p>
-                <p className="text-sm font-bold font-mono mt-0.5">1B</p>
-                <p className="text-[10px] text-gray-400 dark:text-white/40">~{FAIR_ESTIMATED_RENT_SOL} SOL rent</p>
+                <p className="text-sm font-bold font-mono mt-0.5 text-green-600 dark:text-green-400">Free</p>
+                <p className="text-[10px] text-gray-400 dark:text-white/40">sol.new pays</p>
               </div>
             </div>
 
@@ -277,7 +313,10 @@ export default function FairLaunchPage() {
                   <div>
                     <h2 className="font-bold text-base">Fair launch is live!</h2>
                     <p className="text-xs text-gray-500 dark:text-white/50">
-                      Deposits are open for the next {FAIR_WINDOW_MINUTES} minutes on {network}.
+                      Deposits are open for {FAIR_WINDOW_MINUTES} minutes on {result.network}.{" "}
+                      {result.creatorClaimed
+                        ? "Your 1% (10M tokens) is already in your wallet."
+                        : "Claim your 1% (10M tokens) on the pool page."}
                     </p>
                   </div>
                 </div>
@@ -299,7 +338,7 @@ export default function FairLaunchPage() {
 
                 <div className="flex flex-col sm:flex-row gap-2">
                   <Link
-                    href={"/genesis/" + result.mint}
+                    href={"/fair/" + result.mint}
                     className="flex-1 inline-flex items-center justify-center gap-1.5 bg-green-600 hover:bg-green-500 text-white font-semibold text-sm rounded-xl py-3 px-4 transition"
                   >
                     <Sparkles size={15} /> Open Fair Pool
@@ -326,7 +365,7 @@ export default function FairLaunchPage() {
                 {!publicKey ? (
                   <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] p-4 space-y-2.5">
                     <p className="text-xs text-gray-500 dark:text-white/50">
-                      Connect a wallet to deploy (~{FAIR_ESTIMATED_RENT_SOL} SOL for rent on {network}).
+                      Connect your wallet to receive your {FAIR_CREATOR_PCT}% creator supply (10M tokens). No SOL needed — sol.new pays all launch fees.
                     </p>
                     <div className="flex gap-2">
                       <button
@@ -348,17 +387,12 @@ export default function FairLaunchPage() {
                 ) : (
                   <div className="rounded-xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] px-3.5 py-2.5 flex items-center justify-between text-xs">
                     <span className="text-gray-500 dark:text-white/50">
-                      Signing with{" "}
+                      1% creator supply →{" "}
                       <span className="font-mono text-gray-900 dark:text-white">
                         {publicKey.slice(0, 4)}…{publicKey.slice(-4)}
-                      </span>{" "}
-                      ({walletKind === "external" ? "external" : "passkey"})
-                    </span>
-                    {typeof balance === "number" && (
-                      <span className="font-mono text-gray-600 dark:text-white/70">
-                        {balance.toFixed(3)} SOL
                       </span>
-                    )}
+                    </span>
+                    <span className="font-mono text-green-600 dark:text-green-400">0 SOL fee</span>
                   </div>
                 )}
 
@@ -367,8 +401,9 @@ export default function FairLaunchPage() {
                   <ImageDropZone onImage={acceptImage}>
                     <button
                       type="button"
+                      disabled={busy}
                       onClick={() => fileInputRef.current?.click()}
-                      className="w-20 h-20 rounded-2xl border-2 border-dashed border-black/15 dark:border-white/15 hover:border-green-500/60 bg-black/[0.02] dark:bg-white/[0.03] flex flex-col items-center justify-center overflow-hidden shrink-0 transition cursor-pointer"
+                      className="w-20 h-20 rounded-2xl border-2 border-dashed border-black/15 dark:border-white/15 hover:border-green-500/60 bg-black/[0.02] dark:bg-white/[0.03] flex flex-col items-center justify-center overflow-hidden shrink-0 transition cursor-pointer disabled:opacity-50"
                       title="Upload, drop, or paste token logo"
                     >
                       {imagePreview ? (
@@ -397,19 +432,21 @@ export default function FairLaunchPage() {
                       type="text"
                       required
                       maxLength={32}
+                      disabled={busy}
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                       placeholder="Token name (e.g. Fair Coin)"
-                      className="w-full bg-white dark:bg-black/60 border border-black/15 dark:border-white/15 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-green-500"
+                      className="w-full bg-white dark:bg-black/60 border border-black/15 dark:border-white/15 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-green-500 disabled:opacity-50"
                     />
                     <input
                       type="text"
                       required
                       maxLength={10}
+                      disabled={busy}
                       value={symbol}
                       onChange={(e) => setSymbol(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
                       placeholder="TICKER"
-                      className="w-full bg-white dark:bg-black/60 border border-black/15 dark:border-white/15 rounded-xl px-3.5 py-2.5 text-sm font-mono uppercase focus:outline-none focus:border-green-500"
+                      className="w-full bg-white dark:bg-black/60 border border-black/15 dark:border-white/15 rounded-xl px-3.5 py-2.5 text-sm font-mono uppercase focus:outline-none focus:border-green-500 disabled:opacity-50"
                     />
                   </div>
                 </div>
@@ -418,11 +455,52 @@ export default function FairLaunchPage() {
                 <textarea
                   rows={3}
                   maxLength={280}
+                  disabled={busy}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="Short description (optional)"
-                  className="w-full bg-white dark:bg-black/60 border border-black/15 dark:border-white/15 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-green-500 resize-none"
+                  className="w-full bg-white dark:bg-black/60 border border-black/15 dark:border-white/15 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-green-500 resize-none disabled:opacity-50"
                 />
+
+                {/* Token address grind category picker */}
+                {(vanityLoading || vanityCats.length > 0) && (
+                  <div data-testid="fair-vanity-row" className="space-y-1.5">
+                    <p className="text-xs font-medium text-gray-500 dark:text-white/50">Token address</p>
+                    {vanityLoading && vanityCats.length === 0 ? (
+                      <AddressSkeleton variant="chips" chips={12} label="Loading address styles" />
+                    ) : (
+                      <div
+                        className="flex flex-wrap gap-1.5"
+                        data-testid="fair-vanity-cats"
+                        role="radiogroup"
+                        aria-label="Token address style"
+                      >
+                        {[{ id: "", label: "Random", available: 0 }, ...vanityCats].map((c) => {
+                          const on = vanityCategory === c.id;
+                          return (
+                            <button
+                              key={c.id || "random"}
+                              type="button"
+                              role="radio"
+                              aria-checked={on}
+                              disabled={busy}
+                              data-testid={c.id ? "fair-vanity-cat" : "fair-vanity-random"}
+                              onClick={() => setVanityCategory(c.id)}
+                              className={
+                                "rounded-full border px-3 py-1.5 text-xs font-semibold font-mono transition cursor-pointer disabled:opacity-50 " +
+                                (on
+                                  ? "border-green-500 bg-green-500/10 text-green-600 dark:text-green-400"
+                                  : "border-black/10 dark:border-white/15 text-gray-700 dark:text-white/75 hover:border-green-500/50")
+                              }
+                            >
+                              {c.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Social links */}
                 <SocialLinksInput
@@ -456,6 +534,7 @@ export default function FairLaunchPage() {
                           type="number"
                           step="0.01"
                           min="0"
+                          disabled={busy}
                           value={minDepositSol}
                           onChange={(e) => setMinDepositSol(e.target.value)}
                           placeholder="None"
@@ -470,6 +549,7 @@ export default function FairLaunchPage() {
                           type="number"
                           step="0.1"
                           min="0"
+                          disabled={busy}
                           value={maxDepositSol}
                           onChange={(e) => setMaxDepositSol(e.target.value)}
                           placeholder="Unlimited"
@@ -481,41 +561,10 @@ export default function FairLaunchPage() {
                 </div>
 
                 {/* Progress indicator during launch */}
-                {(stage === "uploading" || stage === "launching") && (
-                  <div className="rounded-2xl border border-green-500/25 bg-green-500/5 p-4 space-y-2.5">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-green-700 dark:text-green-300">
-                      <Spinner size={14} />
-                      <span>{stepLabel || "Preparing launch…"}</span>
-                    </div>
-                    {stage === "launching" && (
-                      <div className="space-y-1.5 pt-1">
-                        {LAUNCH_STEPS.map((s) => {
-                          const done = activeStep > s.step;
-                          const current = activeStep === s.step;
-                          return (
-                            <div key={s.step} className="flex items-center gap-2.5 text-xs">
-                              <span
-                                className={
-                                  "w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 " +
-                                  (done
-                                    ? "bg-green-500 text-white"
-                                    : current
-                                      ? "bg-green-500/20 text-green-600 dark:text-green-400 border border-green-500/50"
-                                      : "bg-black/5 dark:bg-white/10 text-gray-400")
-                                }
-                              >
-                                {done ? <Check size={11} /> : s.step}
-                              </span>
-                              <div className="min-w-0">
-                                <p className={current ? "font-semibold text-gray-900 dark:text-white" : "text-gray-500 dark:text-white/50"}>
-                                  {s.title}
-                                </p>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
+                {busy && (
+                  <div className="rounded-2xl border border-green-500/25 bg-green-500/5 p-4 flex items-center gap-2.5 text-xs font-semibold text-green-700 dark:text-green-300">
+                    <Spinner size={14} />
+                    <span>{stepLabel || "Deploying your Fair launch…"}</span>
                   </div>
                 )}
 
@@ -527,19 +576,19 @@ export default function FairLaunchPage() {
                   disabled={!canSubmit}
                   className="w-full bg-green-600 hover:bg-green-500 disabled:opacity-50 text-white font-semibold text-sm rounded-2xl py-3.5 transition cursor-pointer disabled:cursor-not-allowed flex items-center justify-center gap-2"
                 >
-                  {stage === "uploading" || stage === "launching" ? (
+                  {busy ? (
                     <>
-                      <Spinner size={15} /> Launching (3 compact txs)…
+                      <Spinner size={15} /> Launching Fair…
                     </>
                   ) : (
                     <>
-                      <ShieldCheck size={16} /> Launch Fair ({FAIR_WINDOW_MINUTES} min)
+                      <ShieldCheck size={16} /> Launch Fair — Free
                     </>
                   )}
                 </button>
 
                 <p className="text-[11px] text-center text-gray-400 dark:text-white/40 leading-relaxed">
-                  850M tokens to buyers pro-rata · 150M tokens + 95% raised SOL to Raydium CPMM LP · 5% fee on raised SOL · 3 signatures required.
+                  1B supply: 840M to buyers pro-rata · 150M + 95% raised SOL to Raydium LP · 10M (1%) to you · 5% fee on raised SOL · Free to launch.
                 </p>
               </form>
             )}
