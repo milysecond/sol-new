@@ -9,7 +9,8 @@ import {
 } from "@solana/web3.js";
 import bs58 from "bs58";
 import nacl from "tweetnacl";
-import { CosignError, cosignUserSignedTx, sealCosignToken } from "./cosign-token";
+import { PublicKey } from "@solana/web3.js";
+import { CosignError, LIGHTHOUSE_PROGRAM_ID, cosignUserSignedTx, sealCosignToken } from "./cosign-token";
 
 process.env.COSIGN_SECRET = "test-cosign-secret-for-unit-tests-only-32bytes";
 
@@ -231,6 +232,124 @@ describe("cosign-token (Phantom sign-first flow)", () => {
           nowMs: t0 + 1_000,
         }),
       (err: unknown) => err instanceof CosignError && /Invalid co-sign token/i.test(err.message),
+    );
+  });
+
+  it("allows Phantom-injected read-only Lighthouse and capped ComputeBudget instructions", async () => {
+    const sponsor = Keypair.generate();
+    const user = Keypair.generate();
+    const mint = Keypair.generate();
+
+    // Build tx without ComputeBudget (mirrors /create)
+    const built = new Transaction({
+      feePayer: sponsor.publicKey,
+      recentBlockhash: RECENT_BLOCKHASH,
+    }).add(
+      SystemProgram.createAccount({
+        fromPubkey: sponsor.publicKey,
+        newAccountPubkey: mint.publicKey,
+        lamports: 1_000_000,
+        space: 82,
+        programId: SystemProgram.programId,
+      }),
+      new TransactionInstruction({
+        programId: SystemProgram.programId,
+        keys: [{ pubkey: user.publicKey, isSigner: true, isWritable: false }],
+        data: Buffer.from([1, 2, 3]),
+      }),
+    );
+
+    const cosignToken = await sealCosignToken({
+      tx: built,
+      userPubkey: user.publicKey.toBase58(),
+      sponsorPubkey: sponsor.publicKey.toBase58(),
+      ephemeralKeypairs: [mint],
+    });
+
+    // Simulate Phantom mobile adding ComputeBudget + read-only Lighthouse assertion before signing
+    const phantomTx = Transaction.from(
+      built.serialize({ requireAllSignatures: false, verifySignatures: false }),
+    );
+    phantomTx.instructions.unshift(
+      ComputeBudgetProgram.setComputeUnitLimit({ units: 300_000 }),
+      ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 100_000 }),
+    );
+    phantomTx.add(
+      new TransactionInstruction({
+        programId: new PublicKey(LIGHTHOUSE_PROGRAM_ID),
+        keys: [{ pubkey: user.publicKey, isSigner: false, isWritable: false }],
+        data: Buffer.from([0x01, 0x02, 0x03, 0x04]),
+      }),
+    );
+    phantomTx.partialSign(user);
+
+    const userSignedB64 = phantomTx
+      .serialize({ requireAllSignatures: false, verifySignatures: false })
+      .toString("base64");
+
+    const res = await cosignUserSignedTx({
+      txBase64: userSignedB64,
+      cosignToken,
+      loadSponsor: () => sponsor,
+    });
+
+    assert.equal(res.signedTx.verifySignatures(true), true);
+  });
+
+  it("rejects writable Lighthouse instructions and excessive ComputeBudget priority fees", async () => {
+    const sponsor = Keypair.generate();
+    const user = Keypair.generate();
+    const mint = Keypair.generate();
+
+    const built = buildSponsoredMintTx(sponsor, user, mint);
+    const cosignToken = await sealCosignToken({
+      tx: built,
+      userPubkey: user.publicKey.toBase58(),
+      sponsorPubkey: sponsor.publicKey.toBase58(),
+      ephemeralKeypairs: [mint],
+    });
+
+    // 1) Lighthouse instruction introducing a new writable account must be rejected
+    const extraAccount = Keypair.generate().publicKey;
+    const badLighthouse = Transaction.from(
+      built.serialize({ requireAllSignatures: false, verifySignatures: false }),
+    );
+    badLighthouse.add(
+      new TransactionInstruction({
+        programId: new PublicKey(LIGHTHOUSE_PROGRAM_ID),
+        keys: [{ pubkey: extraAccount, isSigner: false, isWritable: true }],
+        data: Buffer.from([0x01]),
+      }),
+    );
+    badLighthouse.partialSign(user);
+    await assert.rejects(
+      () =>
+        cosignUserSignedTx({
+          txBase64: badLighthouse
+            .serialize({ requireAllSignatures: false, verifySignatures: false })
+            .toString("base64"),
+          cosignToken,
+          loadSponsor: () => sponsor,
+        }),
+      (err: unknown) => err instanceof CosignError && /modified after build/i.test(err.message),
+    );
+
+    // 2) Excessive ComputeUnitPrice (> 1_000_000 microLamports) must be rejected to prevent sponsor drain
+    const badFee = Transaction.from(
+      built.serialize({ requireAllSignatures: false, verifySignatures: false }),
+    );
+    badFee.add(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 50_000_000 }));
+    badFee.partialSign(user);
+    await assert.rejects(
+      () =>
+        cosignUserSignedTx({
+          txBase64: badFee
+            .serialize({ requireAllSignatures: false, verifySignatures: false })
+            .toString("base64"),
+          cosignToken,
+          loadSponsor: () => sponsor,
+        }),
+      (err: unknown) => err instanceof CosignError && /modified after build/i.test(err.message),
     );
   });
 });

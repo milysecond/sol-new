@@ -95,21 +95,35 @@ export async function broadcastSignedTx(
  * which verifies message integrity and the user's signature, adds authorized
  * server signatures (sponsor / ephemeral mint), and broadcasts with preflight.
  */
+const COSIGN_TIMEOUT_MS = 30_000;
+
 export async function cosignAndBroadcastTx(
   tx: Transaction | VersionedTransaction | Uint8Array,
   cosignToken: string,
 ): Promise<string> {
   const b64 = b64FromTx(tx);
-  const res = await fetch("/api/tx/cosign", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ transaction: b64, cosignToken }),
-  });
-  const data = (await res.json().catch(() => ({}))) as {
-    ok?: boolean;
-    signature?: string;
-    error?: string;
-  };
-  if (res.ok && data.signature) return data.signature;
-  throw new Error(data.error || "Failed to co-sign and broadcast transaction");
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), COSIGN_TIMEOUT_MS);
+  try {
+    const res = await fetch("/api/tx/cosign", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ transaction: b64, cosignToken }),
+      signal: controller.signal,
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      signature?: string;
+      error?: string;
+    };
+    if (res.ok && data.signature) return data.signature;
+    throw new Error(data.error || "Failed to co-sign and broadcast transaction");
+  } catch (e) {
+    if (e instanceof Error && e.name === "AbortError") {
+      throw new Error("Sending timed out — check your connection and try again.");
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
 }
