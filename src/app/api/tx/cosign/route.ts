@@ -51,6 +51,7 @@ export async function POST(req: NextRequest) {
     }));
   } catch (e) {
     if (e instanceof CosignError) {
+      console.warn("[tx/cosign] rejected:", e.status, e.message);
       return NextResponse.json({ ok: false, error: e.message }, { status: e.status });
     }
     console.error("[tx/cosign] cosign failed:", redactRpcError(e));

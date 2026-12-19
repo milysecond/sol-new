@@ -699,8 +699,13 @@ export default function CreateTokenPage() {
 
       <div
         data-testid="create-sticky"
-        className="sm:hidden fixed inset-x-0 bottom-[calc(3.75rem+env(safe-area-inset-bottom))] z-20 px-3 pb-2 pt-2 bg-gradient-to-t from-white via-white/95 to-transparent dark:from-black dark:via-black/95 pointer-events-none"
+        className="sm:hidden fixed inset-x-0 bottom-[calc(3.75rem+env(safe-area-inset-bottom))] z-20 px-3 pb-2 pt-2 bg-gradient-to-t from-white via-white/95 to-transparent dark:from-black dark:via-black/95 pointer-events-none space-y-2"
       >
+        {error && (
+          <div role="alert" className="pointer-events-auto bg-red-500/15 backdrop-blur-md border border-red-500/30 rounded-xl px-3.5 py-2.5 text-red-600 dark:text-red-300 text-xs font-medium shadow-sm">
+            {error}
+          </div>
+        )}
         <button
           type="button"
           onClick={onPrimary}

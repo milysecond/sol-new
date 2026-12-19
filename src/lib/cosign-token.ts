@@ -8,15 +8,20 @@
  * sponsor / ephemeral signatures AFTERWARD.
  *
  * Security invariant: the server NEVER co-signs an arbitrary client tx.
- * The build route seals SHA-256(tx.serializeMessage()), the expected user
- * pubkey, any ephemeral keypair secrets, and a short expiry into an
- * AES-256-GCM token. On submit (/api/tx/cosign), the server verifies:
+ * The build route seals SHA-256(tx.serializeMessage()), a canonical core hash
+ * of feePayer + blockhash + non-guard instructions, the expected user pubkey,
+ * any ephemeral keypair secrets, and a short expiry into an AES-256-GCM token.
+ * On submit (/api/tx/cosign), the server verifies:
  *   1. GCM authentication & expiry
- *   2. Exact SHA-256 match of the submitted tx's serialized message bytes
- *   3. Cryptographic validity of the user's Ed25519 signature over that message
+ *   2. Exact SHA-256 match of the submitted tx's serialized message bytes, OR
+ *      exact core-hash match when the wallet only injected safe guard
+ *      instructions (read-only Phantom Lighthouse assertions and/or capped
+ *      ComputeBudget instructions)
+ *   3. Cryptographic validity of the user's Ed25519 signature over the actual
+ *      message bytes being co-signed
  * Only then does it add the sponsor / ephemeral signatures and broadcast.
  */
-import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
+import { Keypair, PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import bs58 from "bs58";
 import nacl from "tweetnacl";
 import { loadDevWallet } from "@/lib/create-token/dev-wallet";
@@ -25,6 +30,14 @@ const DERIVE_LABEL = "sol.new/cosign/aes-gcm/v1";
 const TOKEN_PREFIX = "v1.";
 const DEFAULT_TTL_MS = 180_000; // 3 minutes (blockhash lifetime ~60-90s)
 const IV_BYTES = 12;
+
+export const COMPUTE_BUDGET_PROGRAM_ID = "ComputeBudget111111111111111111111111111111";
+export const LIGHTHOUSE_PROGRAM_ID = "L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95";
+
+const MAX_COMPUTE_UNIT_LIMIT = 1_400_000;
+const MAX_COMPUTE_UNIT_PRICE_MICRO_LAMPORTS = BigInt(1_000_000);
+const MAX_HEAP_FRAME_BYTES = 256 * 1024;
+const MAX_WALLET_GUARD_INSTRUCTIONS = 8;
 
 export class CosignError extends Error {
   status: number;
@@ -38,6 +51,7 @@ export class CosignError extends Error {
 export type CosignPayload = {
   v: 1;
   msgHash: string;
+  coreHash?: string;
   userPubkey: string;
   sponsorPubkey?: string;
   ephemeralSecrets?: string[];
@@ -115,9 +129,85 @@ function fromB64Url(str: string): Uint8Array {
   return new Uint8Array(Buffer.from(b64, "base64"));
 }
 
+function isWalletGuardProgram(ix: TransactionInstruction): boolean {
+  const pid = ix.programId.toBase58();
+  return pid === COMPUTE_BUDGET_PROGRAM_ID || pid === LIGHTHOUSE_PROGRAM_ID;
+}
+
+function readUint32LE(buf: Uint8Array, offset: number): number {
+  return new DataView(buf.buffer, buf.byteOffset + offset, 4).getUint32(0, true);
+}
+
+function readBigUint64LE(buf: Uint8Array, offset: number): bigint {
+  return new DataView(buf.buffer, buf.byteOffset + offset, 8).getBigUint64(0, true);
+}
+
+/**
+ * Returns true only for benign wallet-injected instructions that cannot mutate
+ * state or drain a sponsor fee payer:
+ *   - Phantom Lighthouse assertions (read-only accounts only, no signers)
+ *   - Solana ComputeBudget instructions within safe CU / priority-fee caps
+ */
+export function isSafeWalletGuardInstruction(
+  ix: TransactionInstruction,
+  coreSigners: ReadonlySet<string>,
+  coreWritables: ReadonlySet<string>,
+): boolean {
+  const pid = ix.programId.toBase58();
+  if (pid === LIGHTHOUSE_PROGRAM_ID) {
+    // Deserialized Solana messages propagate message-level signer/writable flags
+    // onto every instruction referencing that account. Ensure Lighthouse does not
+    // introduce any new signer or writable account beyond the core instructions.
+    return ix.keys.every(
+      (k) =>
+        (!k.isSigner || coreSigners.has(k.pubkey.toBase58())) &&
+        (!k.isWritable || coreWritables.has(k.pubkey.toBase58())),
+    );
+  }
+  if (pid === COMPUTE_BUDGET_PROGRAM_ID) {
+    if (ix.keys.length !== 0 || ix.data.length < 5) return false;
+    const tag = ix.data[0];
+    if (tag === 1 && ix.data.length === 5) {
+      const heapBytes = readUint32LE(ix.data, 1);
+      return heapBytes > 0 && heapBytes <= MAX_HEAP_FRAME_BYTES;
+    }
+    if (tag === 2 && ix.data.length === 5) {
+      const units = readUint32LE(ix.data, 1);
+      return units > 0 && units <= MAX_COMPUTE_UNIT_LIMIT;
+    }
+    if (tag === 3 && ix.data.length === 9) {
+      const microLamports = readBigUint64LE(ix.data, 1);
+      return microLamports <= MAX_COMPUTE_UNIT_PRICE_MICRO_LAMPORTS;
+    }
+    if (tag === 4 && ix.data.length === 5) {
+      return true;
+    }
+    return false;
+  }
+  return false;
+}
+
+/** Canonical SHA-256 of feePayer + blockhash + non-guard instructions. */
+export async function computeCoreTxHash(tx: Transaction): Promise<string> {
+  const coreIxs = tx.instructions
+    .filter((ix) => !isWalletGuardProgram(ix))
+    .map((ix) => ({
+      p: ix.programId.toBase58(),
+      k: ix.keys.map((k) => [k.pubkey.toBase58(), k.isSigner ? 1 : 0, k.isWritable ? 1 : 0]),
+      d: Buffer.from(ix.data).toString("base64"),
+    }));
+  const canonical = JSON.stringify({
+    feePayer: tx.feePayer?.toBase58() ?? "",
+    recentBlockhash: tx.recentBlockhash ?? "",
+    ixs: coreIxs,
+  });
+  return sha256Hex(new TextEncoder().encode(canonical));
+}
+
 /**
  * Seal an unsigned server-built transaction into a short-lived AES-GCM token.
- * The returned token binds the exact message bytes to the user signer and any
+ * The returned token binds the exact message bytes (plus canonical core hash
+ * for Phantom Lighthouse / ComputeBudget tolerance) to the user signer and any
  * server signers (sponsor and/or ephemeral keypairs).
  */
 export async function sealCosignToken(opts: {
@@ -129,11 +219,15 @@ export async function sealCosignToken(opts: {
   nowMs?: number;
 }): Promise<string> {
   const msgBytes = opts.tx.serializeMessage();
-  const msgHash = await sha256Hex(msgBytes);
+  const [msgHash, coreHash] = await Promise.all([
+    sha256Hex(msgBytes),
+    computeCoreTxHash(opts.tx),
+  ]);
   const now = opts.nowMs ?? Date.now();
   const payload: CosignPayload = {
     v: 1,
     msgHash,
+    coreHash,
     userPubkey: opts.userPubkey,
     ...(opts.sponsorPubkey ? { sponsorPubkey: opts.sponsorPubkey } : {}),
     ...(opts.ephemeralKeypairs?.length
@@ -195,6 +289,7 @@ export async function openCosignToken(token: string, nowMs?: number): Promise<Co
     p.v !== 1 ||
     typeof p.msgHash !== "string" ||
     !/^[0-9a-f]{64}$/.test(p.msgHash) ||
+    (p.coreHash !== undefined && (typeof p.coreHash !== "string" || !/^[0-9a-f]{64}$/.test(p.coreHash))) ||
     typeof p.userPubkey !== "string" ||
     typeof p.exp !== "number"
   ) {
@@ -233,11 +328,35 @@ export async function cosignUserSignedTx(opts: {
     throw new CosignError("Invalid transaction encoding", 400);
   }
 
-  // 1. Verify exact message bytes match what the server originally built.
+  // 1. Verify message integrity: exact match, or safe wallet-injected guards
+  // (Phantom Lighthouse read-only assertions / capped ComputeBudget) around
+  // identical feePayer, blockhash, and core instructions.
   const msgBytes = tx.serializeMessage();
   const actualHash = await sha256Hex(msgBytes);
   if (!timingSafeEqualHex(actualHash, payload.msgHash)) {
-    throw new CosignError("Transaction was modified after build", 400);
+    if (!payload.coreHash) {
+      throw new CosignError("Transaction was modified after build", 400);
+    }
+    const coreIxs = tx.instructions.filter((ix) => !isWalletGuardProgram(ix));
+    const coreSigners = new Set<string>(tx.feePayer ? [tx.feePayer.toBase58()] : []);
+    const coreWritables = new Set<string>(tx.feePayer ? [tx.feePayer.toBase58()] : []);
+    for (const ix of coreIxs) {
+      for (const k of ix.keys) {
+        if (k.isSigner) coreSigners.add(k.pubkey.toBase58());
+        if (k.isWritable) coreWritables.add(k.pubkey.toBase58());
+      }
+    }
+    const guardIxs = tx.instructions.filter(isWalletGuardProgram);
+    if (
+      guardIxs.length > MAX_WALLET_GUARD_INSTRUCTIONS ||
+      !guardIxs.every((ix) => isSafeWalletGuardInstruction(ix, coreSigners, coreWritables))
+    ) {
+      throw new CosignError("Transaction was modified after build", 400);
+    }
+    const actualCoreHash = await computeCoreTxHash(tx);
+    if (!timingSafeEqualHex(actualCoreHash, payload.coreHash)) {
+      throw new CosignError("Transaction was modified after build", 400);
+    }
   }
 
   // 2. Verify the user's wallet signature is present and cryptographically valid.

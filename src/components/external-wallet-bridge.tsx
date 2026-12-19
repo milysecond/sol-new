@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { useConnector, useTransactionSigner } from "@solana/connector/react";
 import type { WalletConnectorId } from "@solana/connector/react";
 import type { Transaction, VersionedTransaction } from "@solana/web3.js";
-import { X, Wallet, Loader2 } from "lucide-react";
+import { X, Wallet, Loader2, ExternalLink } from "lucide-react";
 import { useWallet } from "@/lib/wallet-context";
 import {
   registerExternalDisconnect,
@@ -13,6 +13,32 @@ import {
   registerExternalSignAndSend,
   registerWalletPicker,
 } from "@/lib/external-wallet";
+
+const MOBILE_WALLET_LINKS: {
+  name: string;
+  color: string;
+  install: string;
+  browse: (url: string, ref: string) => string;
+}[] = [
+  {
+    name: "Phantom",
+    color: "#ab9ff2",
+    install: "https://phantom.com/download",
+    browse: (u, r) => "https://phantom.app/ul/browse/" + encodeURIComponent(u) + "?ref=" + encodeURIComponent(r),
+  },
+  {
+    name: "Solflare",
+    color: "#fc7227",
+    install: "https://solflare.com/download",
+    browse: (u, r) => "https://solflare.com/ul/v1/browse/" + encodeURIComponent(u) + "?ref=" + encodeURIComponent(r),
+  },
+  {
+    name: "Backpack",
+    color: "#e33e3f",
+    install: "https://backpack.app/downloads",
+    browse: (u, r) => "https://backpack.app/ul/v1/browse/" + encodeURIComponent(u) + "?ref=" + encodeURIComponent(r),
+  },
+];
 
 /**
  * Bridges ConnectorKit ↔ sol.new wallet-context:
@@ -154,32 +180,59 @@ export function ExternalWalletBridge() {
 
         <div className="overflow-y-auto p-3 space-y-1.5 flex-1">
           {list.length === 0 ? (
-            <div className="px-3 py-10 text-center space-y-2">
-              <Wallet className="mx-auto text-gray-400" size={28} />
-              <p className="text-sm text-gray-600 dark:text-white/60">
-                No Solana wallets detected in this browser.
-              </p>
-              <p className="text-xs text-gray-400 dark:text-white/35 leading-relaxed">
-                Install{" "}
-                <a
-                  className="text-violet-500 underline"
-                  href="https://phantom.app"
-                  target="_blank"
-                  rel="noreferrer"
-                >
+            <div className="px-2 py-4 space-y-4">
+              <div className="text-center space-y-1">
+                <Wallet className="mx-auto text-gray-400" size={24} />
+                <p className="text-sm font-medium text-gray-700 dark:text-white/75">
+                  Open this page in a wallet app
+                </p>
+                <p className="text-xs text-gray-500 dark:text-white/45">
+                  No browser extension detected here — tap below on mobile to jump straight in.
+                </p>
+              </div>
+              <div className="space-y-1.5">
+                {MOBILE_WALLET_LINKS.map((w) => {
+                  const href = typeof window !== "undefined" ? window.location.href : "https://sol.new";
+                  const origin = typeof window !== "undefined" ? window.location.origin : "https://sol.new";
+                  return (
+                    <a
+                      key={w.name}
+                      href={w.browse(href, origin)}
+                      className="w-full flex items-center gap-3 rounded-xl border border-black/10 dark:border-white/10 px-3 py-3 text-left hover:border-violet-400/50 hover:bg-violet-500/5 transition"
+                    >
+                      <span
+                        className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0 text-white text-sm font-bold"
+                        style={{ backgroundColor: w.color }}
+                      >
+                        {w.name[0]}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-semibold text-gray-900 dark:text-white truncate">
+                          Open in {w.name}
+                        </p>
+                        <p className="text-[11px] text-gray-400">
+                          Opens current page in {w.name} mobile browser
+                        </p>
+                      </div>
+                      <ExternalLink size={15} className="text-gray-400 shrink-0" />
+                    </a>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] text-center text-gray-400 dark:text-white/35 leading-relaxed px-2">
+                On desktop? Install{" "}
+                <a className="text-violet-500 underline" href="https://phantom.com/download" target="_blank" rel="noreferrer">
                   Phantom
                 </a>
                 ,{" "}
-                <a
-                  className="text-violet-500 underline"
-                  href="https://solflare.com"
-                  target="_blank"
-                  rel="noreferrer"
-                >
+                <a className="text-violet-500 underline" href="https://solflare.com/download" target="_blank" rel="noreferrer">
                   Solflare
                 </a>
-                , Backpack, or Glow — then refresh. On mobile, open sol.new inside a wallet
-                browser or use Solana Mobile.
+                , or{" "}
+                <a className="text-violet-500 underline" href="https://backpack.app/downloads" target="_blank" rel="noreferrer">
+                  Backpack
+                </a>{" "}
+                and refresh.
               </p>
             </div>
           ) : (
