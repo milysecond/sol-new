@@ -54,6 +54,9 @@ export function SiteFooter() {
           <Link href="/docs" className="hover:text-purple-400 transition">
             Docs
           </Link>
+          <Link href="/fees" className="hover:text-purple-400 transition">
+            Fees
+          </Link>
           <Link href="/dir" className="hover:text-purple-400 transition">
             Directory
           </Link>
