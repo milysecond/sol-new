@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { WalletProvider as AdapterWalletProvider, useWallet as useAdapterWallet } from "@solana/wallet-adapter-react";
 import { WalletReadyState, type WalletName } from "@solana/wallet-adapter-base";
 import { Fingerprint, LogOut, Wallet, X } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { TerminalWalletProvider, useTerminalWallet } from "@/components/terminal/terminal-wallet";
 import { Navbar } from "@/components/navbar";
 import { terminal, safeAccent, shortAddr, TERMINAL_FALLBACK_ACCENT, type TerminalConfig } from "@/lib/vibed-terminal";
@@ -123,8 +124,25 @@ function WalletSheet({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-end justify-center bg-black/70 sm:items-center" onClick={onClose} role="dialog" aria-modal="true" aria-label="Connect a wallet">
-      <div className="w-full max-w-md rounded-t-3xl border border-white/10 bg-[#111114] p-5 pb-8 text-white sm:rounded-3xl" onClick={(e) => e.stopPropagation()}>
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.18, ease: "easeOut" }}
+      className="fixed inset-0 z-[80] flex items-end justify-center bg-black/70 sm:items-center"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Connect a wallet"
+    >
+      <motion.div
+        initial={{ y: 48, opacity: 0, scale: 0.98 }}
+        animate={{ y: 0, opacity: 1, scale: 1 }}
+        exit={{ y: 32, opacity: 0, scale: 0.98, transition: { duration: 0.14, ease: "easeIn" } }}
+        transition={{ type: "spring", stiffness: 480, damping: 38, mass: 0.8 }}
+        className="w-full max-w-md rounded-t-3xl border border-white/10 bg-[#111114] p-5 pb-8 text-white sm:rounded-3xl"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-bold">Connect a wallet</h2>
           <button type="button" onClick={onClose} aria-label="Close" className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/[0.06] hover:bg-white/[0.12]">
@@ -147,7 +165,16 @@ function WalletSheet({ onClose }: { onClose: () => void }) {
             </span>
             <span className="text-xs font-medium text-white/50">{passkeyBusy ? "Waiting…" : passkeyAddress ? shortAddr(passkeyAddress) : "Face ID"}</span>
           </button>
+          <AnimatePresence initial={false}>
           {noPasskey && (
+            <motion.div
+              key="no-passkey"
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.18, ease: "easeOut" }}
+              className="overflow-hidden"
+            >
             <div className="rounded-2xl bg-white/[0.05] p-3 text-sm text-white/75">
               No sol.new passkey wallet on this device yet.
               <button
@@ -159,7 +186,9 @@ function WalletSheet({ onClose }: { onClose: () => void }) {
                 Create a passkey wallet
               </button>
             </div>
+            </motion.div>
           )}
+          </AnimatePresence>
           {WALLETS.map((w) => {
             const found = wallets.find((x) => x.adapter.name.toLowerCase() === w.name.toLowerCase());
             const installed = found?.readyState === WalletReadyState.Installed || found?.readyState === WalletReadyState.Loadable;
@@ -185,13 +214,26 @@ function WalletSheet({ onClose }: { onClose: () => void }) {
             );
           })}
         </div>
-        {err && <p className="mt-3 rounded-xl bg-red-500/10 px-3 py-2 text-sm text-red-300">{err}</p>}
+        <AnimatePresence initial={false}>
+          {err && (
+            <motion.p
+              key="sheet-err"
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              className="mt-3 rounded-xl bg-red-500/10 px-3 py-2 text-sm text-red-300"
+            >
+              {err}
+            </motion.p>
+          )}
+        </AnimatePresence>
         <p className="mt-4 text-xs text-white/45">
           Your wallet signs every trade. Buys pay USDC, sells pay out USDC, and you need a little SOL for the network fee.
         </p>
         {connecting && <p className="mt-2 text-sm" style={{ color: accent }}>Connecting…</p>}
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }
 
@@ -265,7 +307,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
               <TerminalHeader />
               {children}
             </main>
-            {sheet && <WalletSheet onClose={close} />}
+            <AnimatePresence>{sheet && <WalletSheet key="wallet-sheet" onClose={close} />}</AnimatePresence>
           </div>
         </WalletSheetCtx.Provider>
       </BrandProvider>

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CircleEllipsis, Rocket, Search, Settings } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import {
   NAV_ITEMS,
   filterNav,
@@ -147,6 +148,7 @@ export function DesktopRail({ enabled }: { enabled: boolean }) {
 
           {/* Primary CTA, like X's Post button */}
           <div className="mt-4 flex xl:justify-start justify-center">
+            <motion.div whileTap={{ scale: 0.96 }} className="inline-flex xl:w-full xl:max-w-[230px] xl:justify-center">
             <Link
               href="/token"
               title="Launch token"
@@ -156,11 +158,13 @@ export function DesktopRail({ enabled }: { enabled: boolean }) {
               <Rocket size={22} className="xl:hidden" />
               <span className="hidden xl:inline text-[17px]">Launch token</span>
             </Link>
+            </motion.div>
           </div>
         </nav>
 
         {/* Account / wallet pill */}
         <div className="shrink-0 pt-2 flex xl:justify-start justify-center">
+          <motion.div whileTap={{ scale: 0.97 }} className="flex min-w-0 xl:w-full">
           {publicKey ? (
             <Link
               href="/wallet"
@@ -206,12 +210,20 @@ export function DesktopRail({ enabled }: { enabled: boolean }) {
               </span>
             </button>
           )}
+          </motion.div>
         </div>
       </aside>
 
       {/* More popover */}
+      <AnimatePresence>
       {moreOpen && (
-        <div
+        <motion.div
+          key="rail-more-popover"
+          initial={{ opacity: 0, scale: 0.94, y: 8 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          exit={{ opacity: 0, scale: 0.96, y: 6, transition: { duration: 0.12, ease: "easeIn" } }}
+          transition={{ type: "spring", stiffness: 560, damping: 36, mass: 0.7 }}
+          style={{ transformOrigin: "bottom left" }}
           ref={panelRef}
           role="menu"
           aria-label="More tools"
@@ -280,8 +292,9 @@ export function DesktopRail({ enabled }: { enabled: boolean }) {
               </>
             )}
           </div>
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
     </>
   );
 }

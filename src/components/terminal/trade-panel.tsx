@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { VersionedTransaction } from "@solana/web3.js";
 import { CheckCircle2, ExternalLink } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { useBrand, useWalletSheet } from "@/components/terminal/terminal-shell";
 import { useTerminalWallet } from "@/components/terminal/terminal-wallet";
 import { ErrorBox } from "@/components/terminal/terminal-ui";
@@ -155,23 +156,43 @@ export function TradePanel({ token }: { token: TerminalToken }) {
     <section aria-label="Buy and sell" className="rounded-3xl border border-white/10 bg-white/[0.03] p-4">
       <div role="tablist" className="mb-4 grid grid-cols-2 gap-1 rounded-full bg-white/[0.05] p-1">
         {(["buy", "sell"] as const).map((s) => (
-          <button
+          <motion.button
             key={s}
             type="button"
             role="tab"
             aria-selected={side === s}
+            whileTap={{ scale: 0.97 }}
             onClick={() => {
               setSide(s);
               setTradeErr(null);
               setSig(null);
             }}
-            className={"min-h-[44px] rounded-full text-sm font-bold capitalize " + (side === s ? (s === "buy" ? "bg-emerald-500 text-black" : "bg-red-500 text-white") : "text-white/60")}
+            className={
+              "relative min-h-[44px] rounded-full text-sm font-bold capitalize transition-colors " +
+              (side === s ? (s === "buy" ? "text-black" : "text-white") : "text-white/60 hover:text-white/85")
+            }
           >
-            {s}
-          </button>
+            {side === s && (
+              <motion.span
+                layoutId="trade-side-pill"
+                aria-hidden
+                className={"absolute inset-0 rounded-full " + (s === "buy" ? "bg-emerald-500" : "bg-red-500")}
+                transition={{ type: "spring", stiffness: 560, damping: 40, mass: 0.7 }}
+              />
+            )}
+            <span className="relative z-10">{s}</span>
+          </motion.button>
         ))}
       </div>
 
+      <AnimatePresence mode="wait" initial={false}>
+      <motion.div
+        key={side}
+        initial={{ opacity: 0, x: side === "buy" ? -8 : 8 }}
+        animate={{ opacity: 1, x: 0 }}
+        exit={{ opacity: 0, x: side === "buy" ? 8 : -8 }}
+        transition={{ duration: 0.15, ease: "easeOut" }}
+      >
       {side === "buy" ? (
         <>
           <label htmlFor="trade-usd" className="mb-1.5 block text-sm font-semibold text-white/80">
@@ -215,6 +236,8 @@ export function TradePanel({ token }: { token: TerminalToken }) {
           <p className="mt-1.5 text-xs text-white/45">Paid out in USDC.</p>
         </>
       )}
+      </motion.div>
+      </AnimatePresence>
 
       {inputErr ? <p className="mt-3 text-sm text-amber-300">{inputErr}</p> : null}
 
@@ -263,24 +286,40 @@ export function TradePanel({ token }: { token: TerminalToken }) {
         )}
       </div>
 
-      <button
+      <motion.button
         type="button"
         onClick={trade}
         disabled={disabled}
         aria-busy={step !== "idle"}
-        className="mt-4 inline-flex min-h-[52px] w-full items-center justify-center rounded-full text-base font-bold text-white transition active:scale-[0.98] disabled:opacity-50"
+        whileTap={disabled ? undefined : { scale: 0.97 }}
+        className="mt-4 inline-flex min-h-[52px] w-full items-center justify-center rounded-full text-base font-bold text-white transition-opacity disabled:opacity-50"
         style={{ background: accent }}
       >
         {label}
-      </button>
+      </motion.button>
 
+      <AnimatePresence initial={false}>
       {tradeErr && (
-        <div className="mt-3">
+        <motion.div
+          key="trade-err"
+          initial={{ opacity: 0, y: -4 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.16 }}
+          className="mt-3"
+        >
           <ErrorBox msg={tradeErr} />
-        </div>
+        </motion.div>
       )}
       {sig && (
-        <div className="mt-3 rounded-2xl bg-emerald-500/10 p-3 text-sm">
+        <motion.div
+          key="trade-sig"
+          initial={{ opacity: 0, scale: 0.97, y: 6 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          exit={{ opacity: 0 }}
+          transition={{ type: "spring", stiffness: 480, damping: 34 }}
+          className="mt-3 rounded-2xl bg-emerald-500/10 p-3 text-sm"
+        >
           <p className="flex items-center gap-2 font-semibold text-emerald-300">
             <CheckCircle2 size={16} /> Trade confirmed
           </p>
@@ -293,8 +332,9 @@ export function TradePanel({ token }: { token: TerminalToken }) {
           >
             View on Solscan <ExternalLink size={14} />
           </a>
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
       <p className="mt-3 text-xs text-white/40">You need USDC to buy and a little SOL for the network fee. Your wallet signs every trade.</p>
     </section>
   );
