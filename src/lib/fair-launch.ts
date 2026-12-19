@@ -61,6 +61,81 @@ export const FAIR_V1_CLAIM_CONFIG: V1TransactionConfig = {
 };
 
 export const WSOL_MINT_ADDRESS = "So11111111111111111111111111111111111111112";
+/** Circle USDC on Solana mainnet (6 decimals). */
+export const USDC_MINT_MAINNET = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+/** Circle USDC on Solana devnet (6 decimals). */
+export const USDC_MINT_DEVNET = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU";
+
+/** Quote currency a Fair launch raises in. */
+export type FairQuoteSymbol = "SOL" | "USDC";
+
+export interface FairQuoteInfo {
+  symbol: FairQuoteSymbol;
+  /** Quote token mint (WSOL for SOL). */
+  mint: string;
+  decimals: number;
+  /** True when the quote is (wrapped) SOL, which user deposits must wrap/unwrap. */
+  isSol: boolean;
+}
+
+export function fairQuoteMintFor(symbol: FairQuoteSymbol, network: "mainnet" | "devnet" = "mainnet"): string {
+  if (symbol === "USDC") return network === "devnet" ? USDC_MINT_DEVNET : USDC_MINT_MAINNET;
+  return WSOL_MINT_ADDRESS;
+}
+
+/**
+ * Resolve a user/API supplied quote ("SOL" | "USDC" | a known quote mint pubkey).
+ * Empty/undefined defaults to SOL. Returns null for anything unsupported.
+ */
+export function parseFairQuote(
+  input: unknown,
+  network: "mainnet" | "devnet" = "mainnet",
+): FairQuoteInfo | null {
+  const raw = input === null || input === undefined ? "" : String(input).trim();
+  const upper = raw.toUpperCase();
+  let symbol: FairQuoteSymbol;
+  if (!raw || upper === "SOL" || raw === WSOL_MINT_ADDRESS) symbol = "SOL";
+  else if (upper === "USDC" || raw === USDC_MINT_MAINNET || raw === USDC_MINT_DEVNET) symbol = "USDC";
+  else return null;
+  return fairQuoteInfoForMint(fairQuoteMintFor(symbol, network));
+}
+
+/** Derive symbol/decimals from an on-chain quote mint. Unknown mints are treated as 9-decimal SOL-like. */
+export function fairQuoteInfoForMint(mint: string | null | undefined): FairQuoteInfo {
+  if (mint === USDC_MINT_MAINNET || mint === USDC_MINT_DEVNET) {
+    return { symbol: "USDC", mint, decimals: 6, isSol: false };
+  }
+  return { symbol: "SOL", mint: mint || WSOL_MINT_ADDRESS, decimals: 9, isSol: true };
+}
+
+/**
+ * Convert a UI amount string/number in quote units to raw quote units (exact, no float rounding).
+ * Returns null when the input is not a positive decimal with at most `decimals` fractional digits.
+ */
+export function quoteAmountToRaw(amount: string | number, decimals: number): bigint | null {
+  const str = typeof amount === "number" ? (Number.isFinite(amount) ? amount.toString() : "") : amount.trim();
+  if (!/^\d*\.?\d*$/.test(str) || !/\d/.test(str)) return null;
+  const [whole = "", frac = ""] = str.split(".");
+  if (frac.length > decimals) return null;
+  const raw = BigInt(whole || "0") * BigInt(10) ** BigInt(decimals) + BigInt((frac + "0".repeat(decimals)).slice(0, decimals) || "0");
+  return raw > BigInt(0) ? raw : null;
+}
+
+/** Raw quote units -> UI number. */
+export function quoteRawToUi(raw: string | number | bigint | null | undefined, decimals: number): number {
+  if (raw === null || raw === undefined || raw === "") return 0;
+  return Number(raw) / 10 ** decimals;
+}
+
+/** Format a UI quote amount for display: SOL up to 4 dp, USDC 2 dp (more if tiny). */
+export function formatQuoteAmount(n: number, symbol: FairQuoteSymbol): string {
+  if (!Number.isFinite(n)) return "0";
+  if (symbol === "USDC") {
+    if (n !== 0 && Math.abs(n) < 0.01) return n.toLocaleString("en-US", { maximumFractionDigits: 6 });
+    return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  return n.toLocaleString("en-US", { maximumFractionDigits: 4 });
+}
 export const FAIR_PROGRAM_ID = "GNS1S5J5AspKXgpjz6SvKL66kPaKWAhaGRhCqPRxii2B";
 export const FAIR_FEE_TREASURY = "devWkQkd657QJzCw9HFGDEwjvU8ufV96QruYZNYKjDg";
 
@@ -87,6 +162,13 @@ export interface FairLaunchParams {
   baseMint?: KeypairSigner;
   /** Optional start timestamp in unix seconds (defaults to now) */
   startTimeSecs?: number;
+  /**
+   * Quote currency: "SOL" (default, WSOL) | "USDC" | a quote mint pubkey.
+   * minDepositSol / maxDepositSol are expressed in this quote currency's units.
+   */
+  quoteMint?: string | null;
+  /** Network used to pick the USDC mint (defaults to mainnet). */
+  network?: "mainnet" | "devnet";
 }
 
 export interface BuildFairV1Opts {
@@ -108,6 +190,10 @@ export interface FairLaunchBuildResult {
   depositEndTs: number;
   claimStartTs: number;
   claimEndTs: number;
+  /** Quote token mint the launch raises in (WSOL or USDC). */
+  quoteMint: string;
+  quoteSymbol: FairQuoteSymbol;
+  quoteDecimals: number;
   /** All instructions for the single atomic setup + finalizeV2 v1 transaction. */
   setupInstructions: V1Instruction[];
   /** Instructions for the best-effort creator 1% claim v1 transaction. */
@@ -151,7 +237,12 @@ export async function buildFairLaunchTransactions(
     await import("@solana/spl-token");
 
   const baseMint = params.baseMint ?? generateSigner(umi);
-  const wsol = publicKey(WSOL_MINT_ADDRESS);
+  const quote = parseFairQuote(params.quoteMint, params.network ?? "mainnet");
+  if (!quote) throw new Error("Unsupported quote currency. Choose SOL or USDC.");
+  const quoteMintStr = quote.mint;
+  const quoteDecimalsFactor = 10 ** quote.decimals;
+  // `wsol` kept as the variable name for the quote mint account passed to every Genesis instruction.
+  const wsol = publicKey(quoteMintStr);
   const feeRecipient = publicKey(params.feeRecipient || FAIR_FEE_TREASURY);
   const creatorRecipient = publicKey(params.creatorWallet);
 
@@ -183,7 +274,7 @@ export async function buildFairLaunchTransactions(
   const claimEndTs = claimStartTs + FAIR_CLAIM_WINDOW_SECS;
   const creatorClaimEndTs = depositStartTs + FAIR_CREATOR_CLAIM_WINDOW_SECS;
 
-  const wsolWeb3 = new Web3PublicKey(WSOL_MINT_ADDRESS);
+  const wsolWeb3 = new Web3PublicKey(quoteMintStr);
   const tokenProgPk = publicKey(TOKEN_PROGRAM_ID.toBase58());
   const ataProgPk = publicKey(ASSOCIATED_TOKEN_PROGRAM_ID.toBase58());
 
@@ -246,6 +337,8 @@ export async function buildFairLaunchTransactions(
       addRaydiumCpmmBucketV2Base(umi, {
         genesisAccount,
         baseMint: baseMint.publicKey,
+        // Defaults to WSOL in the SDK when omitted — must match initializeV2's quote mint.
+        quoteMint: wsol,
         bucketIndex: FAIR_BUCKET_INDEX.RAYDIUM_LP,
         padding: [0, 0, 0, 0, 0, 0],
         baseTokenAllocation: FAIR_LP_ALLOCATION_RAW,
@@ -257,6 +350,8 @@ export async function buildFairLaunchTransactions(
       addLaunchPoolBucketV2Base(umi, {
         genesisAccount,
         baseMint: baseMint.publicKey,
+        // Defaults to WSOL in the SDK when omitted — must match initializeV2's quote mint.
+        quoteMint: wsol,
         bucketIndex: FAIR_BUCKET_INDEX.LAUNCH_POOL,
         padding: [0, 0, 0, 0, 0, 0],
         baseTokenAllocation: FAIR_POOL_ALLOCATION_RAW,
@@ -275,13 +370,15 @@ export async function buildFairLaunchTransactions(
   if (params.minDepositSol && params.minDepositSol > 0) {
     extensions.push({
       __kind: "MinimumDepositAmount",
-      minimumDepositAmount: { amount: BigInt(Math.round(params.minDepositSol * 1e9)) },
+      minimumDepositAmount: { amount: quoteAmountToRaw(params.minDepositSol, quote.decimals) ??
+        BigInt(Math.round(params.minDepositSol * quoteDecimalsFactor)) },
     });
   }
   if (params.maxDepositSol && params.maxDepositSol > 0) {
     extensions.push({
       __kind: "DepositLimit",
-      depositLimit: { limit: BigInt(Math.round(params.maxDepositSol * 1e9)) },
+      depositLimit: { limit: quoteAmountToRaw(params.maxDepositSol, quote.decimals) ??
+        BigInt(Math.round(params.maxDepositSol * quoteDecimalsFactor)) },
     });
   }
 
@@ -349,6 +446,7 @@ export async function buildFairLaunchTransactions(
     genesisAccount,
     bucket: unlockedCreatorBucket,
     baseMint: baseMint.publicKey,
+    quoteMint: wsol,
     recipient: creatorRecipient,
   });
 
@@ -370,6 +468,9 @@ export async function buildFairLaunchTransactions(
     depositEndTs,
     claimStartTs,
     claimEndTs,
+    quoteMint: quoteMintStr,
+    quoteSymbol: quote.symbol,
+    quoteDecimals: quote.decimals,
     setupInstructions,
     claimCreatorInstructions,
     buildSetupV1Tx: (opts) =>

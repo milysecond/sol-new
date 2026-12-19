@@ -9,6 +9,13 @@ import { Spinner } from "@/components/spinner";
 import { useWallet } from "@/lib/wallet-context";
 import { useNetwork } from "@/lib/network";
 import { friendlyError } from "@/lib/friendly-errors";
+import { formatSolUsd, useSolPrice } from "@/lib/sol-price";
+import {
+  fairQuoteInfoForMint,
+  formatQuoteAmount,
+  quoteAmountToRaw,
+  type FairQuoteSymbol,
+} from "@/lib/fair-launch";
 
 interface FairPoolState {
   ok: boolean;
@@ -45,6 +52,9 @@ interface FairPoolState {
   claimEndTs?: number;
   userDepositLamports?: string | null;
   userClaimed?: boolean;
+  quoteMint?: string;
+  quoteSymbol?: FairQuoteSymbol;
+  quoteDecimals?: number;
   error?: string;
 }
 
@@ -101,6 +111,7 @@ export default function FairPoolPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [depositSol, setDepositSol] = useState("0.1");
+  const solUsdPrice = useSolPrice();
   const [withdrawSol, setWithdrawSol] = useState("");
   const [busyAction, setBusyAction] = useState<null | "deposit" | "withdraw" | "claim" | "trigger" | "claimCreator">(null);
   const [txMsg, setTxMsg] = useState<string | null>(null);
@@ -153,10 +164,22 @@ export default function FairPoolPage() {
 
   const launchAccountAddr = state?.launchAccount || state?.genesisAccount;
 
+  const quoteInfo = fairQuoteInfoForMint(state?.quoteMint);
+  const quoteSym: FairQuoteSymbol = state?.quoteSymbol ?? quoteInfo.symbol;
+  const quoteDecimals = state?.quoteDecimals ?? quoteInfo.decimals;
+  const quoteDivisor = 10 ** quoteDecimals;
+  const fmtQ = (n: number) => formatQuoteAmount(n, quoteSym);
+  const depositPresets = quoteSym === "USDC" ? ["10", "50", "100", "500"] : ["0.1", "0.5", "1", "5"];
+
   const doDeposit = async () => {
     if (!state?.launchPoolBucket || !launchAccountAddr) return;
     const solAmt = parseFloat(depositSol);
     if (isNaN(solAmt) || solAmt <= 0) return;
+    const rawAmt = quoteAmountToRaw(depositSol.trim(), quoteDecimals);
+    if (rawAmt === null) {
+      setTxError("Enter a valid " + quoteSym + " amount (up to " + quoteDecimals + " decimals).");
+      return;
+    }
     setBusyAction("deposit");
     setTxError(null);
     setTxMsg(null);
@@ -164,15 +187,16 @@ export default function FairPoolPage() {
       const umi = await getUmi();
       const { buildFairDepositTx } = await import("@/lib/fair-pool-user-tx");
 
-      // Genesis launch pools take wrapped SOL: wrap -> deposit -> unwrap in one tx.
+      // SOL pools: wrap -> deposit -> unwrap in one tx.
       await buildFairDepositTx(umi, {
         genesisAccount: launchAccountAddr,
         bucket: state.launchPoolBucket,
         baseMint: mint,
-        amountLamports: BigInt(Math.round(solAmt * 1e9)),
+        amountLamports: rawAmt,
+        quoteMint: state.quoteMint ?? null,
       }).sendAndConfirm(umi);
 
-      setTxMsg("Deposited " + solAmt + " SOL into the Fair pool.");
+      setTxMsg("Deposited " + solAmt + " " + quoteSym + " into the Fair pool.");
       await load();
     } catch (e: unknown) {
       setTxError(friendlyError(e));
@@ -185,6 +209,11 @@ export default function FairPoolPage() {
     if (!state?.launchPoolBucket || !launchAccountAddr) return;
     const solAmt = parseFloat(withdrawSol);
     if (isNaN(solAmt) || solAmt <= 0) return;
+    const rawAmt = quoteAmountToRaw(withdrawSol.trim(), quoteDecimals);
+    if (rawAmt === null) {
+      setTxError("Enter a valid " + quoteSym + " amount (up to " + quoteDecimals + " decimals).");
+      return;
+    }
     setBusyAction("withdraw");
     setTxError(null);
     setTxMsg(null);
@@ -192,15 +221,16 @@ export default function FairPoolPage() {
       const umi = await getUmi();
       const { buildFairWithdrawTx } = await import("@/lib/fair-pool-user-tx");
 
-      // Withdrawals arrive as wrapped SOL; close the WSOL ATA to return native SOL.
+      // SOL pools: withdrawals arrive as wrapped SOL; close the WSOL ATA to return native SOL.
       await buildFairWithdrawTx(umi, {
         genesisAccount: launchAccountAddr,
         bucket: state.launchPoolBucket,
         baseMint: mint,
-        amountLamports: BigInt(Math.round(solAmt * 1e9)),
+        amountLamports: rawAmt,
+        quoteMint: state.quoteMint ?? null,
       }).sendAndConfirm(umi);
 
-      setTxMsg("Withdrew " + solAmt + " SOL from the pool.");
+      setTxMsg("Withdrew " + solAmt + " " + quoteSym + " from the pool.");
       setWithdrawSol("");
       await load();
     } catch (e: unknown) {
@@ -221,6 +251,7 @@ export default function FairPoolPage() {
       const { publicKey: umiPk } = await import("@metaplex-foundation/umi");
 
       await claimLaunchPoolV2(umi, {
+        quoteMint: state.quoteMint ? umiPk(state.quoteMint) : undefined,
         genesisAccount: umiPk(launchAccountAddr),
         bucket: umiPk(state.launchPoolBucket),
         baseMint: umiPk(mint),
@@ -246,6 +277,7 @@ export default function FairPoolPage() {
       const { publicKey: umiPk } = await import("@metaplex-foundation/umi");
 
       await claimUnlockedV2(umi, {
+        quoteMint: state.quoteMint ? umiPk(state.quoteMint) : undefined,
         genesisAccount: umiPk(launchAccountAddr),
         bucket: umiPk(state.creatorBucket),
         baseMint: umiPk(mint),
@@ -272,12 +304,13 @@ export default function FairPoolPage() {
       const { publicKey: umiPk } = await import("@metaplex-foundation/umi");
 
       await triggerBehaviorsV2(umi, {
+        quoteMint: state.quoteMint ? umiPk(state.quoteMint) : undefined,
         genesisAccount: umiPk(launchAccountAddr),
         primaryBucket: umiPk(state.launchPoolBucket),
         baseMint: umiPk(mint),
       }).sendAndConfirm(umi);
 
-      setTxMsg("Settlement triggered — SOL routed to Raydium LP & fee bucket!");
+      setTxMsg("Settlement triggered — " + quoteSym + " routed to Raydium LP & fee bucket!");
       await load();
     } catch (e: unknown) {
       setTxError(friendlyError(e));
@@ -331,15 +364,15 @@ export default function FairPoolPage() {
   }
 
   const badge = PHASE_BADGE[state.phase] || PHASE_BADGE.unknown;
-  const totalSol = state.quoteTokenDepositTotal ? Number(state.quoteTokenDepositTotal) / 1e9 : 0;
+  const totalSol = state.quoteTokenDepositTotal ? Number(state.quoteTokenDepositTotal) / quoteDivisor : 0;
   const poolTokens = state.tokenAllocation ? Number(state.tokenAllocation) / 1e9 : 0;
   const totalSupplyTokens = state.totalSupply ? Number(state.totalSupply) / 1e9 : 1_000_000_000;
   const uniformPriceSol = poolTokens > 0 && totalSol > 0 ? totalSol / poolTokens : 0;
   const impliedFdvSol = uniformPriceSol * totalSupplyTokens;
-  const userSol = state.userDepositLamports ? Number(state.userDepositLamports) / 1e9 : 0;
+  const userSol = state.userDepositLamports ? Number(state.userDepositLamports) / quoteDivisor : 0;
   const userEstTokens = totalSol > 0 && userSol > 0 ? (userSol / totalSol) * poolTokens : 0;
-  const minSol = state.minimumDepositLamports ? Number(state.minimumDepositLamports) / 1e9 : null;
-  const maxSol = state.depositLimitLamports ? Number(state.depositLimitLamports) / 1e9 : null;
+  const minSol = state.minimumDepositLamports ? Number(state.minimumDepositLamports) / quoteDivisor : null;
+  const maxSol = state.depositLimitLamports ? Number(state.depositLimitLamports) / quoteDivisor : null;
   const hasCreatorAllocation = Boolean(state.creatorBucket && state.creatorRecipient);
   const isCreator = Boolean(publicKey && state.creatorRecipient && publicKey === state.creatorRecipient);
 
@@ -419,9 +452,14 @@ export default function FairPoolPage() {
         <div className="grid grid-cols-2 gap-3">
           <div className="bg-black/[0.03] dark:bg-white/[0.04] border border-black/10 dark:border-white/10 rounded-2xl p-4">
             <p className="text-xs text-gray-500 dark:text-white/40 flex items-center gap-1">
-              <Coins size={12} /> Total SOL Raised
+              <Coins size={12} /> Total {quoteSym} Raised
             </p>
-            <p className="text-xl font-bold font-mono mt-1">{totalSol.toFixed(4)} SOL</p>
+            <p className="text-xl font-bold font-mono mt-1">{fmtQ(totalSol)} {quoteSym}</p>
+            <p className="text-[11px] font-mono text-gray-400 dark:text-white/40 mt-0.5">
+              {quoteSym === "USDC"
+                ? "≈ $" + totalSol.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                : formatSolUsd(totalSol, solUsdPrice)}
+            </p>
             {typeof state.depositCount === "number" && (
               <p className="text-[11px] text-gray-400 dark:text-white/40 mt-0.5">
                 {state.depositCount} {state.depositCount === 1 ? "deposit" : "deposits"}
@@ -451,11 +489,11 @@ export default function FairPoolPage() {
           <div className="bg-black/[0.03] dark:bg-white/[0.04] border border-black/10 dark:border-white/10 rounded-2xl p-4">
             <p className="text-xs text-gray-500 dark:text-white/40">Implied clearing price</p>
             <p className="text-sm font-bold font-mono mt-1">
-              {uniformPriceSol > 0 ? uniformPriceSol.toExponential(3) + " SOL" : "Pending deposits"}
+              {uniformPriceSol > 0 ? uniformPriceSol.toExponential(3) + " " + quoteSym : "Pending deposits"}
             </p>
             {impliedFdvSol > 0 && (
               <p className="text-[11px] text-gray-400 dark:text-white/40 mt-0.5">
-                Implied FDV: {impliedFdvSol.toFixed(2)} SOL
+                Implied FDV: {fmtQ(impliedFdvSol)} {quoteSym}
               </p>
             )}
           </div>
@@ -478,14 +516,14 @@ export default function FairPoolPage() {
           </p>
           <p className="text-green-700/80 dark:text-green-300/80 leading-relaxed">
             {hasCreatorAllocation
-              ? "84% of supply (840M) splits pro-rata across depositors at one uniform price. 15% (150M) + 95% of raised SOL graduate to Raydium LP (locked). 1% (10M) goes to the creator. 5% fee on raised SOL."
-              : "Supply splits pro-rata across depositors at one uniform price. Liquidity + 95% of raised SOL graduate to Raydium LP (locked). 5% fee on raised SOL."}
+              ? `84% of supply (840M) splits pro-rata across depositors at one uniform price. 15% (150M) + 95% of raised ${quoteSym} graduate to Raydium LP (locked). 1% (10M) goes to the creator. 5% fee on raised ${quoteSym}.`
+              : `Supply splits pro-rata across depositors at one uniform price. Liquidity + 95% of raised ${quoteSym} graduate to Raydium LP (locked). 5% fee on raised ${quoteSym}.`}
           </p>
           {(minSol !== null || maxSol !== null) && (
             <p className="font-mono text-[11px] pt-0.5">
-              {minSol !== null ? "Min: " + minSol + " SOL" : ""}
+              {minSol !== null ? "Min: " + fmtQ(minSol) + " " + quoteSym : ""}
               {minSol !== null && maxSol !== null ? " · " : ""}
-              {maxSol !== null ? "Max: " + maxSol + " SOL / wallet" : ""}
+              {maxSol !== null ? "Max: " + fmtQ(maxSol) + " " + quoteSym + " / wallet" : ""}
             </p>
           )}
         </div>
@@ -518,7 +556,7 @@ export default function FairPoolPage() {
           <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] p-4 flex items-center justify-between gap-3">
             <div>
               <p className="text-xs text-gray-500 dark:text-white/40">Your deposit</p>
-              <p className="text-lg font-bold font-mono">{userSol.toFixed(4)} SOL</p>
+              <p className="text-lg font-bold font-mono">{fmtQ(userSol)} {quoteSym}</p>
             </div>
             <div className="text-right">
               <p className="text-xs text-gray-500 dark:text-white/40">
@@ -558,7 +596,7 @@ export default function FairPoolPage() {
         {state.phase === "depositing" && (
           <div className="bg-black/[0.03] dark:bg-white/[0.04] border border-black/10 dark:border-white/10 rounded-2xl p-4 space-y-4">
             <div className="space-y-2.5">
-              <h2 className="font-semibold text-sm">Deposit SOL</h2>
+              <h2 className="font-semibold text-sm">Deposit {quoteSym}</h2>
               <div className="flex gap-2">
                 <input
                   type="number"
@@ -580,14 +618,14 @@ export default function FairPoolPage() {
                 </button>
               </div>
               <div className="flex gap-1.5">
-                {["0.1", "0.5", "1", "5"].map((amt) => (
+                {depositPresets.map((amt) => (
                   <button
                     key={amt}
                     type="button"
                     onClick={() => setDepositSol(amt)}
                     className="text-xs font-mono px-2.5 py-1 rounded-lg bg-black/5 dark:bg-white/10 hover:bg-green-500/15 hover:text-green-600 dark:hover:text-green-400 transition cursor-pointer"
                   >
-                    {amt} SOL
+                    {amt} {quoteSym}
                   </button>
                 ))}
               </div>
@@ -596,7 +634,7 @@ export default function FairPoolPage() {
             {publicKey && userSol > 0 && (
               <div className="pt-3 border-t border-black/10 dark:border-white/10 space-y-2">
                 <h3 className="font-medium text-xs text-gray-500 dark:text-white/50">
-                  Withdraw SOL before window closes
+                  Withdraw {quoteSym} before window closes
                 </h3>
                 <div className="flex gap-2">
                   <input
@@ -631,7 +669,7 @@ export default function FairPoolPage() {
               <Zap size={14} className="text-yellow-500" /> Settle Launch Pool
             </h2>
             <p className="text-xs text-gray-500 dark:text-white/40">
-              After the deposit window ends, anyone can trigger settlement to route 95% of raised SOL to Raydium LP and 5% to the fee bucket.
+              {`After the deposit window ends, anyone can trigger settlement to route 95% of raised ${quoteSym} to Raydium LP and 5% to the fee bucket.`}
             </p>
             <button
               type="button"
@@ -650,7 +688,7 @@ export default function FairPoolPage() {
           <div className="bg-black/[0.03] dark:bg-white/[0.04] border border-black/10 dark:border-white/10 rounded-2xl p-4 space-y-2.5">
             <h2 className="font-semibold text-sm">Claim your tokens</h2>
             <p className="text-xs text-gray-500 dark:text-white/40">
-              Your share of the Fair pool is strictly proportional to your SOL deposit.
+              {`Your share of the Fair pool is strictly proportional to your ${quoteSym} deposit.`}
             </p>
             <button
               type="button"
