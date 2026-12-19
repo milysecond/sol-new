@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { getPuntMatches, type PuntMatch, type PuntOutcome } from "@/lib/punt-data";
-import { initDb } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -10,7 +9,6 @@ let lastGood: { updatedAt: number; matches: PuntMatch[] } | null = null;
 
 export async function GET() {
   try {
-    await initDb();
     const body = await getPuntMatches();
     lastGood = body;
     return NextResponse.json(body);

@@ -7,7 +7,7 @@ import {
   createCreditsCheckoutSession,
   creditsConfigured,
 } from "@/lib/credits";
-import { getCreditBalanceCents, initDb } from "@/lib/db";
+import { getCreditBalanceCents } from "@/lib/db";
 import { redactRpcError } from "@/lib/redact-error";
 
 export const runtime = "nodejs";
@@ -23,7 +23,6 @@ export async function GET(req: NextRequest) {
   if (configured && wallet) {
     try {
       new PublicKey(wallet);
-      await initDb();
       balanceCents = await getCreditBalanceCents(wallet);
     } catch {
       /* ignore */

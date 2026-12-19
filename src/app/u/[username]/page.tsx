@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { initDb, getCreatorByUsername } from "@/lib/db";
+import { getCreatorByUsername } from "@/lib/db";
 import { normalizeUsername, usernameError } from "@/lib/username";
 
 export const dynamic = "force-dynamic";
@@ -17,7 +17,6 @@ export default async function UsernamePage({
     redirect("/creator/edit");
   }
 
-  await initDb().catch(() => {});
   const profile = await getCreatorByUsername(username);
   if (!profile?.wallet) {
     redirect(`/creator/edit?u=${encodeURIComponent(username)}`);

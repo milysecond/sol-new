@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
-import { initDb, getImageRef } from "@/lib/db";
+import { getImageRef } from "@/lib/db";
 
 export async function GET(
   _req: Request,
@@ -14,7 +14,6 @@ export async function GET(
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
-  await initDb();
   const ref = await getImageRef(id);
   if (!ref) return NextResponse.json({ error: "Not found" }, { status: 404 });
 

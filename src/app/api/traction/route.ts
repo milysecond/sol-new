@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { initDb, getTractionReport } from "@/lib/db";
+import { getTractionReport } from "@/lib/db";
 import { redactRpcError } from "@/lib/redact-error";
 
 export const runtime = "nodejs";
@@ -8,7 +8,6 @@ export const dynamic = "force-dynamic";
 /** GET /api/traction?days=30 — daily UTC activity report */
 export async function GET(req: NextRequest) {
   try {
-    await initDb();
     const days = Number(req.nextUrl.searchParams.get("days") || "30");
     const report = await getTractionReport(days);
     return NextResponse.json(report, {

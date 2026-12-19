@@ -19,7 +19,6 @@ export async function GET(
 ) {
   try {
     const { mint } = await ctx.params;
-    await initDb();
     const tokenRow = await getTokenByMint(mint);
     if (!tokenRow) return NextResponse.json({ error: "Token not found" }, { status: 404 });
     const token = tokenRow as unknown as { wallet: string; metadata_uri: string | null };

@@ -19,7 +19,6 @@ function originFrom(req: NextRequest): string {
 /** List recent short links (admin). */
 export async function GET(req: NextRequest) {
   if (!auth(req)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  await initDb();
   const origin = originFrom(req);
   const links = await listShortLinks(200);
   return NextResponse.json({

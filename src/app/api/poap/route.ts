@@ -18,7 +18,6 @@ export const runtime = "nodejs";
 /** POST — create drop. GET — list drops for issuer=? */
 export async function GET(req: NextRequest) {
   try {
-    await initDb();
     const issuer = req.nextUrl.searchParams.get("issuer")?.trim() || "";
     if (!issuer) {
       return NextResponse.json({ error: "issuer required" }, { status: 400 });

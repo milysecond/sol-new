@@ -225,7 +225,6 @@ export async function POST(req: NextRequest) {
 /** Lookup a code (?code=) or list links for a wallet (?wallet=). */
 export async function GET(req: NextRequest) {
   try {
-    await initDb();
     const code = req.nextUrl.searchParams.get("code")?.trim();
     const wallet = req.nextUrl.searchParams.get("wallet")?.trim();
 

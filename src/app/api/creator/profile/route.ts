@@ -23,7 +23,6 @@ export async function GET(req: NextRequest) {
   const username = req.nextUrl.searchParams.get("username");
   const check = req.nextUrl.searchParams.get("check");
 
-  await initDb().catch(() => {});
 
   // Availability check: ?check=name
   if (check != null) {

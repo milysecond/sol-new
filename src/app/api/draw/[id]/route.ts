@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { initDb, getVrfDraw } from "@/lib/db";
+import { getVrfDraw } from "@/lib/db";
 import { redactRpcError } from "@/lib/redact-error";
 
 export async function GET(
@@ -7,7 +7,6 @@ export async function GET(
   ctx: { params: Promise<{ id: string }> },
 ) {
   try {
-    await initDb();
     const { id } = await ctx.params;
     if (!id || !/^[a-f0-9]{16,32}$/i.test(id)) {
       return NextResponse.json({ error: "Invalid draw id" }, { status: 400 });

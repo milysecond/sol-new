@@ -240,7 +240,6 @@ export async function POST(req: NextRequest) {
 /** List draws for a wallet (user history). */
 export async function GET(req: NextRequest) {
   try {
-    await initDb();
     const wallet = req.nextUrl.searchParams.get("wallet")?.trim();
     if (!wallet || wallet.length < 32 || wallet.length > 64) {
       return NextResponse.json({ error: "Invalid wallet" }, { status: 400 });

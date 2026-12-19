@@ -91,7 +91,6 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Invalid pk" }, { status: 400 });
   }
   try {
-    await initDb();
     const found: Record<string, boolean> = {};
     for (const pk of pks) found[pk] = !!(await getWalletByPublicKey(pk));
     return NextResponse.json({ found }, { headers: { "Cache-Control": "no-store" } });

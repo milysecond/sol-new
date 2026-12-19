@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { initDb, getProposals, getVotes } from "@/lib/db";
+import { getProposals, getVotes } from "@/lib/db";
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ mint: string }> }) {
-  await initDb().catch(() => {});
   const { mint } = await params;
   const proposals = await getProposals(mint);
 

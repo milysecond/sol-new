@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { initDb, validatePromoCode } from "@/lib/db";
+import { validatePromoCode } from "@/lib/db";
 import { enforceRateLimits, ipRule } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
@@ -13,7 +13,6 @@ export async function GET(req: NextRequest) {
   if (limited) return limited;
   const code = req.nextUrl.searchParams.get("code");
   if (!code || code.length > 64) return NextResponse.json({ valid: false });
-  await initDb();
   const result = await validatePromoCode(code);
   return NextResponse.json(result);
 }

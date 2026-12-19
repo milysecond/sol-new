@@ -181,7 +181,6 @@ async function mintPoapCnft(
 
 export async function GET(req: NextRequest, ctx: Ctx) {
   try {
-    await initDb();
     const { code: raw } = await ctx.params;
     const code = (raw || "").trim().toLowerCase();
     if (!/^[a-z0-9]{4,16}$/.test(code)) {
