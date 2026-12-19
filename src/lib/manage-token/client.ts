@@ -4,7 +4,7 @@
  * confirm flow for server-built (dev-sponsored) txs.
  */
 import { Connection, Transaction, type Keypair } from "@solana/web3.js";
-import { broadcastSignedTx } from "@/lib/broadcast-tx";
+import { broadcastSignedTx, cosignAndBroadcastTx } from "@/lib/broadcast-tx";
 import { verifyManageTx, type ManageExpect } from "@/lib/verify-tx";
 
 export const IMAGE_MAX_BYTES = 96 * 1024;
@@ -48,6 +48,7 @@ export type BuiltTx = {
   ok?: boolean;
   error?: string;
   transaction?: string;
+  cosignToken?: string;
   signature?: string;
   metadataUri?: string;
   blockhash?: string;
@@ -82,8 +83,13 @@ export async function signSendConfirm(
     signed = await signTransactionWithInjected(tx);
   }
   opts.onStage?.("sending");
-  const raw = signed.serialize({ requireAllSignatures: true, verifySignatures: false });
-  const signature = await broadcastSignedTx(raw, { rpc: opts.rpc, rotateMainnetRpc: opts.rotateMainnetRpc, skipPreflight: false });
+  const signature =
+    !opts.passkey && built.cosignToken
+      ? await cosignAndBroadcastTx(signed, built.cosignToken)
+      : await broadcastSignedTx(
+          signed.serialize({ requireAllSignatures: true, verifySignatures: false }),
+          { rpc: opts.rpc, rotateMainnetRpc: opts.rotateMainnetRpc, skipPreflight: false },
+        );
   opts.onStage?.("confirming");
   const connection = new Connection(opts.rpc, "confirmed");
   if (built.blockhash && built.lastValidBlockHeight != null) {

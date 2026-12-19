@@ -54,10 +54,12 @@ export type BuildPoolArgs = {
   quoteRaw: bigint;
   feeBps: FeeTierBps;
   lockLiquidity: boolean;
+  skipPartialSign?: boolean;
 };
 
 export type BuildPoolResult = {
   transaction: Transaction;
+  positionNftKeypair: Keypair;
   pool: string;
   position: string;
   positionNft: string;
@@ -199,12 +201,15 @@ export async function buildDammV2PoolTx(args: BuildPoolArgs): Promise<BuildPoolR
   const quoteSol = quote === "SOL" ? quoteRaw : BigInt(0);
   const rentAndFees = spent > quoteSol ? spent - quoteSol : BigInt(0);
 
-  tx.partialSign(assembled.positionNftKeypair);
+  if (!args.skipPartialSign) {
+    tx.partialSign(assembled.positionNftKeypair);
+  }
   const withBudget = tx;
   const { pool, position, positionNft, initSqrtPrice, liquidityDelta, price } = assembled;
 
   return {
     transaction: withBudget,
+    positionNftKeypair: assembled.positionNftKeypair,
     pool,
     position,
     positionNft,

@@ -13,6 +13,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { Connection, Keypair, PublicKey, Transaction, VersionedTransaction } from "@solana/web3.js";
 import { MINT_SIZE } from "@solana/spl-token";
 import bs58 from "bs58";
+import nacl from "tweetnacl";
+import { sealCosignToken } from "@/lib/cosign-token";
 import { mainnetRpcUrl } from "@/lib/rpc-server";
 import { clientIpFrom } from "@/lib/rate-limit";
 import { notifyEvent } from "@/lib/notify";
@@ -160,8 +162,21 @@ export async function POST(req: NextRequest) {
     const spend = typeof post === "number" ? devBalance - post : Number.POSITIVE_INFINITY;
     if (!(spend <= MAX_DEV_SPEND_LAMPORTS)) throw new UserFacing("Could not prepare this token. Try again.");
 
-    tx.partialSign(dev, mint);
-    const signature = bs58.encode(tx.signatures[0]!.signature!);
+    const signFirst = Boolean(body.signFirst || body.walletKind === "external");
+    let signature: string;
+    let cosignToken: string | undefined;
+    if (signFirst) {
+      signature = bs58.encode(nacl.sign.detached(tx.serializeMessage(), dev.secretKey));
+      cosignToken = await sealCosignToken({
+        tx,
+        userPubkey: owner.toBase58(),
+        sponsorPubkey: dev.publicKey.toBase58(),
+        ephemeralKeypairs: [mint],
+      });
+    } else {
+      tx.partialSign(dev, mint);
+      signature = bs58.encode(tx.signatures[0]!.signature!);
+    }
     await attachMintTx(reservation, mint.publicKey.toBase58(), signature);
 
     void notifyEvent(
@@ -183,6 +198,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       ok: true,
       transaction: tx.serialize({ requireAllSignatures: false, verifySignatures: false }).toString("base64"),
+      ...(cosignToken ? { cosignToken } : {}),
       mint: mint.publicKey.toBase58(),
       signature,
       metadataUri,

@@ -16,6 +16,7 @@ import { notifyEvent } from "@/lib/notify";
 import { UserFacing, buildDammV2PoolTx, readMint } from "@/lib/pool/build";
 import { isMintAddress, jupiterBuyUrl, meteoraPoolUrl, validatePoolInput } from "@/lib/pool/damm";
 import { redactRpcError } from "@/lib/redact-error";
+import { sealCosignToken } from "@/lib/cosign-token";
 
 export const dynamic = "force-dynamic";
 
@@ -60,6 +61,7 @@ export async function POST(req: NextRequest) {
   if (!v.ok) return fail(v.error);
 
   try {
+    const signFirst = Boolean(body.signFirst || body.walletKind === "external");
     const r = await buildDammV2PoolTx({
       conn,
       owner,
@@ -69,7 +71,15 @@ export async function POST(req: NextRequest) {
       quoteRaw: v.quoteRaw,
       feeBps: v.value.feeBps,
       lockLiquidity: v.value.lockLiquidity,
+      skipPartialSign: signFirst,
     });
+    const cosignToken = signFirst
+      ? await sealCosignToken({
+          tx: r.transaction,
+          userPubkey: owner.toBase58(),
+          ephemeralKeypairs: [r.positionNftKeypair],
+        })
+      : undefined;
 
     void notifyEvent(
       {
@@ -93,6 +103,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       ok: true,
       transaction: r.transaction.serialize({ requireAllSignatures: false, verifySignatures: false }).toString("base64"),
+      ...(cosignToken ? { cosignToken } : {}),
       pool: r.pool,
       position: r.position,
       positionNft: r.positionNft,

@@ -89,3 +89,27 @@ export async function broadcastSignedTx(
   }
   throw lastErr || new Error("Failed to broadcast transaction");
 }
+
+/**
+ * Send a user-signed transaction + sealed co-sign token to POST /api/tx/cosign,
+ * which verifies message integrity and the user's signature, adds authorized
+ * server signatures (sponsor / ephemeral mint), and broadcasts with preflight.
+ */
+export async function cosignAndBroadcastTx(
+  tx: Transaction | VersionedTransaction | Uint8Array,
+  cosignToken: string,
+): Promise<string> {
+  const b64 = b64FromTx(tx);
+  const res = await fetch("/api/tx/cosign", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ transaction: b64, cosignToken }),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    signature?: string;
+    error?: string;
+  };
+  if (res.ok && data.signature) return data.signature;
+  throw new Error(data.error || "Failed to co-sign and broadcast transaction");
+}
