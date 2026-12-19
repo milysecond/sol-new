@@ -842,3 +842,128 @@ export function filterNav(items: NavItem[], q: string): NavItem[] {
       i.category.includes(s),
   );
 }
+
+/* ------------------------------------------------------------------ */
+/* X-style sidebar: a short, sorted primary list + everything else in  */
+/* "More", so no tool is lost.                                         */
+/* ------------------------------------------------------------------ */
+
+export type SidebarEntry = {
+  href: string;
+  label: string;
+  icon: LucideIcon;
+};
+
+/** Top-level sidebar items, ordered by core journey / revenue priority. */
+export const SIDEBAR_PRIMARY: { href: string; label: string }[] = [
+  { href: "/home", label: "Home" },
+  { href: "/trade", label: "Trade" },
+  { href: "/swap", label: "Swap" },
+  { href: "/card", label: "Card" },
+  { href: "/token", label: "Launch" },
+  { href: "/wallet", label: "Wallet" },
+  { href: "/portfolio", label: "Portfolio" },
+  { href: "/pay", label: "Pay" },
+];
+
+const byHref = () => new Map(NAV_ITEMS.map((i) => [i.href, i]));
+
+export function sidebarPrimaryItems(): SidebarEntry[] {
+  const map = byHref();
+  return SIDEBAR_PRIMARY.flatMap(({ href, label }) => {
+    const it = map.get(href);
+    return it ? [{ href, label, icon: it.icon }] : [];
+  });
+}
+
+/** Grouped order for the "More" menu (remaining tools). */
+const MORE_GROUPS: { title: string; hrefs: string[] }[] = [
+  {
+    title: "Wallet",
+    hrefs: ["/get", "/wallet/find", "/multisig", "/scan", "/message"],
+  },
+  {
+    title: "Launch & tokens",
+    hrefs: [
+      "/launch",
+      "/curve",
+      "/create",
+      "/manage",
+      "/claim-fees",
+      "/float",
+      "/pool",
+      "/stocks",
+    ],
+  },
+  {
+    title: "NFTs",
+    hrefs: ["/nft", "/nfts", "/gallery"],
+  },
+  {
+    title: "Payments",
+    hrefs: ["/pos", "/split", "/ring", "/receipt", "/sub"],
+  },
+  {
+    title: "Earn",
+    hrefs: ["/earn", "/stake", "/lst", "/loan"],
+  },
+  {
+    title: "Play & social",
+    hrefs: ["/gift", "/punt", "/draw", "/poap", "/strangers", "/pods"],
+  },
+  {
+    title: "Tools",
+    hrefs: [
+      "/link",
+      "/id",
+      "/explorer",
+      "/address",
+      "/rent",
+      "/burn",
+      "/lists",
+      "/dir",
+    ],
+  },
+  {
+    title: "Discover",
+    hrefs: [
+      "/starter",
+      "/onboard",
+      "/news",
+      "/whats-new",
+      "/changelog",
+      "/features",
+      "/docs",
+      "/traction",
+      "/compare",
+      "/quantum",
+      "/amm-demo",
+      "/clip",
+    ],
+  },
+  { title: "Legal", hrefs: ["/privacy", "/terms"] },
+];
+
+/**
+ * Every catalog item not in the primary list, grouped. Items missing from
+ * MORE_GROUPS land in an "Other" group, so newly added tools are never lost.
+ */
+export function sidebarMoreGroups(): { title: string; items: SidebarEntry[] }[] {
+  const primary = new Set(SIDEBAR_PRIMARY.map((p) => p.href));
+  const map = byHref();
+  const seen = new Set<string>();
+  const groups = MORE_GROUPS.map((g) => ({
+    title: g.title,
+    items: g.hrefs.flatMap((href) => {
+      const it = map.get(href);
+      if (!it || primary.has(href) || seen.has(href)) return [];
+      seen.add(href);
+      return [{ href, label: it.label, icon: it.icon }];
+    }),
+  }));
+  const other = NAV_ITEMS.filter(
+    (i) => !primary.has(i.href) && !seen.has(i.href),
+  ).map((i) => ({ href: i.href, label: i.label, icon: i.icon }));
+  if (other.length) groups.push({ title: "Other", items: other });
+  return groups.filter((g) => g.items.length > 0);
+}
