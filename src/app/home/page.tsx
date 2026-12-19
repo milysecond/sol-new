@@ -3,7 +3,6 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { useWallet } from "@/lib/wallet-context";
-import { Spinner } from "@/components/spinner";
 import { Navbar } from "@/components/navbar";
 import { HomeIconGrid } from "@/components/home-icon-grid";
 import { FaucetFooter } from "@/components/faucet-footer";
@@ -76,13 +75,8 @@ export default function HomePage() {
     );
   }
 
-  if (!ready) {
-    return (
-      <div className="min-h-dvh bg-[#08070d] text-white flex items-center justify-center">
-        <Spinner size={28} />
-      </div>
-    );
-  }
+  // Before hydration (and for logged-out visitors) render the marketing page directly
+  // so first paint is the hero, not a blank spinner.
 
   return <MarketingSplash connect={connect} loading={loading} publicKey={publicKey} />;
 }

@@ -1,14 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Bell, BellOff, X } from "lucide-react";
+import { Bell, X } from "lucide-react";
 import { usePathname } from "next/navigation";
-import { getPushPermission, subscribePush, unsubscribePush, touchPushSubscription, type PushPermission } from "@/lib/push-client";
+import { getPushPermission, subscribePush, touchPushSubscription } from "@/lib/push-client";
 
 const DISMISS_KEY = "sol.new.push-dismissed";
 
 export function PushPrompt({ wallet }: { wallet?: string }) {
-  const [permission, setPermission] = useState<PushPermission>("default");
   const [show, setShow] = useState(false);
   const [loading, setLoading] = useState(false);
   const pathname = usePathname();
@@ -17,7 +16,6 @@ export function PushPrompt({ wallet }: { wallet?: string }) {
 
   useEffect(() => {
     const p = getPushPermission();
-    setPermission(p);
     if (p === "granted") {
       // Heartbeat — tells the re-engagement cron we were active today
       touchPushSubscription();
@@ -39,37 +37,15 @@ export function PushPrompt({ wallet }: { wallet?: string }) {
     setLoading(true);
     const ok = await subscribePush(wallet);
     setLoading(false);
-    setPermission(getPushPermission());
     if (ok) setShow(false);
   };
 
-  const disable = async () => {
-    setLoading(true);
-    await unsubscribePush();
-    setLoading(false);
-    setPermission("default");
-  };
 
-  // Inline settings toggle (used in settings/wallet page)
-  if (!show && permission !== "unsupported") {
-    return (
-      <button
-        type="button"
-        onClick={permission === "granted" ? disable : enable}
-        disabled={loading || permission === "denied"}
-        className="flex items-center gap-2 text-sm text-gray-400 hover:text-white transition disabled:opacity-40 cursor-pointer"
-        title={permission === "denied" ? "Blocked in browser settings" : undefined}
-      >
-        {permission === "granted" ? (
-          <><BellOff className="w-4 h-4" /> Notifications on</>
-        ) : (
-          <><Bell className="w-4 h-4" /> Enable notifications</>
-        )}
-      </button>
-    );
-  }
-
+  // Never render an inline toggle here: this component is mounted globally at the
+  // end of <body>, so an inline button would show as a stray strip below the footer.
+  // Notification controls live in the navbar account menu.
   if (!show || hiddenHere) return null;
+
 
   return (
     <div className="fixed left-3 right-3 bottom-24 sm:left-auto sm:right-6 sm:bottom-6 sm:max-w-sm z-[80]">

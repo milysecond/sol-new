@@ -273,17 +273,17 @@ export default function OnboardPage() {
             <button
               type="button"
               onClick={() => setStep(1)}
-              className={`${btnSecondary} w-full min-h-[48px]`}
+              className={`${btnSecondary} w-full min-h-[48px] dark:bg-white/[0.1] dark:border-white/30 dark:text-white`}
             >
               Set up my wallet <ArrowRight className="w-4 h-4" />
             </button>
             <div className="space-y-2">
-              <p className="text-[11px] text-gray-400">Already set up?</p>
+              <p className="text-[11px] text-gray-500 dark:text-white/70">Already set up?</p>
               <div className="grid grid-cols-2 gap-2">
-                <button type="button" onClick={skipToApp} className={`${btnUtility} w-full`}>
+                <button type="button" onClick={skipToApp} className={`${btnUtility} w-full dark:bg-white/[0.1] dark:border-white/30 dark:text-white`}>
                   Open wallet
                 </button>
-                <Link href="/wallet/find" className={`${btnUtility} w-full`}>
+                <Link href="/wallet/find" className={`${btnUtility} w-full dark:bg-white/[0.1] dark:border-white/30 dark:text-white`}>
                   Find my wallet
                 </Link>
               </div>

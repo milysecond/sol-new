@@ -15,6 +15,7 @@ import {
   Check,
   ArrowRight,
   Settings,
+  ArrowLeft,
 } from "lucide-react";
 import { useWallet } from "@/lib/wallet-context";
 import { Navbar } from "@/components/navbar";
@@ -26,6 +27,7 @@ import { formatSol, useHideBalances } from "@/lib/privacy";
 import { SolBalance } from "@/components/sol-balance";
 import { addressPath, EXPLORER_LABEL } from "@/lib/explorer";
 import { copyAddress as writeAddress } from "@/lib/copy-text";
+import { btnUtility } from "@/lib/ui-buttons";
 
 const tabs = [
   { id: "get", label: "Get", icon: Download, path: "/wallet/get" },
@@ -72,8 +74,15 @@ export function WalletShell({ children }: { children: React.ReactNode }) {
       <Navbar />
       <main className="flex-1 w-full min-w-0 pb-4 sm:pb-8">
         {pathname === "/wallet/get" && (
-          <div className="mx-auto w-full max-w-2xl px-3 sm:px-6 pt-3 sm:pt-6">
-            <CreateCta variant="app" fullWidth />
+          <div className="mx-auto w-full max-w-2xl px-3 sm:px-6 pt-3 sm:pt-6 flex flex-col gap-3">
+            {/* /wallet/get is treated as a home route (no header Back), so offer an explicit Back link to /home here. */}
+            <div className="flex items-center">
+              <Link href="/home" aria-label="Back to home" className={`${btnUtility} text-sm`}>
+                <ArrowLeft size={16} strokeWidth={2.25} aria-hidden />
+                Back
+              </Link>
+            </div>
+            {publicKey && <CreateCta variant="app" fullWidth />}
           </div>
         )}
         <ConnectGate action="view your wallet">
