@@ -168,20 +168,28 @@ export default function FairLaunchPage() {
       setStage("launching");
       setStepLabel("Deploying Fair pool (sol.new pays all fees)…");
 
-      const res = await fetch("/api/fair/launch", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: name.trim(),
-          symbol: symbol.trim().toUpperCase(),
-          uri: meta.uri,
-          creatorWallet: activePubkey,
-          minDepositSol: minVal,
-          maxDepositSol: maxVal,
-          network,
-          vanityCategory: vanityCategory || undefined,
-        }),
-      });
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 120_000);
+      let res: Response;
+      try {
+        res = await fetch("/api/fair/launch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            name: name.trim(),
+            symbol: symbol.trim().toUpperCase(),
+            uri: meta.uri,
+            creatorWallet: activePubkey,
+            minDepositSol: minVal,
+            maxDepositSol: maxVal,
+            network,
+            vanityCategory: vanityCategory || undefined,
+          }),
+        });
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
 
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;

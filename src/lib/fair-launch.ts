@@ -36,6 +36,7 @@ export const FAIR_WINDOW_SECS = FAIR_WINDOW_MINUTES * 60; // 4,140 seconds
 export const FAIR_CLAIM_DELAY_SECS = 60;
 export const FAIR_CLAIM_WINDOW_SECS = 30 * 86_400; // 30 days
 export const FAIR_CREATOR_CLAIM_WINDOW_SECS = 365 * 86_400; // 365 days
+export const FAIR_PRIORITY_FEE_MICROLAMPORTS = 100_000;
 
 export const WSOL_MINT_ADDRESS = "So11111111111111111111111111111111111111112";
 export const FAIR_PROGRAM_ID = "GNS1S5J5AspKXgpjz6SvKL66kPaKWAhaGRhCqPRxii2B";
@@ -111,7 +112,8 @@ export async function buildFairLaunchTransactions(
     findLaunchPoolBucketV2Pda,
   } = await import("@metaplex-foundation/genesis");
   const { generateSigner, publicKey } = await import("@metaplex-foundation/umi");
-  const { PublicKey: Web3PublicKey } = await import("@solana/web3.js");
+  const { ComputeBudgetProgram, PublicKey: Web3PublicKey } = await import("@solana/web3.js");
+  const { fromWeb3JsInstruction } = await import("@metaplex-foundation/umi-web3js-adapters");
   const { getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID } =
     await import("@solana/spl-token");
 
@@ -148,6 +150,14 @@ export async function buildFairLaunchTransactions(
   const claimEndTs = claimStartTs + FAIR_CLAIM_WINDOW_SECS;
   const creatorClaimEndTs = depositStartTs + FAIR_CREATOR_CLAIM_WINDOW_SECS;
 
+  const priorityFeeIx = {
+    instruction: fromWeb3JsInstruction(
+      ComputeBudgetProgram.setComputeUnitPrice({ microLamports: FAIR_PRIORITY_FEE_MICROLAMPORTS }),
+    ),
+    signers: [],
+    bytesCreatedOnChain: 0,
+  };
+
   // Tx 1: Initialize launch account + SPL mint + Metaplex metadata
   const tx1Init = initializeV2(umi, {
     baseMint,
@@ -157,7 +167,7 @@ export async function buildFairLaunchTransactions(
     name: params.name.trim(),
     symbol: params.symbol.trim().toUpperCase(),
     uri: params.uri,
-  });
+  }).prepend(priorityFeeIx);
 
   // Tx 2: Fee Bucket (idx 0, 0 tokens, 5% raised SOL) + Creator 1% Bucket (idx 3, 10M tokens) + Raydium LP Bucket (idx 1, 150M tokens)
   const wsolWeb3 = new Web3PublicKey(WSOL_MINT_ADDRESS);
@@ -217,7 +227,7 @@ export async function buildFairLaunchTransactions(
     deferPoolCreationCost: true,
   });
 
-  const tx2Buckets = ixUnlockedFee.add(ixUnlockedCreator).add(ixRaydium);
+  const tx2Buckets = ixUnlockedFee.add(ixUnlockedCreator).add(ixRaydium).prepend(priorityFeeIx);
 
   // Tx 3: Launch Pool Bucket (idx 2, 840M tokens = 84%) + optional min/max extensions + 95/5 behaviors + finalize
   let tx3PoolAndFinalize = addLaunchPoolBucketV2Base(umi, {
@@ -290,7 +300,8 @@ export async function buildFairLaunchTransactions(
         genesisAccount,
         baseMint: baseMint.publicKey,
       }),
-    );
+    )
+    .prepend(priorityFeeIx);
 
   // Tx 4 (optional auto-delivery): Claim 1% creator allocation (10M tokens) directly to creator wallet
   const tx4ClaimCreator = claimUnlockedV2(umi, {
@@ -298,7 +309,7 @@ export async function buildFairLaunchTransactions(
     bucket: unlockedCreatorBucket,
     baseMint: baseMint.publicKey,
     recipient: creatorRecipient,
-  });
+  }).prepend(priorityFeeIx);
 
   return {
     baseMint,
