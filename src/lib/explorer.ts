@@ -86,4 +86,4 @@ export function classifyExplorerQuery(raw: string): {
 }
 
 /** Human label for buttons */
-export const EXPLORER_LABEL = "View on sol.new";
+export const EXPLORER_LABEL = "View address";

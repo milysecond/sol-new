@@ -13,7 +13,7 @@ import {
   ShieldCheck,
   Copy,
   Check,
-  ExternalLink,
+  ArrowRight,
   Settings,
 } from "lucide-react";
 import { useWallet } from "@/lib/wallet-context";
@@ -134,7 +134,7 @@ export function WalletShell({ children }: { children: React.ReactNode }) {
                     title={EXPLORER_LABEL}
                     aria-label={EXPLORER_LABEL}
                   >
-                    <ExternalLink className="w-4 h-4 text-gray-500 dark:text-white/50" />
+                    <ArrowRight className="w-4 h-4 text-gray-500 dark:text-white/50" />
                   </Link>
                 )}
               </div>
