@@ -1,6 +1,6 @@
 import { ImageResponse } from "next/og";
 import { featureOgImage, ogSize, ogContentType, fetchLogo } from "@/lib/og";
-import { initDb, getShortLink } from "@/lib/db";
+import { getShortLink } from "@/lib/db";
 import {
   describeShortLinkDestination,
   normalizeCode,
@@ -56,7 +56,6 @@ export default async function Image({ params }: { params: Promise<{ code: string
   }
 
   try {
-    await initDb();
     const link = await getShortLink(code);
     if (!link) {
       return featureOgImage({

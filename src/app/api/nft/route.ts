@@ -63,7 +63,6 @@ export async function POST(req: NextRequest) {
 
 export async function GET(req: NextRequest) {
   try {
-    await initDb();
     const wallet = req.nextUrl.searchParams.get("wallet");
     if (!wallet) return NextResponse.json({ error: "Missing wallet" }, { status: 400 });
     const result = await getWalletNfts(wallet);

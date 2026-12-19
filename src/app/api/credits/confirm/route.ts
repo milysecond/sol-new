@@ -86,7 +86,6 @@ export async function GET(req: NextRequest) {
   }
   try {
     new PublicKey(wallet);
-    await initDb();
     const balanceCents = await getCreditBalanceCents(wallet);
     return NextResponse.json({ balanceCents, balanceCredits: balanceCents });
   } catch {

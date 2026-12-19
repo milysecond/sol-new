@@ -10,7 +10,6 @@ function auth(req: NextRequest) {
 
 export async function GET(req: NextRequest) {
   if (!auth(req)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  await initDb();
   const codes = await db.execute(
     `SELECT c.code, c.uses_remaining, c.uses_total, c.description, c.created_at, c.expires_at,
             COUNT(r.id) as redemptions

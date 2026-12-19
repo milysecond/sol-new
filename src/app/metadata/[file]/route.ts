@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { initDb, getMetadata } from "@/lib/db";
+import { getMetadata } from "@/lib/db";
 
 export async function GET(
   _req: Request,
@@ -11,7 +11,6 @@ export async function GET(
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
-  await initDb();
   const json = await getMetadata(id);
   if (!json) return NextResponse.json({ error: "Not found" }, { status: 404 });
 

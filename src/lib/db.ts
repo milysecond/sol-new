@@ -38,15 +38,36 @@ function getDb(): Client {
   });
   return _db;
 }
+function isMissingSchemaError(e: unknown): boolean {
+  const msg = e instanceof Error ? e.message : String(e);
+  return /no such table|no such column/i.test(msg);
+}
+
 export const db = new Proxy({} as Client, {
   get(_target, prop) {
     const c = getDb() as unknown as Record<string | symbol, unknown>;
     const v = c[prop];
     // @libsql/client methods read private fields off `this`; the proxy isn't a
     // real client instance, so unbound methods throw. Bind them to the client.
-    return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(c) : v;
+    if (typeof v !== "function") return v;
+    const bound = (v as (...a: unknown[]) => unknown).bind(c);
+    if (prop !== "execute" && prop !== "batch") return bound;
+    // Read routes skip initDb() so cold isolates don't pay for ~100 schema
+    // statements. If a table/column is missing (brand-new or not-yet-migrated
+    // DB), run schema setup once and retry the statement.
+    return async (...args: unknown[]) => {
+      try {
+        return await bound(...args);
+      } catch (e) {
+        if (schemaInitializing || !isMissingSchemaError(e)) throw e;
+        await initDb();
+        return await bound(...args);
+      }
+    };
   },
 });
+
+let schemaInitializing = false;
 
 let initDbReady: Promise<void> | null = null;
 
@@ -65,6 +86,15 @@ export function initDb(): Promise<void> {
 }
 
 async function initDbSchema() {
+  schemaInitializing = true;
+  try {
+    await initDbSchemaStatements();
+  } finally {
+    schemaInitializing = false;
+  }
+}
+
+async function initDbSchemaStatements() {
   await db.batch([
     `CREATE TABLE IF NOT EXISTS ground_keys (
       id INTEGER PRIMARY KEY AUTOINCREMENT,

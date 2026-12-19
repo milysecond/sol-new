@@ -103,7 +103,6 @@ export async function POST(req: NextRequest) {
 // Look up gift status by the gift wallet's public key.
 export async function GET(req: NextRequest) {
   try {
-    await initDb();
     const pk = req.nextUrl.searchParams.get("pk");
     if (!isPubkeyish(pk)) {
       return NextResponse.json({ error: "Invalid pk" }, { status: 400 });

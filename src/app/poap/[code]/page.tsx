@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { initDb, db } from "@/lib/db";
+import { db } from "@/lib/db";
 import PoapClaimClient from "./poap-claim-client";
 
 export const dynamic = "force-dynamic";
@@ -10,7 +10,6 @@ async function dropExists(code: string): Promise<{ ok: boolean; title?: string }
   const c = (code || "").trim().toLowerCase();
   if (!c || c.length > 64) return { ok: false };
   try {
-    await initDb();
     const r = await db.execute({
       sql: "SELECT title FROM poap_drops WHERE lower(code) = ? LIMIT 1",
       args: [c],

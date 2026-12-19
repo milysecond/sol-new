@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { initDb, getRecentTokens, countTokens } from "@/lib/db";
+import { getRecentTokens, countTokens } from "@/lib/db";
 import { redactRpcError } from "@/lib/redact-error";
 
 const DEFAULT_LIMIT = 20;
@@ -15,7 +15,6 @@ export async function GET(req: NextRequest) {
     const networkParam = searchParams.get("network");
     const network = networkParam === "mainnet" || networkParam === "devnet" ? networkParam : null;
 
-    await initDb();
     const [tokens, total] = await Promise.all([
       getRecentTokens(limit, offset, network),
       countTokens(network),
