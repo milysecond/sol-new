@@ -1,4 +1,4 @@
-/** Bundle and run the Fair launch builder tests (src/lib/fair-launch.test.ts). Offline. */
+/** Bundle and run the Fair launch & Solana v1 tx builder tests (src/lib/fair-launch.test.ts). Offline. */
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -22,6 +22,7 @@ const build = spawnSync(
     "--external:@solana/web3.js",
     "--external:@solana/spl-token",
     "--external:tweetnacl",
+    "--external:bs58",
     "--banner:js=import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);",
   ],
   { stdio: "inherit", cwd: root },

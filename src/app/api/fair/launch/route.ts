@@ -11,105 +11,14 @@ import {
   VanityUnavailableError,
 } from "@/lib/create-token/vanity";
 import { buildFairLaunchTransactions } from "@/lib/fair-launch";
+import { sendAndConfirmV1Transaction } from "@/lib/solana-v1-tx";
 
 export const runtime = "nodejs";
 
 /** Minimum dev-wallet balance required to sponsor a Fair launch (~0.025–0.03 SOL rent). */
 const FAIR_DEV_MIN_LAMPORTS = 35_000_000;
 
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/**
- * Send & confirm a Umi TransactionBuilder over pure HTTP JSON-RPC.
- * Avoids Umi/web3.js WebSocket signatureSubscribe, which stalls inside
- * Cloudflare Workers and causes false "block height exceeded" timeouts even
- * after a transaction has already landed.
- */
-async function sendAndConfirmHttp(
-  umi: Awaited<ReturnType<typeof import("@/lib/umi-passkey")["createUmiWithKeypair"]>>,
-  connection: Connection,
-  builder: import("@metaplex-foundation/umi").TransactionBuilder,
-  opts?: { maxAttempts?: number; label?: string },
-): Promise<string> {
-  const maxAttempts = opts?.maxAttempts ?? 3;
-  const label = opts?.label ?? "Transaction";
-  let lastErr: Error = new Error(`${label} failed to confirm`);
-
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const bh = await connection.getLatestBlockhash("confirmed");
-    const signedTx = await builder
-      .setBlockhash({ blockhash: bh.blockhash, lastValidBlockHeight: bh.lastValidBlockHeight })
-      .buildAndSign(umi);
-    const raw = umi.transactions.serialize(signedTx);
-
-    const sig = await connection.sendRawTransaction(raw, {
-      skipPreflight: false,
-      maxRetries: 0,
-      preflightCommitment: "confirmed",
-    });
-
-    const deadlineMs = Date.now() + 35_000;
-    let poll = 0;
-
-    while (Date.now() < deadlineMs) {
-      await sleep(750);
-      poll++;
-
-      try {
-        const stRes = await connection.getSignatureStatuses([sig], {
-          searchTransactionHistory: false,
-        });
-        const st = stRes.value[0];
-        if (st) {
-          if (st.err) {
-            throw new Error(`${label} failed on-chain: ${JSON.stringify(st.err)}`);
-          }
-          if (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized") {
-            return sig;
-          }
-        }
-      } catch (e) {
-        if (e instanceof Error && e.message.includes("failed on-chain")) throw e;
-      }
-
-      // Rebroadcast every ~2.25s while waiting
-      if (poll % 3 === 0) {
-        await connection
-          .sendRawTransaction(raw, { skipPreflight: true, maxRetries: 0 })
-          .catch(() => {});
-      }
-
-      // Check block height expiry every ~4.5s
-      if (poll % 6 === 0) {
-        const currentHeight = await connection.getBlockHeight("confirmed").catch(() => 0);
-        if (currentHeight > bh.lastValidBlockHeight) {
-          break;
-        }
-      }
-    }
-
-    // Final history check before retrying so we never double-send a landed tx
-    const finalCheck = await connection
-      .getSignatureStatuses([sig], { searchTransactionHistory: true })
-      .catch(() => null);
-    const finalSt = finalCheck?.value?.[0];
-    if (finalSt) {
-      if (finalSt.err) {
-        throw new Error(`${label} failed on-chain: ${JSON.stringify(finalSt.err)}`);
-      }
-      if (finalSt.confirmationStatus === "confirmed" || finalSt.confirmationStatus === "finalized") {
-        return sig;
-      }
-    }
-
-    lastErr = new Error(`${label} expired before confirmation (attempt ${attempt}/${maxAttempts})`);
-  }
-
-  throw lastErr;
-}
-
-/** Pull program logs out of web3.js SendTransactionError / Simulation errors (redacted). */
+/** Pull program logs out of RPC / Simulation errors (redacted). */
 async function extractSimulationLogs(e: unknown, connection: Connection): Promise<string[] | null> {
   try {
     const anyErr = e as { logs?: unknown; getLogs?: (c?: unknown) => Promise<string[]> };
@@ -210,8 +119,14 @@ export async function POST(req: NextRequest) {
     return fail("Launch rate limiter unavailable. Try again shortly.", 503);
   }
 
-  const devWallet = loadDevWallet();
   const rpcUrl = rpcUrlFor(network);
+  let devWallet: Keypair;
+  try {
+    devWallet = loadDevWallet();
+  } catch (e) {
+    return fail(redactRpcError(e, "Sponsor wallet unavailable."), 503);
+  }
+
   const connection = new Connection(rpcUrl, "confirmed");
 
   // Check dev wallet balance before reserving vanity keys or building txs
@@ -231,7 +146,7 @@ export async function POST(req: NextRequest) {
 
   const reservationId = `fair-${crypto.randomUUID()}`;
   let vanityKeypair: Keypair | null = null;
-  let tx1Landed = false;
+  let setupLanded = false;
 
   try {
     if (vanityCategory) {
@@ -250,12 +165,13 @@ export async function POST(req: NextRequest) {
       ? createSignerFromKeypair(umi, fromWeb3JsKeypair(vanityKeypair))
       : undefined;
 
+    const feePayer = devWallet.publicKey.toBase58();
     const built = await buildFairLaunchTransactions(umi, {
       name,
       symbol,
       uri,
       creatorWallet: walletKey,
-      feeRecipient: devWallet.publicKey.toBase58(),
+      feeRecipient: feePayer,
       minDepositSol,
       maxDepositSol,
       baseMint: baseMintSigner,
@@ -263,33 +179,41 @@ export async function POST(req: NextRequest) {
 
     const signatures: string[] = [];
 
-    // Tx 1: Initialize mint + launch account
+    // Atomic Solana v1 tx: initializeV2 + all 4 buckets + optional extensions + behaviors + finalizeV2
     signatures.push(
-      await sendAndConfirmHttp(umi, connection, built.tx1Init, { label: "Init launch" }),
+      await sendAndConfirmV1Transaction(
+        rpcUrl,
+        (recentBlockhash) =>
+          built.buildSetupV1Tx({
+            feePayer,
+            recentBlockhash,
+            signers: [devWallet],
+          }),
+        { label: "Launch & finalize pool" },
+      ),
     );
-    tx1Landed = true;
+    setupLanded = true;
     if (vanityKeypair) {
       await markAnyVanityUsed(reservationId, walletKey);
     }
 
-    // Tx 2: Fee bucket (idx 0) + Creator 1% bucket (idx 3) + Raydium LP bucket (idx 1)
-    signatures.push(
-      await sendAndConfirmHttp(umi, connection, built.tx2Buckets, { label: "Configure buckets" }),
-    );
-
-    // Tx 3: 69-min launch pool (idx 2, 84%) + extensions + 95/5 behaviors + finalize
-    signatures.push(
-      await sendAndConfirmHttp(umi, connection, built.tx3PoolAndFinalize, { label: "Finalize pool" }),
-    );
-
-    // Tx 4 (best-effort): Deliver 1% creator supply (10M tokens) immediately to creator wallet
+    // Best-effort v1 tx: Deliver 1% creator supply (10M tokens) immediately to creator wallet
     let creatorClaimed = false;
     try {
       signatures.push(
-        await sendAndConfirmHttp(umi, connection, built.tx4ClaimCreator, {
-          maxAttempts: 2,
-          label: "Deliver creator 1%",
-        }),
+        await sendAndConfirmV1Transaction(
+          rpcUrl,
+          (recentBlockhash) =>
+            built.buildClaimCreatorV1Tx({
+              feePayer,
+              recentBlockhash,
+              signers: [devWallet],
+            }),
+          {
+            maxAttempts: 2,
+            label: "Deliver creator 1%",
+          },
+        ),
       );
       creatorClaimed = true;
     } catch {
@@ -309,7 +233,7 @@ export async function POST(req: NextRequest) {
       signatures,
     });
   } catch (e) {
-    if (vanityKeypair && !tx1Landed) {
+    if (vanityKeypair && !setupLanded) {
       await releaseAnyVanity(reservationId);
     }
     if (e instanceof VanityUnavailableError) {
@@ -324,7 +248,7 @@ export async function POST(req: NextRequest) {
         network,
         vanityCategory,
         mint: vanityKeypair?.publicKey.toBase58() ?? null,
-        tx1Landed,
+        setupLanded,
         message: redactRpcError(e),
         logs: simLogs,
       }),

@@ -8,14 +8,22 @@
  *  -  5% of raised SOL → Unlocked Fee Bucket (bucketIndex 0), recipient = sol.new dev wallet
  *  - Deposit window: 69 minutes (4,140s), uniform clearing price, optional min/max SOL per wallet
  *
- * Transaction layout (compact Base + Extensions + Behaviors so every tx stays < 1,232 bytes):
- *  - Tx 1 (~771B): initializeV2
- *  - Tx 2 (~1070B): addUnlockedBucketV2Base (idx 0, fee) + addUnlockedBucketV2Base (idx 3, 1% creator)
- *                   + addRaydiumCpmmBucketV2Base (idx 1, 15% LP)
- *  - Tx 3 (~853B): addLaunchPoolBucketV2Base (idx 2, 84% pool) + [addLaunchPoolBucketV2Extensions]
- *                  + setLaunchPoolBucketV2Behaviors (95% Raydium / 5% Fee) + finalizeV2
+ * Transaction layout (Solana v1 / SIMD-0385, 4,096-byte format):
+ *  - Tx 1 (~1,987–2,021 B, atomic): initializeV2 + fee/creator/Raydium/launch-pool buckets
+ *                                   + [min/max extensions] + 95/5 & SendStartPrice behaviors + finalizeV2
+ *  - Tx 2 (~500 B, best-effort):    claimUnlockedV2 (auto-deliver 1% creator allocation)
+ *    (Kept as a separate v1 tx because combining claimUnlockedV2 into Tx 1 exceeds
+ *     Solana's 64-entry runtime CPI trace limit: MaxInstructionTraceLengthExceeded.)
  */
-import type { Umi, KeypairSigner, TransactionBuilder } from "@metaplex-foundation/umi";
+import type { Umi, KeypairSigner } from "@metaplex-foundation/umi";
+import {
+  buildV1Transaction,
+  umiInstructionsToV1,
+  type BuiltV1Transaction,
+  type V1Instruction,
+  type V1Signer,
+  type V1TransactionConfig,
+} from "@/lib/solana-v1-tx";
 
 export const FAIR_TOTAL_SUPPLY_TOKENS = 1_000_000_000;
 export const FAIR_DECIMALS = 9;
@@ -30,13 +38,27 @@ export const FAIR_LP_ALLOCATION_RAW = BigInt(150_000_000) * FAIR_DECIMALS_FACTOR
 export const FAIR_CREATOR_ALLOCATION_RAW = BigInt(10_000_000) * FAIR_DECIMALS_FACTOR;
 
 export const FAIR_SOL_TO_LP_BPS = 9500; // 95% of raised SOL → Raydium CPMM LP
-export const FAIR_SOL_FEE_BPS = 500;    // 5% of raised SOL → Fee bucket
+export const FAIR_SOL_FEE_BPS = 500; // 5% of raised SOL → Fee bucket
 export const FAIR_WINDOW_MINUTES = 69;
 export const FAIR_WINDOW_SECS = FAIR_WINDOW_MINUTES * 60; // 4,140 seconds
 export const FAIR_CLAIM_DELAY_SECS = 60;
 export const FAIR_CLAIM_WINDOW_SECS = 30 * 86_400; // 30 days
 export const FAIR_CREATOR_CLAIM_WINDOW_SECS = 365 * 86_400; // 365 days
-export const FAIR_PRIORITY_FEE_MICROLAMPORTS = 100_000;
+
+/** Total priority fee per v1 transaction in lamports (NOT microLamports/CU). */
+export const FAIR_V1_PRIORITY_FEE_LAMPORTS = BigInt(50_000);
+/** Setup + finalize v1 tx resource limits (mainnet sim: ~310–322k CU, ~1.96 MB loaded data). */
+export const FAIR_V1_SETUP_CONFIG: V1TransactionConfig = {
+  priorityFeeLamports: FAIR_V1_PRIORITY_FEE_LAMPORTS,
+  computeUnitLimit: 500_000,
+  loadedAccountsDataSizeLimit: 3 * 1024 * 1024, // 3 MiB (96 x 32 KiB pages)
+};
+/** Best-effort creator 1% claim v1 tx resource limits. */
+export const FAIR_V1_CLAIM_CONFIG: V1TransactionConfig = {
+  priorityFeeLamports: FAIR_V1_PRIORITY_FEE_LAMPORTS,
+  computeUnitLimit: 200_000,
+  loadedAccountsDataSizeLimit: 2 * 1024 * 1024, // 2 MiB (64 x 32 KiB pages)
+};
 
 export const WSOL_MINT_ADDRESS = "So11111111111111111111111111111111111111112";
 export const FAIR_PROGRAM_ID = "GNS1S5J5AspKXgpjz6SvKL66kPaKWAhaGRhCqPRxii2B";
@@ -67,6 +89,14 @@ export interface FairLaunchParams {
   startTimeSecs?: number;
 }
 
+export interface BuildFairV1Opts {
+  feePayer: string;
+  recentBlockhash: string;
+  /** Additional signers (e.g. fee payer keypair). baseMint is included automatically for setup tx. */
+  signers?: V1Signer[];
+  requireAllSignatures?: boolean;
+}
+
 export interface FairLaunchBuildResult {
   baseMint: KeypairSigner;
   launchAccount: string;
@@ -78,10 +108,14 @@ export interface FairLaunchBuildResult {
   depositEndTs: number;
   claimStartTs: number;
   claimEndTs: number;
-  tx1Init: TransactionBuilder;
-  tx2Buckets: TransactionBuilder;
-  tx3PoolAndFinalize: TransactionBuilder;
-  tx4ClaimCreator: TransactionBuilder;
+  /** All instructions for the single atomic setup + finalizeV2 v1 transaction. */
+  setupInstructions: V1Instruction[];
+  /** Instructions for the best-effort creator 1% claim v1 transaction. */
+  claimCreatorInstructions: V1Instruction[];
+  /** Compile & sign the atomic setup + finalizeV2 Solana v1 transaction. */
+  buildSetupV1Tx: (opts: BuildFairV1Opts) => BuiltV1Transaction;
+  /** Compile & sign the best-effort creator 1% claim Solana v1 transaction. */
+  buildClaimCreatorV1Tx: (opts: BuildFairV1Opts) => BuiltV1Transaction;
 }
 
 export function timeCondition(unixSecs: bigint) {
@@ -112,8 +146,7 @@ export async function buildFairLaunchTransactions(
     findLaunchPoolBucketV2Pda,
   } = await import("@metaplex-foundation/genesis");
   const { generateSigner, publicKey } = await import("@metaplex-foundation/umi");
-  const { ComputeBudgetProgram, PublicKey: Web3PublicKey } = await import("@solana/web3.js");
-  const { fromWeb3JsInstruction } = await import("@metaplex-foundation/umi-web3js-adapters");
+  const { PublicKey: Web3PublicKey } = await import("@solana/web3.js");
   const { getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID } =
     await import("@solana/spl-token");
 
@@ -150,26 +183,6 @@ export async function buildFairLaunchTransactions(
   const claimEndTs = claimStartTs + FAIR_CLAIM_WINDOW_SECS;
   const creatorClaimEndTs = depositStartTs + FAIR_CREATOR_CLAIM_WINDOW_SECS;
 
-  const priorityFeeIx = {
-    instruction: fromWeb3JsInstruction(
-      ComputeBudgetProgram.setComputeUnitPrice({ microLamports: FAIR_PRIORITY_FEE_MICROLAMPORTS }),
-    ),
-    signers: [],
-    bytesCreatedOnChain: 0,
-  };
-
-  // Tx 1: Initialize launch account + SPL mint + Metaplex metadata
-  const tx1Init = initializeV2(umi, {
-    baseMint,
-    quoteMint: wsol,
-    fundingMode: 0,
-    totalSupplyBaseToken: FAIR_TOTAL_SUPPLY_RAW,
-    name: params.name.trim(),
-    symbol: params.symbol.trim().toUpperCase(),
-    uri: params.uri,
-  }).prepend(priorityFeeIx);
-
-  // Tx 2: Fee Bucket (idx 0, 0 tokens, 5% raised SOL) + Creator 1% Bucket (idx 3, 10M tokens) + Raydium LP Bucket (idx 1, 150M tokens)
   const wsolWeb3 = new Web3PublicKey(WSOL_MINT_ADDRESS);
   const tokenProgPk = publicKey(TOKEN_PROGRAM_ID.toBase58());
   const ataProgPk = publicKey(ASSOCIATED_TOKEN_PROGRAM_ID.toBase58());
@@ -185,62 +198,74 @@ export async function buildFairLaunchTransactions(
     true,
   );
 
-  const ixUnlockedFee = addUnlockedBucketV2Base(umi, {
-    genesisAccount,
-    bucket: unlockedFeeBucket,
-    baseMint: baseMint.publicKey,
+  // Atomic v1 setup builder: initializeV2 + all 4 buckets + optional extensions + behaviors + finalizeV2
+  let setupBuilder = initializeV2(umi, {
+    baseMint,
     quoteMint: wsol,
-    bucketQuoteTokenAccount: publicKey(feeQuoteAta.toBase58()),
-    quoteTokenProgram: tokenProgPk,
-    associatedTokenProgram: ataProgPk,
-    bucketIndex: FAIR_BUCKET_INDEX.UNLOCKED_FEE,
-    padding: [0, 0, 0, 0, 0, 0],
-    baseTokenAllocation: BigInt(0),
-    recipient: feeRecipient,
-    claimStartCondition: timeCondition(BigInt(claimStartTs)),
-    claimEndCondition: timeCondition(BigInt(claimEndTs)),
-  });
-
-  const ixUnlockedCreator = addUnlockedBucketV2Base(umi, {
-    genesisAccount,
-    bucket: unlockedCreatorBucket,
-    baseMint: baseMint.publicKey,
-    quoteMint: wsol,
-    bucketQuoteTokenAccount: publicKey(creatorQuoteAta.toBase58()),
-    quoteTokenProgram: tokenProgPk,
-    associatedTokenProgram: ataProgPk,
-    bucketIndex: FAIR_BUCKET_INDEX.UNLOCKED_CREATOR,
-    padding: [0, 0, 0, 0, 0, 0],
-    baseTokenAllocation: FAIR_CREATOR_ALLOCATION_RAW,
-    recipient: creatorRecipient,
-    claimStartCondition: timeCondition(BigInt(depositStartTs)),
-    claimEndCondition: timeCondition(BigInt(creatorClaimEndTs)),
-  });
-
-  const ixRaydium = addRaydiumCpmmBucketV2Base(umi, {
-    genesisAccount,
-    baseMint: baseMint.publicKey,
-    bucketIndex: FAIR_BUCKET_INDEX.RAYDIUM_LP,
-    padding: [0, 0, 0, 0, 0, 0],
-    baseTokenAllocation: FAIR_LP_ALLOCATION_RAW,
-    startCondition: timeCondition(BigInt(claimStartTs)),
-    deferPoolCreationCost: true,
-  });
-
-  const tx2Buckets = ixUnlockedFee.add(ixUnlockedCreator).add(ixRaydium).prepend(priorityFeeIx);
-
-  // Tx 3: Launch Pool Bucket (idx 2, 840M tokens = 84%) + optional min/max extensions + 95/5 behaviors + finalize
-  let tx3PoolAndFinalize = addLaunchPoolBucketV2Base(umi, {
-    genesisAccount,
-    baseMint: baseMint.publicKey,
-    bucketIndex: FAIR_BUCKET_INDEX.LAUNCH_POOL,
-    padding: [0, 0, 0, 0, 0, 0],
-    baseTokenAllocation: FAIR_POOL_ALLOCATION_RAW,
-    depositStartCondition: timeCondition(BigInt(depositStartTs)),
-    depositEndCondition: timeCondition(BigInt(depositEndTs)),
-    claimStartCondition: timeCondition(BigInt(claimStartTs)),
-    claimEndCondition: timeCondition(BigInt(claimEndTs)),
-  });
+    fundingMode: 0,
+    totalSupplyBaseToken: FAIR_TOTAL_SUPPLY_RAW,
+    name: params.name.trim(),
+    symbol: params.symbol.trim().toUpperCase(),
+    uri: params.uri,
+  })
+    .add(
+      addUnlockedBucketV2Base(umi, {
+        genesisAccount,
+        bucket: unlockedFeeBucket,
+        baseMint: baseMint.publicKey,
+        quoteMint: wsol,
+        bucketQuoteTokenAccount: publicKey(feeQuoteAta.toBase58()),
+        quoteTokenProgram: tokenProgPk,
+        associatedTokenProgram: ataProgPk,
+        bucketIndex: FAIR_BUCKET_INDEX.UNLOCKED_FEE,
+        padding: [0, 0, 0, 0, 0, 0],
+        baseTokenAllocation: BigInt(0),
+        recipient: feeRecipient,
+        claimStartCondition: timeCondition(BigInt(claimStartTs)),
+        claimEndCondition: timeCondition(BigInt(claimEndTs)),
+      }),
+    )
+    .add(
+      addUnlockedBucketV2Base(umi, {
+        genesisAccount,
+        bucket: unlockedCreatorBucket,
+        baseMint: baseMint.publicKey,
+        quoteMint: wsol,
+        bucketQuoteTokenAccount: publicKey(creatorQuoteAta.toBase58()),
+        quoteTokenProgram: tokenProgPk,
+        associatedTokenProgram: ataProgPk,
+        bucketIndex: FAIR_BUCKET_INDEX.UNLOCKED_CREATOR,
+        padding: [0, 0, 0, 0, 0, 0],
+        baseTokenAllocation: FAIR_CREATOR_ALLOCATION_RAW,
+        recipient: creatorRecipient,
+        claimStartCondition: timeCondition(BigInt(depositStartTs)),
+        claimEndCondition: timeCondition(BigInt(creatorClaimEndTs)),
+      }),
+    )
+    .add(
+      addRaydiumCpmmBucketV2Base(umi, {
+        genesisAccount,
+        baseMint: baseMint.publicKey,
+        bucketIndex: FAIR_BUCKET_INDEX.RAYDIUM_LP,
+        padding: [0, 0, 0, 0, 0, 0],
+        baseTokenAllocation: FAIR_LP_ALLOCATION_RAW,
+        startCondition: timeCondition(BigInt(claimStartTs)),
+        deferPoolCreationCost: true,
+      }),
+    )
+    .add(
+      addLaunchPoolBucketV2Base(umi, {
+        genesisAccount,
+        baseMint: baseMint.publicKey,
+        bucketIndex: FAIR_BUCKET_INDEX.LAUNCH_POOL,
+        padding: [0, 0, 0, 0, 0, 0],
+        baseTokenAllocation: FAIR_POOL_ALLOCATION_RAW,
+        depositStartCondition: timeCondition(BigInt(depositStartTs)),
+        depositEndCondition: timeCondition(BigInt(depositEndTs)),
+        claimStartCondition: timeCondition(BigInt(claimStartTs)),
+        claimEndCondition: timeCondition(BigInt(claimEndTs)),
+      }),
+    );
 
   const extensions: Array<
     | { __kind: "MinimumDepositAmount"; minimumDepositAmount: { amount: bigint } }
@@ -261,7 +286,7 @@ export async function buildFairLaunchTransactions(
   }
 
   if (extensions.length > 0) {
-    tx3PoolAndFinalize = tx3PoolAndFinalize.add(
+    setupBuilder = setupBuilder.add(
       addLaunchPoolBucketV2Extensions(umi, {
         genesisAccount,
         bucket: launchPoolBucket,
@@ -271,7 +296,7 @@ export async function buildFairLaunchTransactions(
     );
   }
 
-  tx3PoolAndFinalize = tx3PoolAndFinalize
+  setupBuilder = setupBuilder
     .add(
       setLaunchPoolBucketV2Behaviors(umi, {
         genesisAccount,
@@ -317,16 +342,22 @@ export async function buildFairLaunchTransactions(
           isWritable: false,
         })),
       ),
-    )
-    .prepend(priorityFeeIx);
+    );
 
-  // Tx 4 (optional auto-delivery): Claim 1% creator allocation (10M tokens) directly to creator wallet
-  const tx4ClaimCreator = claimUnlockedV2(umi, {
+  // Best-effort auto-delivery: Claim 1% creator allocation (10M tokens) directly to creator wallet
+  const claimCreatorBuilder = claimUnlockedV2(umi, {
     genesisAccount,
     bucket: unlockedCreatorBucket,
     baseMint: baseMint.publicKey,
     recipient: creatorRecipient,
-  }).prepend(priorityFeeIx);
+  });
+
+  const setupInstructions = umiInstructionsToV1(setupBuilder.getInstructions());
+  const claimCreatorInstructions = umiInstructionsToV1(claimCreatorBuilder.getInstructions());
+  const baseMintV1Signer: V1Signer = {
+    publicKey: baseMint.publicKey.toString(),
+    secretKey: baseMint.secretKey,
+  };
 
   return {
     baseMint,
@@ -339,9 +370,25 @@ export async function buildFairLaunchTransactions(
     depositEndTs,
     claimStartTs,
     claimEndTs,
-    tx1Init,
-    tx2Buckets,
-    tx3PoolAndFinalize,
-    tx4ClaimCreator,
+    setupInstructions,
+    claimCreatorInstructions,
+    buildSetupV1Tx: (opts) =>
+      buildV1Transaction({
+        feePayer: opts.feePayer,
+        recentBlockhash: opts.recentBlockhash,
+        instructions: setupInstructions,
+        config: FAIR_V1_SETUP_CONFIG,
+        signers: [...(opts.signers ?? []), baseMintV1Signer],
+        requireAllSignatures: opts.requireAllSignatures ?? true,
+      }),
+    buildClaimCreatorV1Tx: (opts) =>
+      buildV1Transaction({
+        feePayer: opts.feePayer,
+        recentBlockhash: opts.recentBlockhash,
+        instructions: claimCreatorInstructions,
+        config: FAIR_V1_CLAIM_CONFIG,
+        signers: opts.signers ?? [],
+        requireAllSignatures: opts.requireAllSignatures ?? true,
+      }),
   };
 }
