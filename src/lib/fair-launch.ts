@@ -292,14 +292,31 @@ export async function buildFairLaunchTransactions(
             padding: [0, 0, 0, 0],
             destinationBucket: unlockedFeeBucket,
           },
+          // The Raydium CPMM bucket must receive exactly one SendStartPrice
+          // behavior, otherwise finalizeV2 fails with custom error 0x10e.
+          {
+            __kind: "SendStartPrice",
+            processed: false,
+            padding: [0, 0, 0, 0, 0, 0],
+            destinationBucket: raydiumBucket,
+          },
         ],
       }),
     )
     .add(
+      // finalizeV2 requires every bucket PDA (bucketCount of them) as read-only
+      // remaining accounts, otherwise it fails simulation with
+      // MissingFinalizeBucketAccounts (0xb7, "Missing bucket accounts for finalize").
       finalizeV2(umi, {
         genesisAccount,
         baseMint: baseMint.publicKey,
-      }),
+      }).addRemainingAccounts(
+        [unlockedFeeBucket, raydiumBucket, launchPoolBucket, unlockedCreatorBucket].map((pubkey) => ({
+          pubkey,
+          isSigner: false,
+          isWritable: false,
+        })),
+      ),
     )
     .prepend(priorityFeeIx);
 

@@ -13,6 +13,7 @@
     "test:xss": "node scripts/test-xss.mjs",
     "test:rpc-errors": "node scripts/test-rpc-errors.mjs",
     "test:create": "node scripts/test-create-token.mjs",
+    "test:fair": "node scripts/test-fair.mjs",
     "test:cosign": "node scripts/test-cosign.mjs",
     "test:curve": "node scripts/test-curve.mjs",
     "test:claim-fees": "node scripts/test-claim-fees.mjs",
