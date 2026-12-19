@@ -1,9 +1,10 @@
 "use client";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useParams } from "next/navigation";
 import { Navbar } from "@/components/navbar";
 import { Spinner } from "@/components/spinner";
 import { useWallet } from "@/lib/wallet-context";
+import { FairDepositBalance } from "@/components/fair-deposit-balance";
 import { useNetwork } from "@/lib/network";
 import { ArrowLeft, Check, Clock, Coins, Copy, ShieldCheck, Users, Zap } from "lucide-react";
 import Link from "next/link";
@@ -98,7 +99,7 @@ const PHASE_BADGE: Record<string, { label: string; color: string }> = {
 
 export default function GenesisDetailPage() {
   const { mint } = useParams<{ mint: string }>();
-  const { publicKey, walletKind, connect, connectExternal } = useWallet();
+  const { publicKey, walletKind, connect, connectExternal, balance, usdcBalance, refreshBalance } = useWallet();
   const { rpc, network } = useNetwork();
 
   const [state, setState] = useState<GenesisState | null>(null);
@@ -161,7 +162,17 @@ export default function GenesisDetailPage() {
   const quoteDecimals = state?.quoteDecimals ?? quoteInfo.decimals;
   const quoteDivisor = 10 ** quoteDecimals;
   const fmtQ = (n: number) => formatQuoteAmount(n, quoteSym);
-  const depositPresets = quoteSym === "USDC" ? ["10", "50", "100", "500"] : ["0.1", "0.5", "1", "5"];
+  const depositPresets = quoteSym === "USDC" ? ["5", "10", "25", "100"] : ["0.1", "0.5", "1", "5"];
+  const quoteBalance = !publicKey ? null : quoteSym === "USDC" ? usdcBalance : balance;
+
+  // Default deposit input is "0.1"; on USDC pools that reads as $0.10, so switch to $10 once.
+  const depositTouched = useRef(false);
+  useEffect(() => {
+    if (state && quoteSym === "USDC" && !depositTouched.current) {
+      depositTouched.current = true;
+      setDepositSol((v) => (v === "0.1" ? "10" : v));
+    }
+  }, [state, quoteSym]);
 
   const doDeposit = async () => {
     if (!state?.launchPoolBucket) return;
@@ -189,7 +200,7 @@ export default function GenesisDetailPage() {
       }).sendAndConfirm(umi);
 
       setTxMsg(`Deposited ${solAmt} ${quoteSym} into the Fair pool.`);
-      await load();
+      await Promise.all([load(), refreshBalance()]);
     } catch (e: unknown) {
       setTxError(friendlyError(e));
     } finally {
@@ -224,7 +235,7 @@ export default function GenesisDetailPage() {
 
       setTxMsg(`Withdrew ${solAmt} ${quoteSym} from the pool.`);
       setWithdrawSol("");
-      await load();
+      await Promise.all([load(), refreshBalance()]);
     } catch (e: unknown) {
       setTxError(friendlyError(e));
     } finally {
@@ -527,16 +538,32 @@ export default function GenesisDetailPage() {
         {state.phase === "depositing" && (
           <div className="bg-black/[0.03] dark:bg-white/[0.04] border border-black/10 dark:border-white/10 rounded-2xl p-4 space-y-4">
             <div className="space-y-2.5">
-              <h2 className="font-semibold text-sm">Deposit {quoteSym}</h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-semibold text-sm">Deposit {quoteSym}</h2>
+                {publicKey && (
+                  <FairDepositBalance
+                    quoteSym={quoteSym}
+                    balance={quoteBalance}
+                    disabled={busyAction !== null}
+                    onMax={(v) => {
+                      depositTouched.current = true;
+                      setDepositSol(v);
+                    }}
+                  />
+                )}
+              </div>
               <div className="flex gap-2">
                 <input
                   type="number"
-                  step="0.05"
                   min="0.001"
                   value={depositSol}
-                  onChange={(e) => setDepositSol(e.target.value)}
+                  onChange={(e) => {
+                    depositTouched.current = true;
+                    setDepositSol(e.target.value);
+                  }}
+                  step={quoteSym === "USDC" ? "1" : "0.05"}
                   className="flex-1 bg-white dark:bg-black/60 border border-black/15 dark:border-white/15 rounded-xl px-3.5 py-2.5 text-sm font-mono focus:outline-none focus:border-green-500"
-                  placeholder="0.1"
+                  placeholder={quoteSym === "USDC" ? "10" : "0.1"}
                 />
                 <button
                   type="button"
@@ -553,10 +580,13 @@ export default function GenesisDetailPage() {
                   <button
                     key={amt}
                     type="button"
-                    onClick={() => setDepositSol(amt)}
+                    onClick={() => {
+                      depositTouched.current = true;
+                      setDepositSol(amt);
+                    }}
                     className="text-xs font-mono px-2.5 py-1 rounded-lg bg-black/5 dark:bg-white/10 hover:bg-green-500/15 hover:text-green-600 dark:hover:text-green-400 transition cursor-pointer"
                   >
-                    {amt} {quoteSym}
+                    {quoteSym === "USDC" ? "$" + amt : amt + " " + quoteSym}
                   </button>
                 ))}
               </div>
