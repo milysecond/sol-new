@@ -26,6 +26,20 @@ const short = (a: string) => (a.length > 12 ? `${a.slice(0, 6)}…${a.slice(-6)}
 const inputCls =
   "w-full rounded-2xl border-2 border-black/10 dark:border-white/15 bg-transparent px-4 py-3.5 text-lg sm:text-xl outline-none focus:border-black dark:focus:border-white transition placeholder:text-gray-400 dark:placeholder:text-white/30";
 
+function Question({ n, title, hint, children }: { n: number; title: string; hint?: React.ReactNode; children: React.ReactNode }) {
+  return (  <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center gap-1.5 text-sm font-semibold text-orange-500">
+        {n} <ArrowRight size={14} />
+      </div>
+      <h2 className="text-2xl sm:text-3xl font-bold tracking-tight leading-snug">{title}</h2>
+      {hint && <div className="text-base text-gray-500 dark:text-white/60">{hint}</div>}
+    </div>
+    {children}
+  </div>
+  );
+}
+
 export default function TestersPage() {
   const reduce = useReducedMotion();
   const { wallets, publicKey, walletKind } = useWallet();
@@ -210,18 +224,6 @@ export default function TestersPage() {
   const isDone = step >= STEPS.length;
   const num = Math.max(1, step);
 
-  const Question = ({ n, title, hint, children }: { n: number; title: string; hint?: React.ReactNode; children: React.ReactNode }) => (
-    <div className="flex flex-col gap-5">
-      <div className="flex flex-col gap-2">
-        <div className="flex items-center gap-1.5 text-sm font-semibold text-orange-500">
-          {n} <ArrowRight size={14} />
-        </div>
-        <h2 className="text-2xl sm:text-3xl font-bold tracking-tight leading-snug">{title}</h2>
-        {hint && <div className="text-base text-gray-500 dark:text-white/60">{hint}</div>}
-      </div>
-      {children}
-    </div>
-  );
 
   return (
     <PageShell max="xl">
