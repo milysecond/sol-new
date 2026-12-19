@@ -10,7 +10,7 @@ import {
   reserveCategoryVanity,
   VanityUnavailableError,
 } from "@/lib/create-token/vanity";
-import { buildFairLaunchTransactions } from "@/lib/fair-launch";
+import { buildFairLaunchTransactions, parseFairQuote } from "@/lib/fair-launch";
 import { sendAndConfirmV1Transaction } from "@/lib/solana-v1-tx";
 
 export const runtime = "nodejs";
@@ -65,6 +65,10 @@ export async function POST(req: NextRequest) {
     return fail("Invalid metadata URI.");
   }
 
+  // Quote currency: "SOL" (default) or "USDC" (or the matching mint pubkey).
+  const quote = parseFairQuote(body.quoteMint ?? body.quote ?? null, network);
+  if (!quote) return fail("Quote currency must be SOL or USDC.");
+
   let creatorPk: PublicKey;
   try {
     creatorPk = new PublicKey(String(body.creatorWallet ?? "").trim());
@@ -83,10 +87,10 @@ export async function POST(req: NextRequest) {
       : null;
 
   if (minDepositSol !== null && (!Number.isFinite(minDepositSol) || minDepositSol <= 0)) {
-    return fail("Minimum deposit must be greater than 0 SOL.");
+    return fail(`Minimum deposit must be greater than 0 ${quote.symbol}.`);
   }
   if (maxDepositSol !== null && (!Number.isFinite(maxDepositSol) || maxDepositSol <= 0)) {
-    return fail("Maximum deposit must be greater than 0 SOL.");
+    return fail(`Maximum deposit must be greater than 0 ${quote.symbol}.`);
   }
   if (minDepositSol !== null && maxDepositSol !== null && minDepositSol > maxDepositSol) {
     return fail("Minimum deposit cannot exceed maximum deposit.");
@@ -175,6 +179,8 @@ export async function POST(req: NextRequest) {
       minDepositSol,
       maxDepositSol,
       baseMint: baseMintSigner,
+      quoteMint: quote.mint,
+      network,
     });
 
     const signatures: string[] = [];
@@ -242,6 +248,8 @@ export async function POST(req: NextRequest) {
         startTime,
         endTime,
         createdAt,
+        quoteMint: built.quoteMint,
+        quoteSymbol: built.quoteSymbol,
       });
     } catch (e) {
       console.error("fair/launch record error", redactRpcError(e));
@@ -256,6 +264,8 @@ export async function POST(req: NextRequest) {
       raydiumBucket: built.raydiumBucket,
       creatorBucket: built.unlockedCreatorBucket,
       creatorClaimed,
+      quoteMint: built.quoteMint,
+      quoteSymbol: built.quoteSymbol,
       signatures,
     });
   } catch (e) {

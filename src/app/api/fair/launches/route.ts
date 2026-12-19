@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { rpcUrlFor } from "@/lib/rpc-server";
 import { redactRpcError } from "@/lib/redact-error";
 import { listFairLaunches, type FairLaunchRecord } from "@/lib/fair-launches-db";
+import { fairQuoteInfoForMint } from "@/lib/fair-launch";
 
 export const runtime = "nodejs";
 
@@ -15,6 +16,9 @@ export type FairLaunchListItem = FairLaunchRecord & {
   raisedLamports: string | null;
   depositCount: number | null;
   graduated: boolean;
+  /** Amount raised in the pool's quote currency (SOL or USDC). */
+  quoteRaised: number | null;
+  quoteDecimals: number;
 };
 
 /**
@@ -40,6 +44,8 @@ export async function GET(req: NextRequest) {
       raisedLamports: null,
       depositCount: null,
       graduated: false,
+      quoteRaised: null,
+      quoteDecimals: fairQuoteInfoForMint(r.quoteMint).decimals,
     }));
 
     if (rows.length > 0) {
@@ -72,7 +78,9 @@ async function enrich(
   now: number,
 ): Promise<FairLaunchListItem[]> {
   const { createUmi } = await import("@metaplex-foundation/umi-bundle-defaults");
-  const { genesis, deserializeLaunchPoolBucketV2, deserializeRaydiumCpmmBucketV2 } = await import(
+  const { genesis, deserializeLaunchPoolBucketV2, deserializeRaydiumCpmmBucketV2,
+      deserializeGenesisAccountV2,
+    } = await import(
     "@metaplex-foundation/genesis"
   );
   const { publicKey } = await import("@metaplex-foundation/umi");
@@ -87,9 +95,11 @@ async function enrich(
   const rayKeys = rayIdx.map((idx) => publicKey(items[idx].raydiumBucket as string));
 
   // rpc.getAccounts preserves index alignment (safeFetchAll drops missing accounts).
-  const [poolAccounts, rayAccounts] = await Promise.all([
+  const genesisKeys = items.map((i) => publicKey(i.launchAccount));
+  const [poolAccounts, rayAccounts, genesisAccounts] = await Promise.all([
     umi.rpc.getAccounts(poolKeys),
     rayKeys.length ? umi.rpc.getAccounts(rayKeys) : Promise.resolve([]),
+    umi.rpc.getAccounts(genesisKeys),
   ]);
 
   const graduatedByIdx = new Map<number, boolean>();
@@ -107,6 +117,16 @@ async function enrich(
     }
   });
 
+  // On-chain quote mint per launch (authoritative; falls back to the stored value).
+  const quoteMintByIdx = genesisAccounts.map((acc) => {
+    if (!acc || !acc.exists) return null;
+    try {
+      return deserializeGenesisAccountV2(acc).quoteMint.toString();
+    } catch {
+      return null;
+    }
+  });
+
   const pools = poolAccounts.map((acc) => {
     if (!acc || !acc.exists) return null;
     try {
@@ -116,7 +136,15 @@ async function enrich(
     }
   });
 
-  return items.map((item, idx) => {
+  return items.map((stored, idx) => {
+    const onchainQuote = quoteMintByIdx[idx];
+    const quote = fairQuoteInfoForMint(onchainQuote ?? stored.quoteMint);
+    const item: FairLaunchListItem = {
+      ...stored,
+      quoteMint: onchainQuote ?? stored.quoteMint,
+      quoteSymbol: quote.symbol,
+      quoteDecimals: quote.decimals,
+    };
     const pool = pools[idx];
     const graduated = graduatedByIdx.get(idx) ?? false;
     if (!pool) {
@@ -134,7 +162,8 @@ async function enrich(
       startTime: start ?? null,
       endTime: end ?? null,
       raisedLamports: raised.toString(),
-      solRaised: Number(raised) / 1e9,
+      solRaised: Number(raised) / 10 ** quote.decimals,
+      quoteRaised: Number(raised) / 10 ** quote.decimals,
       depositCount: Number(pool.depositCount),
       graduated,
       status,

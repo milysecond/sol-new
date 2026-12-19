@@ -30,6 +30,7 @@ import {
   FAIR_LP_PCT,
   FAIR_POOL_PCT,
   FAIR_WINDOW_MINUTES,
+  type FairQuoteSymbol,
 } from "@/lib/fair-launch";
 
 type LaunchStage = "idle" | "uploading" | "launching" | "done" | "error";
@@ -66,6 +67,7 @@ export default function FairLaunchPage() {
   const [vanityCategory, setVanityCategory] = useState("");
 
   const [showLimits, setShowLimits] = useState(false);
+  const [quoteSymbol, setQuoteSymbol] = useState<FairQuoteSymbol>("SOL");
   const [minDepositSol, setMinDepositSol] = useState("");
   const [maxDepositSol, setMaxDepositSol] = useState("");
 
@@ -124,11 +126,11 @@ export default function FairLaunchPage() {
     const minVal = minDepositSol.trim() ? parseFloat(minDepositSol) : null;
     const maxVal = maxDepositSol.trim() ? parseFloat(maxDepositSol) : null;
     if (minVal !== null && (!Number.isFinite(minVal) || minVal <= 0)) {
-      setError("Minimum deposit must be greater than 0 SOL.");
+      setError("Minimum deposit must be greater than 0 " + quoteSymbol + ".");
       return;
     }
     if (maxVal !== null && (!Number.isFinite(maxVal) || maxVal <= 0)) {
-      setError("Maximum deposit must be greater than 0 SOL.");
+      setError("Maximum deposit must be greater than 0 " + quoteSymbol + ".");
       return;
     }
     if (minVal !== null && maxVal !== null && minVal > maxVal) {
@@ -184,6 +186,7 @@ export default function FairLaunchPage() {
             minDepositSol: minVal,
             maxDepositSol: maxVal,
             network,
+            quoteMint: quoteSymbol,
             vanityCategory: vanityCategory || undefined,
           }),
         });
@@ -237,6 +240,7 @@ export default function FairLaunchPage() {
     setTwitter("");
     setTelegram("");
     setVanityCategory("");
+    setQuoteSymbol("SOL");
     setMinDepositSol("");
     setMaxDepositSol("");
     setResult(null);
@@ -527,6 +531,41 @@ export default function FairLaunchPage() {
                   ]}
                 />
 
+                {/* Raise currency: SOL or USDC */}
+                <div className="space-y-1.5" data-testid="fair-quote-selector">
+                  <p className="text-xs font-medium text-gray-500 dark:text-white/50">Raise currency: SOL or USDC</p>
+                  <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="Raise currency">
+                    {(
+                      [
+                        { id: "SOL", label: "SOL", hint: "Deposits in SOL" },
+                        { id: "USDC", label: "USDC", hint: "Deposits in USDC" },
+                      ] as const
+                    ).map((q) => {
+                      const on = quoteSymbol === q.id;
+                      return (
+                        <button
+                          key={q.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={on}
+                          disabled={busy}
+                          data-testid={"fair-quote-" + q.id.toLowerCase()}
+                          onClick={() => setQuoteSymbol(q.id)}
+                          className={
+                            "rounded-xl border px-3 py-2 text-left transition cursor-pointer disabled:opacity-50 " +
+                            (on
+                              ? "border-green-500 bg-green-500/10 text-green-600 dark:text-green-400"
+                              : "border-black/10 dark:border-white/15 text-gray-700 dark:text-white/75 hover:border-green-500/50")
+                          }
+                        >
+                          <span className="block text-sm font-semibold font-mono">{q.label}</span>
+                          <span className="block text-[10px] opacity-70">{q.hint}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 {/* Optional wallet deposit limits */}
                 <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] overflow-hidden">
                   <button
@@ -544,7 +583,7 @@ export default function FairLaunchPage() {
                     <div className="px-4 pb-4 grid grid-cols-2 gap-3 border-t border-black/5 dark:border-white/5 pt-3">
                       <div className="space-y-1">
                         <label className="block text-[11px] text-gray-500 dark:text-white/40">
-                          Min SOL / wallet
+                          {"Min " + quoteSymbol + " / wallet"}
                         </label>
                         <input
                           type="number"
@@ -559,7 +598,7 @@ export default function FairLaunchPage() {
                       </div>
                       <div className="space-y-1">
                         <label className="block text-[11px] text-gray-500 dark:text-white/40">
-                          Max SOL / wallet
+                          {"Max " + quoteSymbol + " / wallet"}
                         </label>
                         <input
                           type="number"
@@ -604,7 +643,7 @@ export default function FairLaunchPage() {
                 </button>
 
                 <p className="text-[11px] text-center text-gray-400 dark:text-white/40 leading-relaxed">
-                  1B supply: 840M to buyers pro-rata · 150M + 95% raised SOL to Raydium LP · 10M (1%) to you · 5% fee on raised SOL · Free to launch.
+                  1B supply: 840M to buyers pro-rata · 150M + 95% raised {quoteSymbol} to Raydium LP · 10M (1%) to you · 5% fee on raised {quoteSymbol} · Free to launch.
                 </p>
               </form>
             )}

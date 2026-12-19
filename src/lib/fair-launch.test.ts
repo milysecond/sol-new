@@ -326,3 +326,180 @@ for (const [label, opts] of [
     });
   });
 }
+
+// ─── USDC quote currency ────────────────────────────────────────────────────
+import {
+  parseFairQuote,
+  fairQuoteInfoForMint,
+  quoteAmountToRaw,
+  USDC_MINT_MAINNET,
+  USDC_MINT_DEVNET,
+  WSOL_MINT_ADDRESS,
+} from "@/lib/fair-launch";
+import { buildFairDepositTx, buildFairWithdrawTx, buildFairClaimTx } from "@/lib/fair-pool-user-tx";
+import { findAssociatedTokenPda } from "@metaplex-foundation/mpl-toolbox";
+
+const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+const SYSTEM_PROGRAM = "11111111111111111111111111111111";
+
+function ataOf(umi: ReturnType<typeof makeTestUmi>, mint: string, owner: string) {
+  const [ata] = findAssociatedTokenPda(umi, { mint: publicKey(mint), owner: publicKey(owner) });
+  return ata.toString();
+}
+
+describe("Fair quote currency helpers", () => {
+  it("resolves SOL / USDC symbols and mints per network", () => {
+    assert.equal(parseFairQuote(undefined)!.mint, WSOL_MINT_ADDRESS);
+    assert.equal(parseFairQuote("SOL")!.decimals, 9);
+    const m = parseFairQuote("USDC", "mainnet")!;
+    assert.deepEqual([m.symbol, m.mint, m.decimals, m.isSol], ["USDC", USDC_MINT_MAINNET, 6, false]);
+    assert.equal(parseFairQuote("usdc", "devnet")!.mint, USDC_MINT_DEVNET);
+    assert.equal(parseFairQuote(USDC_MINT_MAINNET)!.symbol, "USDC");
+    assert.equal(parseFairQuote("BONK"), null);
+    assert.equal(fairQuoteInfoForMint(USDC_MINT_DEVNET).symbol, "USDC");
+    assert.equal(fairQuoteInfoForMint(WSOL_MINT_ADDRESS).symbol, "SOL");
+  });
+
+  it("scales UI amounts exactly by quote decimals", () => {
+    assert.equal(quoteAmountToRaw("25", 6), BigInt(25_000_000));
+    assert.equal(quoteAmountToRaw("0.1", 6), BigInt(100_000));
+    assert.equal(quoteAmountToRaw("1.000001", 6), BigInt(1_000_001));
+    assert.equal(quoteAmountToRaw("0.1", 9), BigInt(100_000_000));
+    assert.equal(quoteAmountToRaw("0.0000001", 6), null, "more than 6 dp rejected for USDC");
+    assert.equal(quoteAmountToRaw("0", 6), null);
+    assert.equal(quoteAmountToRaw("abc", 6), null);
+  });
+});
+
+describe("Fair launch v1 transaction — USDC quote", () => {
+  it("passes the USDC mint to every Genesis instruction that takes a quote mint", async () => {
+    const payer = Keypair.generate();
+    const creator = Keypair.generate();
+    const umi = makeTestUmi(payer);
+    const built = await buildFairLaunchTransactions(umi, {
+      name: "USDC Fair",
+      symbol: "USDCF",
+      uri: "https://sol.new/api/metadata/test.json",
+      creatorWallet: creator.publicKey.toBase58(),
+      feeRecipient: payer.publicKey.toBase58(),
+      quoteMint: "USDC",
+      network: "mainnet",
+      minDepositSol: 5,
+      maxDepositSol: 1000,
+      startTimeSecs: 1_800_000_000,
+    });
+    assert.equal(built.quoteMint, USDC_MINT_MAINNET);
+    assert.equal(built.quoteSymbol, "USDC");
+    assert.equal(built.quoteDecimals, 6);
+
+    const keysOf = (ix: { keys: Array<{ pubkey: unknown }> }) =>
+      ix.keys.map((k) => (typeof k.pubkey === "string" ? k.pubkey : (k.pubkey as PublicKey).toBase58()));
+    const all = built.setupInstructions.flatMap(keysOf);
+    assert.ok(all.includes(USDC_MINT_MAINNET), "USDC mint present");
+    assert.ok(!all.includes(WSOL_MINT_ADDRESS), "no WSOL mint anywhere in a USDC launch");
+
+    // Every bucket's quote ATA must be derived from the USDC mint.
+    const feeQuoteAta = ataOf(umi, USDC_MINT_MAINNET, built.unlockedFeeBucket);
+    const creatorQuoteAta = ataOf(umi, USDC_MINT_MAINNET, built.unlockedCreatorBucket);
+    const poolQuoteAta = ataOf(umi, USDC_MINT_MAINNET, built.launchPoolBucket);
+    for (const ata of [feeQuoteAta, creatorQuoteAta, poolQuoteAta]) assert.ok(all.includes(ata), `quote ATA ${ata}`);
+
+    // Min/max extensions use 6-decimal USDC units (5 USDC = 5_000_000, 1000 USDC = 1_000_000_000).
+    const data = built.setupInstructions.map((ix) => Buffer.from(ix.data).toString("hex")).join("|");
+    const le = (n: bigint) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(n); return b.toString("hex"); };
+    assert.ok(data.includes(le(BigInt(5_000_000))), "min deposit 5 USDC scaled by 1e6");
+    assert.ok(data.includes(le(BigInt(1_000_000_000))), "max deposit 1000 USDC scaled by 1e6");
+
+    // Creator claim tx also carries the USDC mint.
+    assert.ok(built.claimCreatorInstructions.flatMap(keysOf).includes(USDC_MINT_MAINNET));
+
+    const setupTx = built.buildSetupV1Tx({
+      feePayer: payer.publicKey.toBase58(),
+      recentBlockhash: DUMMY_BLOCKHASH,
+      signers: [payer],
+    });
+    assert.equal(setupTx.raw[0], SOLANA_V1_VERSION_BYTE);
+    assert.ok(setupTx.raw.length <= SOLANA_V1_MAX_TX_BYTES);
+    assert.equal(verifyV1TransactionSignatures(setupTx.raw), true);
+  });
+
+  it("keeps SOL launches on WSOL by default", async () => {
+    const { built } = await buildFairV1Suite({});
+    const all = built.setupInstructions.flatMap((ix) =>
+      ix.keys.map((k) => (typeof k.pubkey === "string" ? k.pubkey : (k.pubkey as PublicKey).toBase58())),
+    );
+    assert.equal(built.quoteSymbol, "SOL");
+    assert.ok(all.includes(WSOL_MINT_ADDRESS));
+    assert.ok(!all.includes(USDC_MINT_MAINNET));
+  });
+});
+
+describe("Fair pool user transactions — USDC quote", () => {
+  const genesisAccount = Keypair.generate().publicKey.toBase58();
+  const bucket = Keypair.generate().publicKey.toBase58();
+  const baseMint = Keypair.generate().publicKey.toBase58();
+
+  function summarize(builder: { getInstructions(): Array<{ programId: unknown; data: Uint8Array; keys: Array<{ pubkey: unknown }> }> }) {
+    return builder.getInstructions().map((ix) => ({
+      program: String(ix.programId),
+      data: Array.from(ix.data),
+      keys: ix.keys.map((k) => String(k.pubkey)),
+    }));
+  }
+
+  it("USDC deposit: no SOL transfer, no syncNative, no closeAccount; deposits 6-decimal amount from USDC ATA", () => {
+    const user = Keypair.generate();
+    const umi = makeTestUmi(user);
+    const amount = quoteAmountToRaw("12.5", 6)!;
+    const ixs = summarize(
+      buildFairDepositTx(umi, { genesisAccount, bucket, baseMint, quoteMint: USDC_MINT_MAINNET, amountLamports: amount }),
+    );
+    assert.ok(!ixs.some((ix) => ix.program === SYSTEM_PROGRAM), "no native SOL transfer");
+    const tokenIxs = ixs.filter((ix) => ix.program === TOKEN_PROGRAM);
+    assert.ok(!tokenIxs.some((ix) => ix.data[0] === 17), "no SyncNative");
+    assert.ok(!tokenIxs.some((ix) => ix.data[0] === 9), "no CloseAccount");
+    const deposit = ixs.find((ix) => ix.program === FAIR_PROGRAM_ID)!;
+    assert.ok(deposit, "depositLaunchPoolV2 present");
+    assert.ok(deposit.keys.includes(USDC_MINT_MAINNET), "quoteMint = USDC");
+    assert.ok(!deposit.keys.includes(WSOL_MINT_ADDRESS), "quoteMint is not WSOL");
+    assert.ok(deposit.keys.includes(ataOf(umi, USDC_MINT_MAINNET, user.publicKey.toBase58())), "depositor USDC ATA");
+    const amt = Buffer.from(deposit.data.slice(-8));
+    assert.equal(amt.readBigUInt64LE(), BigInt(12_500_000));
+  });
+
+  it("USDC withdraw: never closes the user's USDC ATA", () => {
+    const user = Keypair.generate();
+    const umi = makeTestUmi(user);
+    const ixs = summarize(
+      buildFairWithdrawTx(umi, {
+        genesisAccount,
+        bucket,
+        baseMint,
+        quoteMint: USDC_MINT_MAINNET,
+        amountLamports: BigInt(3_000_000),
+      }),
+    );
+    assert.ok(!ixs.some((ix) => ix.program === TOKEN_PROGRAM && ix.data[0] === 9), "no CloseAccount");
+    const w = ixs.find((ix) => ix.program === FAIR_PROGRAM_ID)!;
+    assert.ok(w.keys.includes(USDC_MINT_MAINNET));
+  });
+
+  it("USDC claim passes USDC quote mint", () => {
+    const umi = makeTestUmi(Keypair.generate());
+    const ixs = summarize(buildFairClaimTx(umi, { genesisAccount, bucket, baseMint, quoteMint: USDC_MINT_MAINNET }));
+    assert.ok(ixs[0].keys.includes(USDC_MINT_MAINNET));
+  });
+
+  it("SOL deposit keeps wrap -> deposit -> close WSOL ATA", () => {
+    const umi = makeTestUmi(Keypair.generate());
+    for (const quoteMint of [undefined, WSOL_MINT_ADDRESS]) {
+      const ixs = summarize(
+        buildFairDepositTx(umi, { genesisAccount, bucket, baseMint, quoteMint, amountLamports: BigInt(100_000_000) }),
+      );
+      assert.ok(ixs.some((ix) => ix.program === SYSTEM_PROGRAM), "SOL transfer to wrap");
+      const tokenIxs = ixs.filter((ix) => ix.program === TOKEN_PROGRAM);
+      assert.ok(tokenIxs.some((ix) => ix.data[0] === 17), "SyncNative");
+      assert.ok(tokenIxs.some((ix) => ix.data[0] === 9), "CloseAccount unwrap");
+    }
+  });
+});

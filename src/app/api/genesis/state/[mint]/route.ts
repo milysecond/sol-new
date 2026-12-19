@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { rpcUrlFor } from "@/lib/rpc-server";
 import { redactRpcError } from "@/lib/redact-error";
-import { FAIR_BUCKET_INDEX } from "@/lib/fair-launch";
+import { FAIR_BUCKET_INDEX, fairQuoteInfoForMint } from "@/lib/fair-launch";
 
 export const runtime = "nodejs";
 
@@ -106,6 +106,13 @@ export async function GET(req: Request, { params }: { params: Promise<{ mint: st
       ]);
 
     const isFairLaunch = Boolean(fairPoolBucket || raydiumBucket);
+    // Quote currency comes from the on-chain genesis account (WSOL for SOL pools, USDC otherwise).
+    const quote = fairQuoteInfoForMint(account.quoteMint.toString());
+    const quoteFields = {
+      quoteMint: account.quoteMint.toString(),
+      quoteSymbol: quote.symbol,
+      quoteDecimals: quote.decimals,
+    };
     const launchPoolBucket = fairPoolBucket ?? legacyPoolBucket;
     const launchPoolBucketPda = fairPoolBucket ? fairPoolBucketPda : legacyPoolBucketPda;
 
@@ -180,6 +187,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ mint: st
         ok: true,
         network,
         isFairLaunch,
+        ...quoteFields,
         token,
         genesisAccount: genesisAccountPda.toString(),
         launchAccount: genesisAccountPda.toString(),
@@ -215,6 +223,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ mint: st
       ok: true,
       network,
       isFairLaunch,
+      ...quoteFields,
       token,
       genesisAccount: genesisAccountPda.toString(),
       launchAccount: genesisAccountPda.toString(),

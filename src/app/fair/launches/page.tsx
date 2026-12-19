@@ -25,6 +25,8 @@ interface Launch {
   status: Status;
   solRaised: number | null;
   depositCount: number | null;
+  quoteSymbol?: "SOL" | "USDC";
+  quoteRaised?: number | null;
 }
 
 const STATUS_BADGE: Record<Status, { label: string; color: string }> = {
@@ -230,7 +232,18 @@ export default function FairLaunchesPage() {
                             <div className="flex items-center justify-between gap-2">
                               <p className="font-bold truncate">
                                 {l.name || "Unnamed"}{" "}
-                                <span className="font-mono text-xs text-gray-500 dark:text-white/50">${l.symbol}</span>
+                                <span className="font-mono text-xs text-gray-500 dark:text-white/50">${l.symbol}</span>{" "}
+                                <span
+                                  data-testid="fair-launch-quote"
+                                  className={
+                                    "font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded-md border align-middle " +
+                                    (l.quoteSymbol === "USDC"
+                                      ? "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20"
+                                      : "bg-black/5 dark:bg-white/10 text-gray-600 dark:text-white/60 border-black/10 dark:border-white/10")
+                                  }
+                                >
+                                  {l.quoteSymbol === "USDC" ? "USDC" : "SOL"}
+                                </span>
                               </p>
                               <span className={"text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full border shrink-0 " + badge.color}>
                                 {badge.label}
@@ -261,9 +274,13 @@ export default function FairLaunchesPage() {
                           </div>
                           <div className="rounded-xl border border-black/5 dark:border-white/5 px-2.5 py-2">
                             <p className="text-[10px] text-gray-500 dark:text-white/40">Raised</p>
-                            <p className="text-sm font-bold font-mono mt-0.5">{fmtSol(l.solRaised)} SOL</p>
+                            <p className="text-sm font-bold font-mono mt-0.5">{fmtSol(l.quoteRaised ?? l.solRaised)} {l.quoteSymbol === "USDC" ? "USDC" : "SOL"}</p>
                             <p className="text-[10px] font-mono text-gray-400 dark:text-white/40">
-                              {l.solRaised != null ? formatSolUsd(l.solRaised, price) : "—"}
+                              {(l.quoteRaised ?? l.solRaised) == null
+                                ? "—"
+                                : l.quoteSymbol === "USDC"
+                                  ? "≈ $" + (l.quoteRaised ?? l.solRaised ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                                  : formatSolUsd(l.solRaised, price)}
                             </p>
                           </div>
                           <div className="rounded-xl border border-black/5 dark:border-white/5 px-2.5 py-2">

@@ -542,7 +542,9 @@ async function initDbSchemaStatements() {
       image_url TEXT,
       start_time INTEGER,
       end_time INTEGER,
-      created_at INTEGER NOT NULL
+      created_at INTEGER NOT NULL,
+      quote_mint TEXT DEFAULT 'So11111111111111111111111111111111111111112',
+      quote_symbol TEXT DEFAULT 'SOL'
     )`,
     "CREATE INDEX IF NOT EXISTS idx_fair_launches_network_created ON fair_launches(network, created_at DESC)",
   ]);
