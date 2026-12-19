@@ -47,17 +47,17 @@ const PRODUCTS: Product[] = [
   { index: "03", href: "/wallet", title: "Wallets", blurb: "A Solana wallet secured by Face ID. Get SOL, send, and manage it all.", icon: Wallet, accent: "#e879f9" },
   { index: "04", href: "/multisig", title: "Multisig", blurb: "Shared wallets with multiple signers — for couples, teams, and DAOs.", icon: ShieldCheck, accent: "#60a5fa" },
   { index: "05", href: "/pay", title: "Payments", blurb: "Create a Solana Pay link or QR anyone can pay with, in SOL or USDC.", icon: CreditCard, accent: "#a855f7" },
-  { index: "05b", href: "/pos", title: "POS", blurb: "Point of sale — charge, tip, big QR, live payment confirm.", icon: CreditCard, accent: "#8b5cf6" },
-  { index: "05c", href: "/sub", title: "Subscriptions", blurb: "Credits packs and on-chain USDC plans.", icon: Sparkles, accent: "#e879f9" },
-  { index: "06", href: "/gift", title: "Gifts", blurb: "Send SOL with a link — even to people without a wallet. They claim it with Face ID.", icon: Gift, accent: "#f59e0b" },
-  { index: "06b", href: "/poap", title: "POAP", blurb: "Proof you were there. Create a drop, share a QR, collectors claim with Face ID.", icon: Award, accent: "#8b5cf6" },
-  { index: "07", href: "/earn", title: "Earn", blurb: "Protected USDC yield. Deposit and withdraw with your passkey.", icon: TrendingUp, accent: "#34d399" },
-  { index: "08", href: "/loan", title: "Loan", blurb: "Supply assets to earn yield, or borrow against collateral.", icon: Landmark, accent: "#84cc16" },
-  { index: "09", href: "/stake", title: "Stake", blurb: "Native SOL staking to validators. Delegate, deactivate, withdraw.", icon: Landmark, accent: "#a78bfa" },
-  { index: "10", href: "/lst", title: "Liquid stake", blurb: "Stay liquid while staked — jitoSOL, mSOL, INF, and more.", icon: Droplets, accent: "#22d3ee" },
-  { index: "11", href: "/punt", title: "Punt", blurb: "Live odds, free picks, and prediction markets. Link out to more boards.", icon: Trophy, accent: "#4ade80" },
-  { index: "12", href: "/receipt", title: "Receipts", blurb: "Turn any Solana signature into a clean, shareable payment receipt.", icon: Receipt, accent: "#fb923c" },
-  { index: "13", href: "/draw", title: "Fair Draw", blurb: "Provably fair raffles and random picks with verifiable entropy.", icon: Dices, accent: "#a78bfa" },
+  { index: "06", href: "/pos", title: "POS", blurb: "Point of sale — charge, tip, big QR, live payment confirm.", icon: CreditCard, accent: "#8b5cf6" },
+  { index: "07", href: "/sub", title: "Subscriptions", blurb: "Credits packs and on-chain USDC plans.", icon: Sparkles, accent: "#e879f9" },
+  { index: "08", href: "/gift", title: "Gifts", blurb: "Send SOL with a link — even to people without a wallet. They claim it with Face ID.", icon: Gift, accent: "#f59e0b" },
+  { index: "09", href: "/poap", title: "POAP", blurb: "Proof you were there. Create a drop, share a QR, collectors claim with Face ID.", icon: Award, accent: "#8b5cf6" },
+  { index: "10", href: "/earn", title: "Earn", blurb: "Protected USDC yield. Deposit and withdraw with your passkey.", icon: TrendingUp, accent: "#34d399" },
+  { index: "11", href: "/loan", title: "Loan", blurb: "Supply assets to earn yield, or borrow against collateral.", icon: Landmark, accent: "#84cc16" },
+  { index: "12", href: "/stake", title: "Stake", blurb: "Native SOL staking to validators. Delegate, deactivate, withdraw.", icon: Landmark, accent: "#a78bfa" },
+  { index: "13", href: "/lst", title: "Liquid stake", blurb: "Stay liquid while staked — jitoSOL, mSOL, INF, and more.", icon: Droplets, accent: "#22d3ee" },
+  { index: "14", href: "/punt", title: "Punt", blurb: "Live odds, free picks, and prediction markets. Link out to more boards.", icon: Trophy, accent: "#4ade80" },
+  { index: "15", href: "/receipt", title: "Receipts", blurb: "Turn any Solana signature into a clean, shareable payment receipt.", icon: Receipt, accent: "#fb923c" },
+  { index: "16", href: "/draw", title: "Fair Draw", blurb: "Provably fair raffles and random picks with verifiable entropy.", icon: Dices, accent: "#a78bfa" },
 ];
 
 const MARQUEE = [
@@ -91,15 +91,8 @@ function KineticHeadline({ lines }: { lines: string[] }) {
   return (
     <h1 className="text-[clamp(2.75rem,9vw,7.5rem)] font-bold leading-[0.95] tracking-[-0.04em]">
       {lines.map((line, li) => (
-        <span key={li} className="block overflow-hidden">
-          <motion.span
-            className="block"
-            initial={{ y: "110%" }}
-            animate={{ y: 0 }}
-            transition={{ duration: 0.9, ease: EASE, delay: 0.15 + li * 0.12 }}
-          >
-            {line}
-          </motion.span>
+        <span key={li} className="block">
+          {line}
         </span>
       ))}
     </h1>
@@ -185,7 +178,7 @@ export function MarketingSplash({
         }}
       />
 
-      <header className="fixed top-0 inset-x-0 z-50">
+      <header className="fixed top-0 inset-x-0 z-50 border-b border-white/10 bg-[#08070d]/95 backdrop-blur-xl">
         <div className="mx-auto max-w-7xl px-5 sm:px-8 py-4 flex items-center justify-between">
           <Link href="/home" className="flex items-center gap-2">
             <img src="/icon-192.png" alt="" className="w-7 h-7 rounded-lg" />
@@ -194,12 +187,6 @@ export function MarketingSplash({
             </span>
           </Link>
           <div className="flex items-center gap-2">
-            <Link
-              href="/splash"
-              className="hidden sm:inline-flex items-center justify-center min-h-[44px] px-4 rounded-full text-sm font-medium text-white/70 hover:bg-white/10 border border-white/15 touch-manipulation active:scale-[0.98] transition"
-            >
-              Splash
-            </Link>
             <Link
               href="/"
               className="group inline-flex items-center justify-center gap-1.5 min-h-[44px] text-sm font-semibold rounded-full bg-white text-black px-5 hover:bg-zinc-200 touch-manipulation active:scale-[0.98] transition"
@@ -276,11 +263,7 @@ export function MarketingSplash({
               </motion.p>
 
 
-              <motion.div
-                variants={revealUp}
-                initial="hidden"
-                animate="show"
-                custom={7}
+              <div
                 className="mt-10 flex flex-col sm:flex-row items-start sm:items-center gap-3"
               >
                 <CreateCta variant="hero" showHint={false} />
@@ -322,7 +305,7 @@ export function MarketingSplash({
                 >
                   Explore what you can build
                 </a>
-              </motion.div>
+              </div>
             </motion.div>
 
             <motion.div
@@ -484,7 +467,7 @@ export function MarketingSplash({
       </section>
 
       <footer className="relative z-10 border-t border-white/10">
-        <div className="mx-auto max-w-7xl px-5 sm:px-8 py-10 flex flex-col sm:flex-row items-center justify-between gap-4">
+        <div className="mx-auto max-w-7xl px-5 sm:px-8 py-10 pb-12 flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-2">
             <img src="/icon-192.png" alt="" className="w-6 h-6 rounded-md" />
             <span className="font-bold tracking-tight">
@@ -522,9 +505,6 @@ export function MarketingSplash({
             </Link>
           </div>
         </div>
-        <p className="text-center text-[10px] text-white/25 pb-6 px-4">
-          Hero effect: Canvas UI Particle Reveal. Falls back to crisp HTML when canvas capture is unavailable.
-        </p>
       </footer>
     </div>
   );

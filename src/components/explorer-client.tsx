@@ -208,7 +208,7 @@ export function ExplorerClient() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-white dark:bg-black flex items-center justify-center text-sm text-gray-500">
+        <div className="min-h-screen bg-transparent flex items-center justify-center text-sm text-gray-500 dark:text-white/50">
           Loading explorer…
         </div>
       }

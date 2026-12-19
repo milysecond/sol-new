@@ -48,6 +48,13 @@ html.dark body {
   }
 }
 
+/* Site footer sits outside <main>; keep its links above the fixed mobile bottom nav */
+@media (max-width: 639px) {
+  footer {
+    padding-bottom: calc(5rem + env(safe-area-inset-bottom));
+  }
+}
+
 /* iPad / tablet: roomy page gutters without phone bottom bar */
 @media (min-width: 640px) and (max-width: 1023px) {
   main {

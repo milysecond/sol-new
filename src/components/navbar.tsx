@@ -568,15 +568,13 @@ export function Navbar() {
                 >
                   {loading ? "..." : "Connect"}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => void connect({ createNew: true })}
-                  disabled={loading}
-                  className="bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 text-gray-600 dark:text-white/60 text-sm rounded-xl px-3 py-2 min-h-[40px] transition cursor-pointer disabled:opacity-50 hidden sm:block"
-                  title="Only if you need a brand-new wallet"
+                <Link
+                  href="/wallet/get"
+                  className="bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 text-gray-700 dark:text-white/85 text-sm rounded-xl px-3 py-2 min-h-[40px] transition hidden sm:flex items-center whitespace-nowrap"
+                  title="Create a brand-new wallet"
                 >
-                  New
-                </button>
+                  New wallet
+                </Link>
                 <Link
                   href="/wallet/find"
                   className="bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 text-gray-600 dark:text-white/60 text-sm rounded-xl px-3 py-2 min-h-[40px] transition hidden sm:flex items-center"

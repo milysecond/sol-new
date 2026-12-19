@@ -228,7 +228,7 @@ export function DesktopRail({ enabled }: { enabled: boolean }) {
           role="menu"
           aria-label="More tools"
           data-testid="rail-more-menu"
-          className="hidden md:flex fixed z-[95] left-[84px] xl:left-[268px] bottom-4 top-4 w-[min(560px,calc(100vw-300px))] flex-col rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-black shadow-[0_0_15px_rgba(255,255,255,0.08),0_8px_30px_rgba(0,0,0,0.5)] overflow-hidden"
+          className="hidden md:flex fixed z-[95] left-[84px] xl:left-[268px] bottom-4 top-4 w-[min(560px,calc(100vw-390px))] xl:w-[min(560px,calc(100vw-300px))] flex-col rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-black shadow-[0_0_15px_rgba(255,255,255,0.08),0_8px_30px_rgba(0,0,0,0.5)] overflow-hidden"
         >
           <div className="shrink-0 px-3 pt-3 pb-2 border-b border-black/5 dark:border-white/10">
             <div className="relative">
