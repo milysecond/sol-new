@@ -199,6 +199,6 @@ export const config = {
     /*
      * Run on all paths except static assets / Next internals.
      */
-    "/((?!_next/static|_next/image|favicon.ico|icon-|apple-touch|og\\.png|manifest\\.json|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|txt|xml|wasm)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|api/testers/video$|icon-|apple-touch|og\\.png|manifest\\.json|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|txt|xml|wasm)$).*)",
   ],
 };
