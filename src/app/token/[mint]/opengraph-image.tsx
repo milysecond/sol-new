@@ -1,3 +1,4 @@
+import { fetchLogo } from "@/lib/og";
 import { ImageResponse } from "next/og";
 
 export const alt = "Token launched on sol.new";
@@ -102,7 +103,7 @@ export default async function OpengraphImage({ params }: { params: Promise<{ min
 
   const [imageDataUrl, logoDataUrl, interReg, interBold, interExtra, mono] = await Promise.all([
     fetchImageDataUrl(rawImage),
-    fetchImageDataUrl(`${API_BASE}/icon-512.png`),
+    fetchLogo(),
     fetchFont(FONTS.interRegular),
     fetchFont(FONTS.interBold),
     fetchFont(FONTS.interExtraBold),
