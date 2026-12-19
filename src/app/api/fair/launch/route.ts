@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import { rpcUrlFor } from "@/lib/rpc-server";
-import { redactRpcError } from "@/lib/redact-error";
+import { redactRpcError, sanitizeErrorMessage } from "@/lib/redact-error";
 import { clientIpFrom, hitRateLimits } from "@/lib/rate-limit";
 import { devWalletConfigured, loadDevWallet } from "@/lib/create-token/dev-wallet";
 import {
@@ -107,6 +107,21 @@ async function sendAndConfirmHttp(
   }
 
   throw lastErr;
+}
+
+/** Pull program logs out of web3.js SendTransactionError / Simulation errors (redacted). */
+async function extractSimulationLogs(e: unknown, connection: Connection): Promise<string[] | null> {
+  try {
+    const anyErr = e as { logs?: unknown; getLogs?: (c?: unknown) => Promise<string[]> };
+    let logs: unknown = Array.isArray(anyErr?.logs) ? anyErr.logs : null;
+    if (!logs && typeof anyErr?.getLogs === "function") {
+      logs = await anyErr.getLogs(connection).catch(() => null);
+    }
+    if (!Array.isArray(logs)) return null;
+    return logs.slice(-40).map((l) => sanitizeErrorMessage(String(l)));
+  } catch {
+    return null;
+  }
 }
 
 function fail(error: string, status = 400) {
@@ -300,7 +315,20 @@ export async function POST(req: NextRequest) {
     if (e instanceof VanityUnavailableError) {
       return fail(e.message, 409);
     }
-    console.error("fair/launch error", redactRpcError(e));
+    // Log the real failure server-side, including simulation logs, so a generic
+    // client message ("The transaction failed simulation…") can be debugged.
+    const simLogs = await extractSimulationLogs(e, connection);
+    console.error(
+      "fair/launch error",
+      JSON.stringify({
+        network,
+        vanityCategory,
+        mint: vanityKeypair?.publicKey.toBase58() ?? null,
+        tx1Landed,
+        message: redactRpcError(e),
+        logs: simLogs,
+      }),
+    );
     return fail(redactRpcError(e, "Failed to launch Fair pool."), 500);
   }
 }
