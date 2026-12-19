@@ -12,7 +12,7 @@ import { Spinner } from "@/components/spinner";
 import { useWallet } from "@/lib/wallet-context";
 import { useNetwork } from "@/lib/network";
 import { getPasskeyKeypair } from "@/lib/passkey-wallet";
-import { broadcastSignedTx } from "@/lib/broadcast-tx";
+import { broadcastSignedTx, cosignAndBroadcastTx } from "@/lib/broadcast-tx";
 import { verifyPoolTx } from "@/lib/verify-tx";
 import { friendlyError } from "@/lib/friendly-errors";
 import { fetchWalletTokens, NATIVE_SOL_MINT, USDC_MAINNET, type WalletToken } from "@/lib/wallet-tokens";
@@ -280,6 +280,7 @@ export default function PoolPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           owner: publicKey,
+          signFirst: !passkey,
           baseMint: info.mint,
           quote,
           baseAmount,
@@ -292,6 +293,7 @@ export default function PoolPage() {
         ok?: boolean;
         error?: string;
         transaction?: string;
+        cosignToken?: string;
         pool?: string;
         blockhash?: string;
         lastValidBlockHeight?: number;
@@ -314,8 +316,13 @@ export default function PoolPage() {
       }
 
       setStatus("sending");
-      const raw = signed.serialize({ requireAllSignatures: true, verifySignatures: false });
-      const signature = await broadcastSignedTx(raw, { rpc, rotateMainnetRpc, skipPreflight: false });
+      const signature =
+        !passkey && built.cosignToken
+          ? await cosignAndBroadcastTx(signed, built.cosignToken)
+          : await broadcastSignedTx(
+              signed.serialize({ requireAllSignatures: true, verifySignatures: false }),
+              { rpc, rotateMainnetRpc, skipPreflight: false },
+            );
 
       setStatus("confirming");
       const connection = new Connection(rpc, "confirmed");

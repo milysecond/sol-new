@@ -13,6 +13,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { Connection, PublicKey, Transaction, VersionedTransaction } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import bs58 from "bs58";
+import nacl from "tweetnacl";
+import { sealCosignToken } from "@/lib/cosign-token";
 import { mainnetRpcUrl } from "@/lib/rpc-server";
 import { clientIpFrom, hitRateLimits, type RateRule } from "@/lib/rate-limit";
 import { notifyEvent } from "@/lib/notify";
@@ -257,8 +259,20 @@ export async function POST(req: NextRequest) {
     const spend = typeof post === "number" ? devBalance - post : Number.POSITIVE_INFINITY;
     if (!(spend <= MAX_DEV_SPEND_LAMPORTS)) throw new UserFacing("Could not prepare this change. Try again.", 502);
 
-    tx.partialSign(dev);
-    const signature = bs58.encode(tx.signatures[0]!.signature!);
+    const signFirst = Boolean(body.signFirst || body.walletKind === "external");
+    let signature: string;
+    let cosignToken: string | undefined;
+    if (signFirst) {
+      signature = bs58.encode(nacl.sign.detached(tx.serializeMessage(), dev.secretKey));
+      cosignToken = await sealCosignToken({
+        tx,
+        userPubkey: owner.toBase58(),
+        sponsorPubkey: dev.publicKey.toBase58(),
+      });
+    } else {
+      tx.partialSign(dev);
+      signature = bs58.encode(tx.signatures[0]!.signature!);
+    }
 
     void notifyEvent(
       { kind: "manage_token_built", emoji: "🛠️", title: "Token manager: tx built", fields: { ...fields, devSpendSol: (spend / 1e9).toFixed(6) } },
@@ -268,6 +282,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       ok: true,
       transaction: tx.serialize({ requireAllSignatures: false, verifySignatures: false }).toString("base64"),
+      ...(cosignToken ? { cosignToken } : {}),
       signature,
       metadataUri,
       blockhash: latest.blockhash,

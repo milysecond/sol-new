@@ -263,7 +263,7 @@ export default function ManageTokenPage() {
         }
         passkey = keypair;
       }
-      const body: Record<string, unknown> = { owner: publicKey, mint: mintParam, action, ...payload };
+      const body: Record<string, unknown> = { owner: publicKey, mint: mintParam, action, signFirst: !passkey, ...payload };
       if (opts?.logo) {
         stage("uploading");
         const up = await uploadLogo(opts.logo);

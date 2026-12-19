@@ -14,7 +14,7 @@ import { LaunchTypeChoice } from "@/components/launch-type-choice";
 import { useWallet } from "@/lib/wallet-context";
 import { useNetwork } from "@/lib/network";
 import { getPasskeyKeypair } from "@/lib/passkey-wallet";
-import { broadcastSignedTx } from "@/lib/broadcast-tx";
+import { broadcastSignedTx, cosignAndBroadcastTx } from "@/lib/broadcast-tx";
 import { friendlyError } from "@/lib/friendly-errors";
 import { analytics } from "@/lib/analytics";
 import { jupiterBuyUrl } from "@/lib/manage-token/links";
@@ -152,6 +152,7 @@ export default function CurveLaunchPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           owner: publicKey,
+          signFirst: !passkey,
           name,
           symbol: ticker,
           description,
@@ -166,6 +167,7 @@ export default function CurveLaunchPage() {
         ok?: boolean;
         error?: string;
         transaction?: string;
+        cosignToken?: string;
         mint?: string;
         pool?: string;
         metadataUri?: string;
@@ -190,8 +192,13 @@ export default function CurveLaunchPage() {
       }
 
       setStatus("sending");
-      const raw = signed.serialize({ requireAllSignatures: true, verifySignatures: false });
-      const signature = await broadcastSignedTx(raw, { rpc, rotateMainnetRpc, skipPreflight: false });
+      const signature =
+        !passkey && built.cosignToken
+          ? await cosignAndBroadcastTx(signed, built.cosignToken)
+          : await broadcastSignedTx(
+              signed.serialize({ requireAllSignatures: true, verifySignatures: false }),
+              { rpc, rotateMainnetRpc, skipPreflight: false },
+            );
 
       setStatus("confirming");
       const connection = new Connection(rpc, "confirmed");

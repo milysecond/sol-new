@@ -345,7 +345,7 @@ export default function GiftPage() {
       }
 
       const connection = new Connection(rpc, "confirmed");
-      let tx = Transaction.from(Buffer.from(created.transaction, "base64"));
+      const tx = Transaction.from(Buffer.from(created.transaction, "base64"));
       // Ensure fee payer + blockhash are set for wallet simulators
       tx.feePayer = new PublicKey(publicKey);
       if (created.blockhash) tx.recentBlockhash = created.blockhash;
@@ -354,35 +354,23 @@ export default function GiftPage() {
 
       if (walletKind === "external") {
         setStatus("auth");
-        const {
-          signAndSendWithExternal,
-          signTransactionWithInjected,
-        } = await import("@/lib/external-wallet");
+        const { signTransactionWithInjected } = await import("@/lib/external-wallet");
 
-        // Prefer wallet-native sign+send (mobile Phantom etc.)
-        const sent = await signAndSendWithExternal(tx, {
+        // Use signTransaction + our own RPC with preflight (per Phantom's guidance)
+        const signed = await signTransactionWithInjected(tx);
+        setStatus("sending");
+        const raw =
+          typeof (signed as Transaction).serialize === "function"
+            ? (signed as Transaction).serialize({
+                requireAllSignatures: true,
+                verifySignatures: false,
+              })
+            : Buffer.from(signed as unknown as ArrayBuffer);
+        signature = await broadcastSignedTx(raw, {
+          rpc,
+          rotateMainnetRpc,
           skipPreflight: false,
-          maxRetries: 3,
         });
-        if (sent) {
-          signature = sent;
-        } else {
-          const signed = await signTransactionWithInjected(tx);
-          setStatus("sending");
-          // signed may be Transaction or opaque — normalize serialize
-          const raw =
-            typeof (signed as Transaction).serialize === "function"
-              ? (signed as Transaction).serialize({
-                  requireAllSignatures: false,
-                  verifySignatures: false,
-                })
-              : Buffer.from(signed as unknown as ArrayBuffer);
-          signature = await broadcastSignedTx(raw, {
-            rpc,
-            rotateMainnetRpc,
-            skipPreflight: false,
-          });
-        }
       } else {
         if (!sender) throw new Error("Passkey authentication required. Gift was not sent.");
         // Fresh blockhash after Face ID so the tx doesn't expire mid-prompt
