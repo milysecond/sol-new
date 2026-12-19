@@ -36,7 +36,7 @@ if (build.status !== 0) process.exit(build.status ?? 1);
 
 const dir = mkdtempSync(path.join(os.tmpdir(), "solnew-pass2-"));
 const env = { ...process.env, TURSO_URL: `file:${path.join(dir, "test.db")}`, TURSO_AUTH_TOKEN: "" };
-for (const k of ["BRIDGE_WEBHOOK_PUBLIC_KEY", "ORYNTH_WEBHOOK_SECRET", "NEXT_PUBLIC_SITE_URL"]) delete env[k];
+for (const k of ["BRIDGE_WEBHOOK_PUBLIC_KEY", "NEXT_PUBLIC_SITE_URL"]) delete env[k];
 const run = spawnSync(process.execPath, ["--test", "--test-concurrency=1", outfile], { stdio: "inherit", env });
 rmSync(dir, { recursive: true, force: true });
 process.exit(run.status ?? 1);

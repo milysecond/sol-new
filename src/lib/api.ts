@@ -1,3 +1,4 @@
+import { withDefaultSocials } from "@/lib/default-socials";
 export async function uploadImage(file: File): Promise<{ url: string; preview: string }> {
   const form = new FormData();
   form.append("image", file);
@@ -22,9 +23,11 @@ export async function uploadMetadata(meta: {
     image: meta.image || "",
     createdOn: "sol.new",
   };
-  if (meta.website) metadata.website = meta.website;
-  if (meta.twitter) metadata.twitter = meta.twitter;
-  if (meta.telegram) metadata.telegram = meta.telegram;
+  // Empty website / X / Telegram fall back to sol.new's own links.
+  const socials = withDefaultSocials(meta);
+  metadata.website = socials.website;
+  metadata.twitter = socials.twitter;
+  metadata.telegram = socials.telegram;
 
   const res = await fetch("/api/metadata", {
     method: "POST",

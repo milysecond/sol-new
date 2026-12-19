@@ -1,3 +1,4 @@
+import { withDefaultSocials } from "@/lib/default-socials";
 /**
  * /create token creator: input validation, supply math, Pump-style metadata
  * JSON and the single atomic SPL Token + Metaplex CreateMetadataAccountV3 tx.
@@ -162,7 +163,9 @@ export function validateCreateInput(body: Record<string, unknown>): ValidationRe
 /** Off-chain metadata JSON (pump.fun-compatible + Metaplex fungible standard). */
 export function buildMetadataJson(v: CreateTokenInput, imageContentType = "image/png"): Record<string, unknown> {
   const extensions: Record<string, string> = {};
-  for (const k of ["website", "twitter", "telegram", "discord"] as const) if (v[k]) extensions[k] = v[k];
+  // Empty website / X / Telegram fall back to sol.new's own links.
+  const withDefaults = withDefaultSocials(v);
+  for (const k of ["website", "twitter", "telegram", "discord"] as const) if (withDefaults[k]) extensions[k] = withDefaults[k];
   return {
     name: v.name,
     symbol: v.symbol,

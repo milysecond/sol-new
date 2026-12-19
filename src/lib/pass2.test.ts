@@ -32,10 +32,8 @@ import {
   WALLET_AUTH_MAX_AGE_MS,
 } from "./wallet-auth";
 import { requireBridgeWallet } from "./bridge-auth";
-import { verifyOrynthWebhook } from "./orynth";
 import { verifyBridgeWebhookSignature } from "./bridge";
 import { POST as bridgeWebhookPOST } from "../app/api/bridge/webhook/route";
-import { POST as orynthWebhookPOST } from "../app/api/orynth/webhook/route";
 import { canonicalSiteOrigin, checkGeoLock, isGeoLocked, publicDrop, publicGeoSummary, type PoapDrop } from "./poap";
 import { lockPoapMint, releasePoapMint, finishPoapMint, reservePoapClaim } from "./poap-claims";
 import { safeFetchBytes } from "./safe-fetch";
@@ -263,20 +261,6 @@ test("P2-H4: Bridge webhook rejects unsigned events when the key is set", async 
     assert.equal((await bridgeWebhookPOST(req)).status, 401);
   } finally {
     delete process.env.BRIDGE_WEBHOOK_PUBLIC_KEY;
-  }
-});
-test("P2-H4: Orynth webhook returns 503 without secret, 401 on bad HMAC", async () => {
-  delete process.env.ORYNTH_WEBHOOK_SECRET;
-  const mk = () => new NextRequest("https://sol.new/api/orynth/webhook", { method: "POST", body: "{}", headers: { "x-orynth-signature": "deadbeef" } });
-  assert.equal((await orynthWebhookPOST(mk())).status, 503);
-  assert.equal(verifyOrynthWebhook("{}", "deadbeef"), false);
-  process.env.ORYNTH_WEBHOOK_SECRET = "s3cret";
-  try {
-    assert.equal((await orynthWebhookPOST(mk())).status, 401);
-    const { createHmac } = await import("node:crypto");
-    assert.equal(verifyOrynthWebhook("{}", createHmac("sha256", "s3cret").update("{}").digest("hex")), true);
-  } finally {
-    delete process.env.ORYNTH_WEBHOOK_SECRET;
   }
 });
 
