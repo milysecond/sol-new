@@ -329,7 +329,7 @@ export default function GetPage() {
               <p className="text-xs text-gray-500 dark:text-white/40 uppercase tracking-wider">Scan to send</p>
               <div className="bg-white rounded-xl p-4">
                 {publicKey ? (
-                  <QrCode data={`solana:${publicKey}`} size={200} className="w-[200px] h-[200px]" />
+                  <QrCode data={`solana:${publicKey}`} size={200} className="w-[200px] h-[200px] max-sm:!w-[160px] max-sm:!h-[160px]" />
                 ) : null}
               </div>
               <p className="text-xs text-gray-400 dark:text-white/30">Works with any Solana wallet</p>
