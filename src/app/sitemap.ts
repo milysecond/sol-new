@@ -47,6 +47,7 @@ const STATIC_ROUTES: {
   { path: "/compare", priority: 0.7, freq: "weekly" },
   { path: "/docs", priority: 0.7, freq: "weekly" },
   { path: "/fees", priority: 0.6, freq: "weekly" },
+  { path: "/fair/launches", priority: 0.8, freq: "hourly" },
   { path: "/amm-demo", priority: 0.6, freq: "monthly" },
   { path: "/quantum", priority: 0.5, freq: "monthly" },
   { path: "/card", priority: 0.6, freq: "weekly" },

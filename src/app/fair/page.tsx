@@ -258,6 +258,13 @@ export default function FairLaunchPage() {
               >
                 <ArrowLeft size={16} /> Launch styles
               </Link>
+              <div className="flex items-center gap-2">
+              <Link
+                href="/fair/launches"
+                className="inline-flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-full border border-green-500/30 bg-green-500/10 text-green-600 dark:text-green-400 hover:bg-green-500/20 transition"
+              >
+                Browse live launches →
+              </Link>
               <button
                 type="button"
                 onClick={toggle}
@@ -271,6 +278,7 @@ export default function FairLaunchPage() {
               >
                 {network}
               </button>
+              </div>
             </div>
 
             {/* Hero */}
