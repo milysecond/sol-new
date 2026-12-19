@@ -2,6 +2,7 @@
 
 import { useRef, useState, useEffect } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   motion,
   useMotionValue,
@@ -114,6 +115,39 @@ export function MarketingSplash({
   connect: (u?: string | { createNew?: boolean }) => Promise<string | null>;
   loading: boolean;
 }) {
+  const router = useRouter();
+  const [walletTimedOut, setWalletTimedOut] = useState(false);
+  const walletTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (walletTimer.current) clearTimeout(walletTimer.current); }, []);
+
+  /**
+   * "Create my wallet": run passkey creation, but never leave the button stuck on
+   * "Setting up…". If the OS prompt never resolves, reset after 30s; on success
+   * go to the new wallet.
+   */
+  const createWallet = async () => {
+    setWalletTimedOut(false);
+    if (walletTimer.current) clearTimeout(walletTimer.current);
+    let timedOut = false;
+    walletTimer.current = setTimeout(() => {
+      timedOut = true;
+      setWalletTimedOut(true);
+    }, 30_000);
+    try {
+      const pk = await connect({ createNew: true });
+      if (pk && pk.length >= 32) {
+        router.push("/wallet/get");
+        return;
+      }
+    } catch {
+      /* connect() reports its own errors */
+    } finally {
+      if (walletTimer.current) clearTimeout(walletTimer.current);
+      walletTimer.current = null;
+      if (!timedOut) setWalletTimedOut(false);
+    }
+  };
+  const walletBusy = loading && !walletTimedOut;
   const heroRef = useRef<HTMLDivElement>(null);
 
   const mx = useMotionValue(0.5);
@@ -261,11 +295,11 @@ export function MarketingSplash({
                 ) : (
                   <button
                     type="button"
-                    onClick={() => connect({ createNew: true })}
-                    disabled={loading}
+                    onClick={() => void createWallet()}
+                    disabled={walletBusy}
                     className="group inline-flex items-center justify-center gap-2 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] font-semibold min-h-[52px] w-full sm:w-auto px-6 text-base text-white touch-manipulation active:scale-[0.98] transition disabled:opacity-60 cursor-pointer"
                   >
-                    {loading ? (
+                    {walletBusy ? (
                       <>
                         <Spinner size={16} className="text-white" /> Setting up…
                       </>
@@ -276,6 +310,11 @@ export function MarketingSplash({
                       </>
                     )}
                   </button>
+                )}
+                {walletTimedOut && (
+                  <p className="w-full text-sm text-amber-300" role="status">
+                    Passkey setup didn&apos;t finish. Close any passkey prompt and tap “Create my wallet” again.
+                  </p>
                 )}
                 <a
                   href="#products"
@@ -413,11 +452,11 @@ export function MarketingSplash({
             ) : (
               <button
                 type="button"
-                onClick={() => connect({ createNew: true })}
-                disabled={loading}
+                onClick={() => void createWallet()}
+                disabled={walletBusy}
                 className="group inline-flex items-center justify-center gap-2 rounded-full bg-white text-black font-bold min-h-[52px] w-full sm:w-auto px-8 text-base hover:bg-zinc-200 touch-manipulation active:scale-[0.98] transition disabled:opacity-60 cursor-pointer"
               >
-                {loading ? (
+                {walletBusy ? (
                   <>
                     <Spinner size={16} className="text-black" /> Setting up…
                   </>
@@ -428,6 +467,11 @@ export function MarketingSplash({
                   </>
                 )}
               </button>
+            )}
+            {walletTimedOut && !publicKey && (
+              <p className="mt-4 text-sm text-amber-300" role="status">
+                Passkey setup didn&apos;t finish. Close any passkey prompt and tap “Create my wallet” again.
+              </p>
             )}
             <Link
               href="/"
