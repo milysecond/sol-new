@@ -16,8 +16,8 @@ import {
   normalizeXHandle,
 } from "@/lib/testers";
 
-type StepId = "intro" | "passkey" | "reward" | "email" | "x" | "feedback" | "video" | "done";
-const STEPS: StepId[] = ["intro", "passkey", "reward", "email", "x", "feedback", "video"];
+type StepId = "intro" | "passkey" | "reward" | "email" | "x" | "tag" | "feedback" | "video" | "done";
+const STEPS: StepId[] = ["intro", "passkey", "reward", "email", "x", "tag", "feedback", "video"];
 
 type Uploaded = { key: string; url: string; name: string; size: number };
 
@@ -51,6 +51,7 @@ export default function TestersPage() {
   const [sameAsPasskey, setSameAsPasskey] = useState(false);
   const [email, setEmail] = useState("");
   const [xHandle, setXHandle] = useState("");
+  const [canTagOnX, setCanTagOnX] = useState<boolean | null>(null);
   const [feedback, setFeedback] = useState("");
   const [videoUrl, setVideoUrl] = useState("");
   const [uploaded, setUploaded] = useState<Uploaded | null>(null);
@@ -84,6 +85,8 @@ export default function TestersPage() {
           return normalizeEmail(email) ? null : "Enter a valid email address.";
         case "x":
           return normalizeXHandle(xHandle) ? null : "Enter your X handle, like @yourname.";
+        case "tag":
+          return canTagOnX === null ? "Please pick Yes or No." : null;
         case "feedback":
           return normalizeFeedback(feedback) ? null : "Please write a little feedback (at least 3 characters).";
         case "video": {
@@ -96,7 +99,7 @@ export default function TestersPage() {
           return null;
       }
     },
-    [passkey, reward, sameAsPasskey, email, xHandle, feedback, videoUrl, uploaded, uploadPct],
+    [passkey, reward, sameAsPasskey, email, xHandle, canTagOnX, feedback, videoUrl, uploaded, uploadPct],
   );
 
   const submit = useCallback(async () => {
@@ -111,6 +114,7 @@ export default function TestersPage() {
           rewardWallet: normalizeWallet(sameAsPasskey ? passkey : reward),
           email: email.trim(),
           xHandle: xHandle.trim(),
+          canTagOnX: canTagOnX ?? undefined,
           feedback,
           videoUrl: videoUrl.trim() || undefined,
           videoFileKey: uploaded?.key,
@@ -130,7 +134,7 @@ export default function TestersPage() {
     } finally {
       setSubmitting(false);
     }
-  }, [passkey, reward, sameAsPasskey, email, xHandle, feedback, videoUrl, uploaded, website]);
+  }, [passkey, reward, sameAsPasskey, email, xHandle, canTagOnX, feedback, videoUrl, uploaded, website]);
 
   const next = useCallback(() => {
     if (submitting) return;
@@ -151,6 +155,16 @@ export default function TestersPage() {
     setStep((s) => Math.min(s + 1, STEPS.length - 1));
   }, [current, validate, submitting, submit, passkey, reward, sameAsPasskey, xHandle]);
 
+  const pickTag = useCallback(
+    (v: boolean) => {
+      setCanTagOnX(v);
+      setError(null);
+      setDir(1);
+      setStep((s) => Math.min(s + 1, STEPS.length - 1));
+    },
+    [],
+  );
+
   const back = useCallback(() => {
     setError(null);
     setDir(-1);
@@ -160,8 +174,16 @@ export default function TestersPage() {
   // Enter advances (Shift+Enter makes a newline in the feedback box).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Enter" || e.shiftKey || e.metaKey || e.ctrlKey) return;
       const t = e.target as HTMLElement | null;
+      if (current === "tag" && !e.metaKey && !e.ctrlKey && !e.altKey && !(t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA"))) {
+        const k = e.key.toLowerCase();
+        if (k === "y" || k === "n") {
+          e.preventDefault();
+          pickTag(k === "y");
+          return;
+        }
+      }
+      if (e.key !== "Enter" || e.shiftKey || e.metaKey || e.ctrlKey) return;
       if (t && (t.tagName === "BUTTON" || t.tagName === "A")) return;
       if (current === "done" || step >= STEPS.length) return;
       e.preventDefault();
@@ -169,7 +191,7 @@ export default function TestersPage() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [next, current, step]);
+  }, [next, current, step, pickTag]);
 
   const uploadFile = (file: File) => {
     setUploadErr(null);
@@ -409,8 +431,47 @@ export default function TestersPage() {
               </Question>
             )}
 
+            {current === "tag" && (
+              <Question
+                n={5}
+                title="Can we tag you publicly on X to say thanks?"
+                hint="We&apos;ll only mention your X handle if you say yes."
+              >
+                <div className="flex flex-col sm:flex-row gap-3" role="radiogroup" aria-label="Can we tag you publicly on X to say thanks?">
+                  {(
+                    [
+                      { v: true, label: "Yes, tag me on X", key: "Y", testid: "testers-tag-yes" },
+                      { v: false, label: "No, keep it private", key: "N", testid: "testers-tag-no" },
+                    ] as const
+                  ).map((o) => {
+                    const selected = canTagOnX === o.v;
+                    return (
+                      <button
+                        key={o.key}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => pickTag(o.v)}
+                        className={`${btnSecondary} justify-start w-full sm:w-auto ${selected ? "ring-2 ring-orange-500" : ""}`}
+                        data-testid={o.testid}
+                      >
+                        <span
+                          className={`h-6 w-6 shrink-0 rounded-md border text-xs font-bold flex items-center justify-center ${
+                            selected ? "bg-orange-500 border-orange-500 text-white" : "border-black/20 dark:border-white/30"
+                          }`}
+                        >
+                          {selected ? <Check size={14} /> : o.key}
+                        </span>
+                        {o.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </Question>
+            )}
+
             {current === "feedback" && (
-              <Question n={5} title="How did testing go?" hint="What worked, any bugs you hit, and suggestions.">
+              <Question n={6} title="How did testing go?" hint="What worked, any bugs you hit, and suggestions.">
                 <textarea
                   autoFocus
                   rows={6}
@@ -433,7 +494,7 @@ export default function TestersPage() {
 
             {current === "video" && (
               <Question
-                n={6}
+                n={7}
                 title="Share a video of you testing"
                 hint="Paste a link (Loom, YouTube, X, Google Drive, iCloud, Dropbox…) or upload the file."
               >

@@ -30,9 +30,15 @@ type Body = {
   feedback?: unknown;
   videoUrl?: unknown;
   videoFileKey?: unknown;
+  /** Whether we may tag the tester publicly on X to say thanks (optional for old clients). */
+  canTagOnX?: unknown;
   /** Honeypot — bots fill this; real users leave empty. */
   website?: unknown;
 };
+
+function tagLabel(v: number | null): string {
+  return v == null ? "not answered" : v ? "yes" : "no";
+}
 
 function originFrom(req: NextRequest): string {
   const host = req.headers.get("x-forwarded-host") || req.headers.get("host") || "sol.new";
@@ -41,7 +47,7 @@ function originFrom(req: NextRequest): string {
 
 async function notifySubmission(req: NextRequest, s: {
   id: string; passkey_wallet: string; reward_wallet: string; email: string; x_handle: string;
-  feedback: string; video_url: string | null; video_file_key: string | null;
+  feedback: string; video_url: string | null; video_file_key: string | null; can_tag_on_x: number | null;
 }) {
   const video = s.video_url || (s.video_file_key ? `${originFrom(req)}/api/testers/video/${s.video_file_key.slice("testers/".length)}` : "");
   try {
@@ -56,6 +62,7 @@ async function notifySubmission(req: NextRequest, s: {
           reward: s.reward_wallet,
           email: s.email,
           x: s.x_handle,
+          canTagOnX: tagLabel(s.can_tag_on_x),
           video,
           feedback: s.feedback.slice(0, 300),
         },
@@ -77,6 +84,7 @@ async function notifySubmission(req: NextRequest, s: {
         ["Reward wallet", s.reward_wallet],
         ["Email", s.email],
         ["X", s.x_handle],
+        ["Can tag on X", tagLabel(s.can_tag_on_x)],
         ["Video", video],
       ];
       await sendEmail({
@@ -137,6 +145,12 @@ export async function POST(req: NextRequest) {
     if (!VIDEO_KEY_RE.test(rawKey)) errors.videoFileKey = "That uploaded video is not valid. Please upload it again.";
     else videoFileKey = rawKey;
   }
+  let canTagOnX: boolean | null = null;
+  if (body.canTagOnX !== undefined && body.canTagOnX !== null) {
+    if (typeof body.canTagOnX === "boolean") canTagOnX = body.canTagOnX;
+    else errors.canTagOnX = "Please answer whether we can tag you on X.";
+  }
+
   if (!videoUrl && !videoFileKey && !errors.videoUrl && !errors.videoFileKey) {
     errors.video = "Add a video link or upload your testing video.";
   }
@@ -186,6 +200,7 @@ export async function POST(req: NextRequest) {
       feedback: feedback!,
       video_url: videoUrl,
       video_file_key: videoFileKey,
+      can_tag_on_x: canTagOnX === null ? null : canTagOnX ? 1 : 0,
       user_agent: (req.headers.get("user-agent") || "").slice(0, 400) || null,
     };
     await insertTesterSubmission(row);
@@ -206,7 +221,7 @@ export async function POST(req: NextRequest) {
  */
 async function sendTesterWebhook(s: {
   id: string; passkey_wallet: string; reward_wallet: string; email: string; x_handle: string;
-  feedback: string; video_url: string | null; video_file_key: string | null;
+  feedback: string; video_url: string | null; video_file_key: string | null; can_tag_on_x: number | null;
 }, origin: string): Promise<void> {
   const url = process.env.TESTERS_WEBHOOK_URL;
   const secret = process.env.TESTERS_WEBHOOK_SECRET;
@@ -223,6 +238,7 @@ async function sendTesterWebhook(s: {
       x_handle: s.x_handle,
       feedback: s.feedback,
       video_url: videoUrl,
+      canTagOnX: s.can_tag_on_x == null ? null : Boolean(s.can_tag_on_x),
       created_at: new Date().toISOString(),
     });
     const t = Math.floor(Date.now() / 1000);
