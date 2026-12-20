@@ -1,0 +1,418 @@
+/**
+ * Pure domain logic, validation, authorization, and Solana v1 transaction
+ * builders for @handle X (Twitter) gifts on sol.new (no Privy).
+ */
+import {
+  Keypair,
+  PublicKey,
+  SystemProgram,
+  TransactionInstruction,
+} from "@solana/web3.js";
+import {
+  TOKEN_PROGRAM_ID,
+  createAssociatedTokenAccountIdempotentInstruction,
+  createCloseAccountInstruction,
+  createTransferCheckedInstruction,
+  getAssociatedTokenAddressSync,
+} from "@solana/spl-token";
+import nacl from "tweetnacl";
+import {
+  buildGiftFundingInstructions,
+  isNativeGiftToken,
+  type GiftToken,
+} from "@/lib/gift-link";
+import {
+  buildV1Transaction,
+  parseV1Transaction,
+  type BuiltV1Transaction,
+  type V1Signer,
+} from "@/lib/solana-v1-tx";
+import type { Network } from "@/lib/network";
+
+export const X_HANDLE_RE = /^[A-Za-z0-9_]{1,15}$/;
+export const X_GIFT_MIN_EXPIRY_SEC = 3_600; // 1 hour
+export const X_GIFT_MAX_EXPIRY_SEC = 2_592_000; // 30 days
+export const X_GIFT_DEFAULT_EXPIRY_SEC = 604_800; // 7 days
+export const SPL_MEMO_PROGRAM_ID = new PublicKey(
+  "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr",
+);
+
+export type XGiftStatus =
+  | "awaiting_funding"
+  | "funded"
+  | "claiming"
+  | "claimed"
+  | "refunding"
+  | "refunded";
+
+export interface XGiftPublic {
+  id: string;
+  giftPubkey: string;
+  sender: string;
+  recipientHandle: string;
+  recipientXId: string | null;
+  token: string;
+  mint: string | null;
+  decimals: number;
+  programId: string | null;
+  amountBase: string;
+  message: string | null;
+  network: Network;
+  status: XGiftStatus;
+  expiresAt: number;
+  claimedBy: string | null;
+  claimSig: string | null;
+  refundSig: string | null;
+  fundingSig: string | null;
+  createdAt: number;
+}
+
+export interface XGiftRow extends XGiftPublic {
+  encSeed: string;
+  encIv: string;
+}
+
+export interface XSessionUser {
+  xId: string;
+  username: string;
+}
+
+/**
+ * Validate and normalize an X handle: trims whitespace, strips a single leading
+ * "@", checks /^[A-Za-z0-9_]{1,15}$/, and returns lowercase. Returns null if invalid.
+ */
+export function normalizeXHandle(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  const stripped = trimmed.startsWith("@") ? trimmed.slice(1) : trimmed;
+  if (!X_HANDLE_RE.test(stripped)) return null;
+  return stripped.toLowerCase();
+}
+
+/** Validate expiry seconds (3600..2592000, default 604800). */
+export function parseExpirySec(
+  raw: unknown,
+): { ok: true; value: number } | { ok: false; error: string } {
+  if (raw === undefined || raw === null || raw === "") {
+    return { ok: true, value: X_GIFT_DEFAULT_EXPIRY_SEC };
+  }
+  const n = Number(raw);
+  if (!Number.isFinite(n) || !Number.isInteger(n)) {
+    return { ok: false, error: "Expiry must be an integer number of seconds" };
+  }
+  if (n < X_GIFT_MIN_EXPIRY_SEC || n > X_GIFT_MAX_EXPIRY_SEC) {
+    return {
+      ok: false,
+      error: "Expiry must be between 1 hour and 30 days",
+    };
+  }
+  return { ok: true, value: n };
+}
+
+/** Format base-unit gift amount into a clean UI string. */
+export function formatXGiftAmount(amountBase: string | bigint, decimals: number): string {
+  const raw = typeof amountBase === "bigint" ? amountBase : BigInt(amountBase || "0");
+  if (decimals <= 0) return raw.toString();
+  const base = BigInt(10) ** BigInt(decimals);
+  const whole = raw / base;
+  const frac = raw % base;
+  if (frac === BigInt(0)) return whole.toString();
+  const fracStr = frac.toString().padStart(decimals, "0").replace(/0+$/, "");
+  return `${whole}.${fracStr.slice(0, Math.min(fracStr.length, 6))}`;
+}
+
+/** Format a short label for a gift token (SOL, USDC, or truncated mint). */
+export function xGiftTokenLabel(token: string, mint?: string | null): string {
+  if (!token || token === "SOL" || token === "So11111111111111111111111111111111111111112") {
+    return "SOL";
+  }
+  if (token === "USDC") return "USDC";
+  if (token.length <= 12) return token;
+  const m = mint || token;
+  return `${m.slice(0, 4)}…${m.slice(-4)}`;
+}
+
+/** Pure authorization check for claiming an X gift. */
+export function checkClaimAuthorization(
+  gift: Pick<XGiftPublic, "status" | "expiresAt" | "recipientHandle" | "recipientXId">,
+  user: XSessionUser | null,
+  nowSec = Math.floor(Date.now() / 1000),
+): { ok: true } | { ok: false; status: number; error: string } {
+  if (!user || !user.xId || !user.username) {
+    return { ok: false, status: 401, error: "Sign in with X to claim this gift" };
+  }
+  if (gift.status === "claimed") {
+    return { ok: false, status: 409, error: "This gift has already been claimed" };
+  }
+  if (gift.status === "refunded") {
+    return { ok: false, status: 410, error: "This gift was refunded to the sender" };
+  }
+  if (gift.status === "awaiting_funding") {
+    return { ok: false, status: 409, error: "This gift has not been funded yet" };
+  }
+  if (gift.status !== "funded") {
+    return { ok: false, status: 409, error: "Gift is currently being processed — try again in a moment" };
+  }
+  if (nowSec >= gift.expiresAt) {
+    return { ok: false, status: 410, error: "This gift has expired" };
+  }
+  if (gift.recipientXId) {
+    if (user.xId !== gift.recipientXId) {
+      return {
+        ok: false,
+        status: 403,
+        error: `This gift is locked to the original @${gift.recipientHandle} X account`,
+      };
+    }
+    return { ok: true };
+  }
+  if (user.username.toLowerCase() !== gift.recipientHandle.toLowerCase()) {
+    return {
+      ok: false,
+      status: 403,
+      error: `Signed in as @${user.username}, but this gift is for @${gift.recipientHandle}`,
+    };
+  }
+  return { ok: true };
+}
+
+/** Pure authorization check for refunding an expired X gift. */
+export function checkRefundAuthorization(
+  gift: Pick<XGiftPublic, "sender" | "status" | "expiresAt">,
+  senderWallet: string,
+  nowSec = Math.floor(Date.now() / 1000),
+): { ok: true } | { ok: false; status: number; error: string } {
+  if (!senderWallet || gift.sender !== senderWallet) {
+    return { ok: false, status: 403, error: "Only the original sender can refund this gift" };
+  }
+  if (gift.status === "claimed") {
+    return { ok: false, status: 409, error: "This gift was already claimed" };
+  }
+  if (gift.status === "refunded") {
+    return { ok: false, status: 409, error: "This gift was already refunded" };
+  }
+  if (gift.status !== "funded") {
+    return { ok: false, status: 409, error: "Gift cannot be refunded in its current state" };
+  }
+  if (nowSec < gift.expiresAt) {
+    return {
+      ok: false,
+      status: 400,
+      error: "Gift has not expired yet — refunds unlock after expiry",
+    };
+  }
+  return { ok: true };
+}
+
+/** Build an SPL Memo v2 instruction (UTF-8 text, no required signers). */
+export function buildMemoInstruction(text: string): TransactionInstruction {
+  return new TransactionInstruction({
+    programId: SPL_MEMO_PROGRAM_ID,
+    keys: [],
+    data: Buffer.from(text, "utf8"),
+  });
+}
+
+export function xGiftClaimMemo(giftId: string, recipientHandle: string): string {
+  return `sol.new X gift ${giftId} to @${recipientHandle.toLowerCase()}`;
+}
+
+export function xGiftRefundMemo(giftId: string): string {
+  return `sol.new X gift ${giftId} refund`;
+}
+
+export function xGiftFundMemo(giftId: string, recipientHandle: string): string {
+  return `sol.new X gift ${giftId} for @${recipientHandle.toLowerCase()}`;
+}
+
+/**
+ * Build an unsigned Solana v1 transaction (SIMD-0385) funding an X gift escrow.
+ * Includes an SPL Memo recording the gift ID and recipient handle.
+ */
+export function buildXGiftFundingV1Tx(params: {
+  giftId: string;
+  recipientHandle: string;
+  sender: PublicKey;
+  giftPubkey: PublicKey;
+  amountBase: bigint;
+  token: GiftToken;
+  network: Network;
+  decimals: number;
+  programId?: string;
+  recentBlockhash: string;
+  priorityFeeLamports?: number;
+}): BuiltV1Transaction {
+  const ixs = buildGiftFundingInstructions(
+    params.sender,
+    params.giftPubkey,
+    params.amountBase,
+    params.token,
+    params.network,
+    { decimals: params.decimals, programId: params.programId },
+  );
+  ixs.push(buildMemoInstruction(xGiftFundMemo(params.giftId, params.recipientHandle)));
+
+  return buildV1Transaction({
+    feePayer: params.sender,
+    recentBlockhash: params.recentBlockhash,
+    instructions: ixs,
+    config: {
+      computeUnitLimit: isNativeGiftToken(params.token) ? 50_000 : 120_000,
+      loadedAccountsDataSizeLimit: 64 * 1024,
+      priorityFeeLamports: params.priorityFeeLamports ?? 1_000,
+    },
+    signers: [],
+    requireAllSignatures: false,
+  });
+}
+
+/**
+ * Sign a Solana v1 transaction's messageBytes with a single keypair and splice
+ * the 64-byte signature into the matching required signer slot.
+ */
+export function signV1TransactionWithKeypair(
+  raw: Uint8Array,
+  secretKey: Uint8Array,
+  publicKey: string,
+): Uint8Array {
+  const parsed = parseV1Transaction(raw);
+  const signerIdx = parsed.accountKeys
+    .slice(0, parsed.numRequiredSignatures)
+    .indexOf(publicKey);
+  if (signerIdx < 0) {
+    throw new Error(`Keypair ${publicKey} is not a required signer on this v1 transaction`);
+  }
+  const sig = nacl.sign.detached(parsed.messageBytes, secretKey);
+  const out = new Uint8Array(raw);
+  const offset = parsed.messageBytes.length + signerIdx * 64;
+  out.set(sig, offset);
+  return out;
+}
+
+export interface SweepTokenBalance {
+  mint: string;
+  amount: bigint;
+  decimals: number;
+  programId: string;
+}
+
+/**
+ * Build a signed Solana v1 transaction (SIMD-0385) sweeping an X gift escrow
+ * to `destination` (claim or refund), with an on-chain SPL Memo instruction.
+ * Supports sponsored fees (feePayerKeypair) or self-paid fallback.
+ */
+export function buildXGiftSweepV1Tx(params: {
+  giftKeypair: Keypair;
+  destination: PublicKey;
+  lamports: number;
+  tokens: SweepTokenBalance[];
+  memo: string;
+  recentBlockhash: string;
+  feePayerKeypair?: Keypair | null;
+  priorityFeeLamports?: number;
+}): BuiltV1Transaction {
+  const {
+    giftKeypair,
+    destination,
+    lamports,
+    tokens,
+    memo,
+    recentBlockhash,
+    feePayerKeypair,
+  } = params;
+  const priorityFeeLamports = params.priorityFeeLamports ?? 1_000;
+  const sponsored = Boolean(
+    feePayerKeypair && !feePayerKeypair.publicKey.equals(giftKeypair.publicKey),
+  );
+  const payerPubkey = sponsored ? feePayerKeypair!.publicKey : giftKeypair.publicKey;
+  const ixs: TransactionInstruction[] = [];
+
+  for (const t of tokens) {
+    if (t.amount <= BigInt(0)) continue;
+    const mint = new PublicKey(t.mint);
+    const programId = t.programId ? new PublicKey(t.programId) : TOKEN_PROGRAM_ID;
+    const giftAta = getAssociatedTokenAddressSync(
+      mint,
+      giftKeypair.publicKey,
+      false,
+      programId,
+    );
+    const destAta = getAssociatedTokenAddressSync(
+      mint,
+      destination,
+      false,
+      programId,
+    );
+    ixs.push(
+      createAssociatedTokenAccountIdempotentInstruction(
+        payerPubkey,
+        destAta,
+        destination,
+        mint,
+        programId,
+      ),
+      createTransferCheckedInstruction(
+        giftAta,
+        mint,
+        destAta,
+        giftKeypair.publicKey,
+        t.amount,
+        t.decimals,
+        [],
+        programId,
+      ),
+      createCloseAccountInstruction(
+        giftAta,
+        sponsored ? payerPubkey : destination,
+        giftKeypair.publicKey,
+        [],
+        programId,
+      ),
+    );
+  }
+
+  // Sweep SOL lamports from escrow
+  const selfFeeReserve = sponsored ? 0 : 5_000 + priorityFeeLamports;
+  const sendLamports = Math.max(0, lamports - selfFeeReserve);
+  if (sendLamports > 0) {
+    ixs.push(
+      SystemProgram.transfer({
+        fromPubkey: giftKeypair.publicKey,
+        toPubkey: destination,
+        lamports: sendLamports,
+      }),
+    );
+  }
+
+  if (ixs.length === 0) {
+    throw new Error("Gift escrow is empty — nothing to sweep");
+  }
+
+  ixs.push(buildMemoInstruction(memo));
+
+  const signers: V1Signer[] = [
+    {
+      publicKey: giftKeypair.publicKey,
+      secretKey: giftKeypair.secretKey,
+    },
+  ];
+  if (sponsored && feePayerKeypair) {
+    signers.push({
+      publicKey: feePayerKeypair.publicKey,
+      secretKey: feePayerKeypair.secretKey,
+    });
+  }
+
+  return buildV1Transaction({
+    feePayer: payerPubkey,
+    recentBlockhash,
+    instructions: ixs,
+    config: {
+      computeUnitLimit: tokens.length > 0 ? 150_000 : 50_000,
+      loadedAccountsDataSizeLimit: 64 * 1024,
+      priorityFeeLamports,
+    },
+    signers,
+    requireAllSignatures: true,
+  });
+}

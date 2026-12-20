@@ -55,6 +55,9 @@ export const PAGE_OG_CARDS: Record<string, PageOgCard> = {
   "/id": { eyebrow: "Names", title: "Get your .sol domain", subtitle: "Register your .sol domain on Solana. Your identity on-chain. Paid in USDC.", cta: "Find a name", accent: "purple" },
   "/browser": { eyebrow: "Browser", title: "Open in your browser", subtitle: "Continue in Safari or Chrome to use your passkey wallet.", cta: "Open sol.new", accent: "blue" },
 
+  // Gifts
+  "/gift/x": { eyebrow: "X Gifts", title: "Send Solana gifts to any @X handle", subtitle: "Lock SOL, USDC, or any SPL token for an X account. Recipient signs in with X and claims in one tap — no Privy, refundable after expiry.", cta: "Open X gifts", accent: "pink" },
+
   // Wallet / payments
   "/get": { eyebrow: "Get funds", title: "Fund your wallet", subtitle: "Receive SOL or USDC on-chain, or buy SOL or USDC with Stripe (US & EU).", cta: "Get funds", accent: "green" },
   "/ramp": { eyebrow: "Buy with Stripe", title: "Buy SOL or USDC with Stripe", subtitle: "Deeplink straight into Stripe checkout. Apple Pay or card (US & EU), sent to your sol.new wallet.", cta: "Buy with Stripe", accent: "purple" },
