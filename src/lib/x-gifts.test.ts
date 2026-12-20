@@ -361,3 +361,96 @@ describe("Canceling unfunded X gift drafts", () => {
     assert.deepEqual(filterVisibleSentXGifts(rows).map((r) => r.id), ["a", "c"]);
   });
 });
+
+import { formatWithThousandsCommas, formatXGiftAmount } from "@/lib/x-gifts";
+import { isValidFeePayerAccount } from "@/lib/fee-payer";
+import { SystemProgram } from "@solana/web3.js";
+
+describe("Thousands commas in displayed gift amounts", () => {
+  it("adds commas to the integer part only", () => {
+    assert.equal(formatWithThousandsCommas("1000"), "1,000");
+    assert.equal(formatWithThousandsCommas("1234567.89"), "1,234,567.89");
+    assert.equal(formatWithThousandsCommas("0.01"), "0.01");
+    assert.equal(formatWithThousandsCommas("999"), "999");
+    assert.equal(formatWithThousandsCommas("123456789012345678.123456789"), "123,456,789,012,345,678.123456789");
+    assert.equal(formatWithThousandsCommas(""), "");
+    assert.equal(formatWithThousandsCommas("1,"), "1,");
+  });
+
+  it("formats X gift amounts with commas and no trailing zeros", () => {
+    assert.equal(formatXGiftAmount("10000000000", 6), "10,000");
+    assert.equal(formatXGiftAmount("1234567890000", 6), "1,234,567.89");
+    assert.equal(formatXGiftAmount("10000000", 9), "0.01");
+    assert.equal(formatXGiftAmount("2500000000000", 9), "2,500");
+  });
+});
+
+describe("Sweep fee payer is always account index 0 (writable signer)", () => {
+  const TEST_BH = bs58.encode(new Uint8Array(32).fill(7));
+  const check = (built: ReturnType<typeof buildXGiftSweepV1Tx>, expected: PublicKey) => {
+    const parsed = parseV1Transaction(built.raw);
+    assert.equal(parsed.versionByte, SOLANA_V1_VERSION_BYTE);
+    assert.equal(parsed.accountKeys[0], expected.toBase58());
+    assert.equal(built.accountKeys[0], expected.toBase58());
+    // Writable signers occupy indices [0, numRequiredSignatures - numReadonlySignedAccounts).
+    assert.ok(parsed.numRequiredSignatures - parsed.numReadonlySignedAccounts >= 1, "index 0 must be a writable signer");
+    assert.equal(verifyV1TransactionSignatures(built.raw), true);
+  };
+
+  it("sponsored claim and refund put the sponsor at index 0", () => {
+    const gift = Keypair.generate();
+    const sponsor = Keypair.generate();
+    for (const memo of [xGiftClaimMemo("abc123", "elonmusk"), xGiftRefundMemo("abc123")]) {
+      const built = buildXGiftSweepV1Tx({
+        giftKeypair: gift,
+        destination: Keypair.generate().publicKey,
+        lamports: 10_005_000,
+        tokens: [],
+        memo,
+        recentBlockhash: TEST_BH,
+        feePayerKeypair: sponsor,
+      });
+      check(built, sponsor.publicKey);
+      assert.ok(built.accountKeys.includes(gift.publicKey.toBase58()));
+    }
+  });
+
+  it("self-paid claim and refund put the escrow at index 0 and leave the fee in the escrow", () => {
+    const gift = Keypair.generate();
+    for (const memo of [xGiftClaimMemo("abc123", "elonmusk"), xGiftRefundMemo("abc123")]) {
+      const built = buildXGiftSweepV1Tx({
+        giftKeypair: gift,
+        destination: Keypair.generate().publicKey,
+        lamports: 10_005_000,
+        tokens: [],
+        memo,
+        recentBlockhash: TEST_BH,
+        feePayerKeypair: null,
+      });
+      check(built, gift.publicKey);
+      assert.equal(parsed0IsSystemTransferLeavingFee(built), true);
+    }
+  });
+
+  function parsed0IsSystemTransferLeavingFee(built: ReturnType<typeof buildXGiftSweepV1Tx>): boolean {
+    const parsed = parseV1Transaction(built.raw);
+    const transfer = parsed.instructions.find(
+      (ix) => parsed.accountKeys[ix.programIdIndex] === SystemProgram.programId.toBase58(),
+    );
+    if (!transfer) return false;
+    const data = Buffer.from(transfer.data);
+    const lamports = Number(data.readBigUInt64LE(4));
+    // 10,005,000 escrow - 6,000 fee reserve = 9,999,000 swept; 6,000 left pays the fee, ending at 0.
+    return lamports === 9_999_000;
+  }
+
+  it("rejects sponsor accounts that cannot pay fees (missing, empty, non-system, executable)", () => {
+    const sys = SystemProgram.programId;
+    assert.equal(isValidFeePayerAccount(null), false);
+    assert.equal(isValidFeePayerAccount({ owner: sys, lamports: 0, executable: false }), false);
+    assert.equal(isValidFeePayerAccount({ owner: sys, lamports: 5_000, executable: false }), false);
+    assert.equal(isValidFeePayerAccount({ owner: new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"), lamports: 10_000_000, executable: false }), false);
+    assert.equal(isValidFeePayerAccount({ owner: sys, lamports: 10_000_000, executable: true }), false);
+    assert.equal(isValidFeePayerAccount({ owner: sys, lamports: 10_000_000, executable: false }), true);
+  });
+});

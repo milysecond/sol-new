@@ -164,16 +164,30 @@ export function parseExpirySec(
   return { ok: true, value: n };
 }
 
-/** Format base-unit gift amount into a clean UI string. */
+/**
+ * Add thousands commas to a plain decimal string without touching precision:
+ * splits integer and fractional parts and groups only the integer part.
+ * Non-numeric strings (empty, partial input like "1.") are returned unchanged.
+ * "1000" -> "1,000", "1234567.89" -> "1,234,567.89", "0.01" -> "0.01".
+ */
+export function formatWithThousandsCommas(value: string | number | bigint): string {
+  const s = String(value).trim();
+  const m = /^(-?)(\d+)(\.\d*)?$/.exec(s);
+  if (!m) return String(value);
+  const grouped = m[2].replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${m[1]}${grouped}${m[3] ?? ""}`;
+}
+
+/** Format base-unit gift amount into a clean UI string (with thousands commas). */
 export function formatXGiftAmount(amountBase: string | bigint, decimals: number): string {
   const raw = typeof amountBase === "bigint" ? amountBase : BigInt(amountBase || "0");
-  if (decimals <= 0) return raw.toString();
+  if (decimals <= 0) return formatWithThousandsCommas(raw.toString());
   const base = BigInt(10) ** BigInt(decimals);
   const whole = raw / base;
   const frac = raw % base;
-  if (frac === BigInt(0)) return whole.toString();
+  if (frac === BigInt(0)) return formatWithThousandsCommas(whole.toString());
   const fracStr = frac.toString().padStart(decimals, "0").replace(/0+$/, "");
-  return `${whole}.${fracStr.slice(0, Math.min(fracStr.length, 6))}`;
+  return `${formatWithThousandsCommas(whole.toString())}.${fracStr.slice(0, Math.min(fracStr.length, 6))}`;
 }
 
 /** Format a short label for a gift token (SOL, USDC, or truncated mint). */

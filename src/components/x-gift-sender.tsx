@@ -26,6 +26,7 @@ import {
   type WalletToken,
 } from "@/lib/wallet-tokens";
 import {
+  formatWithThousandsCommas,
   normalizeXHandle,
   parseXHandleInput,
   signV1TransactionWithKeypair,
@@ -216,7 +217,7 @@ export function XGiftSender() {
     } else {
       if (parsedAmount > selected.uiAmount + 1e-12) {
         setError(
-          `Not enough ${selected.symbol}. You have ${formatTokenUi(selected.uiAmount, selected.decimals)}`,
+          `Not enough ${selected.symbol}. You have ${formatWithThousandsCommas(formatTokenUi(selected.uiAmount, selected.decimals))}`,
         );
         return;
       }
@@ -346,10 +347,10 @@ export function XGiftSender() {
 
       const amountLabel =
         token === "USDC"
-          ? `$${amount} USDC`
+          ? `$${formatWithThousandsCommas(amount)} USDC`
           : isNativeGiftToken(token)
-            ? `${amount} SOL`
-            : `${amount} ${tokenSymbol}`;
+            ? `${formatWithThousandsCommas(amount)} SOL`
+            : `${formatWithThousandsCommas(amount)} ${tokenSymbol}`;
 
       setCreatedGift({
         id: created.id,
@@ -560,7 +561,7 @@ export function XGiftSender() {
                 }}
                 className="text-xs text-purple-600 dark:text-purple-400 hover:underline"
               >
-                Max: {formatTokenUi(selected.uiAmount, selected.decimals)} {selected.symbol}
+                Max: {formatWithThousandsCommas(formatTokenUi(selected.uiAmount, selected.decimals))} {selected.symbol}
               </button>
             )}
           </div>
@@ -724,7 +725,7 @@ export function XGiftSender() {
                 >
                   <TokenMetaRow token={t} />
                   <span className="text-sm font-mono">
-                    {formatTokenUi(t.uiAmount, t.decimals)}
+                    {formatWithThousandsCommas(formatTokenUi(t.uiAmount, t.decimals))}
                   </span>
                 </button>
               ))}

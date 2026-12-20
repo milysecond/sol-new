@@ -51,6 +51,9 @@ export function LivePresence() {
   const ownIds = useRef<Set<string>>(new Set());
   const firstBeat = useRef(true);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+  // Horizontal shift (px) that keeps the popover inside the viewport on any width.
+  const [popShift, setPopShift] = useState(0);
   // Arrival sound: default ON; persisted in localStorage.
   const [soundOn, setSoundOn] = useState(() => (typeof window === "undefined" ? true : isPresenceSoundOn()));
 
@@ -195,6 +198,35 @@ export function LivePresence() {
     };
   }, [open]);
 
+  useEffect(() => {
+    if (!open) {
+      setPopShift(0);
+      return;
+    }
+    const clamp = () => {
+      const wrap = wrapRef.current;
+      const pop = popRef.current;
+      if (!wrap || !pop) return;
+      const margin = 12;
+      const wrapRect = wrap.getBoundingClientRect();
+      const width = pop.offsetWidth;
+      // Default anchor: right edge of popover = right edge of pill.
+      let left = wrapRect.right - width + popShift;
+      const maxLeft = window.innerWidth - margin - width;
+      if (left < margin) left = margin;
+      if (left > maxLeft) left = Math.max(margin, maxLeft);
+      const next = Math.round(left - (wrapRect.right - width));
+      if (next !== popShift) setPopShift(next);
+    };
+    clamp();
+    window.addEventListener("resize", clamp);
+    window.addEventListener("scroll", clamp, true);
+    return () => {
+      window.removeEventListener("resize", clamp);
+      window.removeEventListener("scroll", clamp, true);
+    };
+  }, [open, popShift, snap]);
+
   const count = snap?.count ?? null;
   const label = count === null ? "People on sol.new now" : `${count} on sol.new now`;
 
@@ -235,7 +267,9 @@ export function LivePresence() {
         <div
           role="dialog"
           aria-label="Who is on sol.new now"
-          className="absolute right-0 top-full mt-2 z-[95] w-[min(240px,calc(100vw-1rem))] rounded-xl border border-black/10 dark:border-white/10 bg-white dark:bg-black shadow-xl p-3 text-xs"
+          ref={popRef}
+          style={{ transform: popShift ? "translateX(" + popShift + "px)" : undefined }}
+          className="absolute right-0 top-full mt-2 z-[95] w-[min(240px,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] rounded-xl border border-black/10 dark:border-white/10 bg-white dark:bg-black shadow-xl p-3 text-xs"
         >
           <div className="flex items-center justify-between gap-2 mb-2">
             <div className="font-semibold text-gray-900 dark:text-white">{label}</div>

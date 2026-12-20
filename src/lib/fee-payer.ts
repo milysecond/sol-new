@@ -188,3 +188,43 @@ export async function sponsorAndSend(opts: {
   await conn.confirmTransaction(sig, "confirmed");
   return { signature: sig, feePayer: payer.publicKey.toBase58() };
 }
+
+/** Minimum lamports the sponsor must hold to pay a sweep fee (base + priority + margin). */
+export const SPONSOR_MIN_FEE_LAMPORTS = 100_000;
+
+/**
+ * A fee payer must be an existing, funded, non-executable System Program account.
+ * A missing/empty account makes the runtime reject the tx with InvalidAccountForFee
+ * ("This account may not be used to pay transaction fees").
+ */
+export function isValidFeePayerAccount(
+  info: { owner: PublicKey; lamports: number; executable: boolean } | null | undefined,
+  minLamports = SPONSOR_MIN_FEE_LAMPORTS,
+): boolean {
+  if (!info) return false;
+  if (info.executable) return false;
+  if (!info.owner.equals(new PublicKey("11111111111111111111111111111111"))) return false;
+  return info.lamports >= minLamports;
+}
+
+/**
+ * Load the platform fee payer only if it can actually pay fees on-chain right now.
+ * Returns null (caller falls back to escrow self-paid sweep) when unconfigured,
+ * unloadable, missing, non-system, or underfunded.
+ */
+export async function loadUsableSponsorFeePayer(connection: Connection): Promise<Keypair | null> {
+  if (!feePayerConfigured()) return null;
+  let kp: Keypair;
+  try {
+    kp = loadFeePayerKeypair();
+  } catch {
+    return null;
+  }
+  try {
+    const info = await connection.getAccountInfo(kp.publicKey, "confirmed");
+    return isValidFeePayerAccount(info) ? kp : null;
+  } catch {
+    // RPC hiccup: don't risk a sponsored tx that may fail; self-paid is safe for SOL sweeps.
+    return null;
+  }
+}

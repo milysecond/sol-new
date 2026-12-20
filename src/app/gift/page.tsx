@@ -43,6 +43,7 @@ import {
 import { SHEET_BACKDROP, SHEET_BODY, SHEET_PANEL } from "@/lib/sheet";
 import { AmountUsdHint, TokenMetaRow } from "@/components/token-meta";
 import { SolUsd } from "@/components/sol-balance";
+import { formatWithThousandsCommas } from "@/lib/x-gifts";
 
 type Status = "idle" | "auth" | "sending" | "confirming" | "done" | "error";
 
@@ -278,13 +279,13 @@ export default function GiftPage() {
         // rent-exempt gift account + claim buffer + fee
         if (amountBase + CLAIM_FEE_LAMPORTS * 2 + 5_000 > balanceLamports) {
           throw new Error(
-            `Not enough SOL. Need gift amount + ~0.003 SOL for fees (you have ${balance?.toFixed(4) ?? 0} SOL)`,
+            `Not enough SOL. Need gift amount + ~0.003 SOL for fees (you have ${formatWithThousandsCommas(balance?.toFixed(4) ?? 0)} SOL)`,
           );
         }
       } else {
         if (parsed > selected.uiAmount + 1e-12) {
           throw new Error(
-            `Not enough ${selected.symbol}. You have ${formatTokenUi(selected.uiAmount, selected.decimals)}`,
+            `Not enough ${selected.symbol}. You have ${formatWithThousandsCommas(formatTokenUi(selected.uiAmount, selected.decimals))}`,
           );
         }
         if (balanceLamports < SPL_GIFT_SENDER_LAMPORTS + CLAIM_FEE_LAMPORTS) {
@@ -601,8 +602,8 @@ export default function GiftPage() {
       await refreshBalance();
       toast.success(
         usdcBase > 0
-          ? `Reclaimed $${(usdcBase / 1e6).toFixed(2)} USDC`
-          : `Reclaimed ${(lamports / LAMPORTS_PER_SOL).toFixed(4)} SOL`
+          ? `Reclaimed $${formatWithThousandsCommas((usdcBase / 1e6).toFixed(2))} USDC`
+          : `Reclaimed ${formatWithThousandsCommas((lamports / LAMPORTS_PER_SOL).toFixed(4))} SOL`
       );
       return true;
     } catch (err) {
@@ -652,9 +653,10 @@ export default function GiftPage() {
   );
   const fmtEntry = (l: GiftLinkEntry) => {
     const sym = giftTokenLabel(l.token, l.symbol || l.tokenSymbol);
-    if (sym === "USDC") return `$${l.amount} USDC`;
-    if (sym === "SOL") return `${l.amount} SOL`;
-    return `${l.amount} ${sym}`;
+    const a = formatWithThousandsCommas(l.amount);
+    if (sym === "USDC") return `$${a} USDC`;
+    if (sym === "SOL") return `${a} SOL`;
+    return `${a} ${sym}`;
   };
   /** Max gift amount as input-safe string (no commas). Leaves SOL fee reserve for native. */
   const maxGiftUi = (): { ui: number; str: string; dec: number } | null => {
@@ -698,9 +700,10 @@ export default function GiftPage() {
   const presets =
     token === "SOL" ? PRESETS_SOL : token === "USDC" ? PRESETS_USDC : [];
   const displayAmountLabel = () => {
-    if (token === "USDC") return `$${amount} USDC`;
-    if (isNativeGiftToken(token)) return `${amount} SOL`;
-    return `${amount} ${tokenSymbol}`;
+    const a = formatWithThousandsCommas(amount);
+    if (token === "USDC") return `$${a} USDC`;
+    if (isNativeGiftToken(token)) return `${a} SOL`;
+    return `${a} ${tokenSymbol}`;
   };
 
   return (
@@ -934,12 +937,12 @@ export default function GiftPage() {
                     <p className="text-[11px] text-gray-400 dark:text-white/35">
                       Available{" "}
                       <span className="font-mono text-gray-600 dark:text-white/60">
-                        {formatTokenUi(
+                        {formatWithThousandsCommas(formatTokenUi(
                           selected.isNativeSol
                             ? (balance ?? selected.uiAmount)
                             : selected.uiAmount,
                           selected.decimals,
-                        )}{" "}
+                        ))}{" "}
                         {selected.symbol}
                       </span>
                       {selected.isNativeSol && (
@@ -1138,7 +1141,7 @@ export default function GiftPage() {
                     token={t}
                     right={
                       <span className="font-mono text-xs tabular-nums text-right shrink-0">
-                        {formatTokenUi(t.uiAmount, t.decimals)}
+                        {formatWithThousandsCommas(formatTokenUi(t.uiAmount, t.decimals))}
                         {t.isNativeSol && (
                           <SolUsd sol={t.uiAmount} prefix={false} className="block text-[10px] text-gray-400" />
                         )}
