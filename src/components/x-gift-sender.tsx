@@ -310,7 +310,10 @@ export function XGiftSender() {
       for (let i = 0; i < 20; i++) {
         const st = await connection.getSignatureStatuses([signature]);
         const s = st.value[0];
-        if (s?.err) throw new Error("Funding transaction failed on-chain");
+        if (s?.err)
+          throw new Error(
+            `Funding transaction failed on-chain (${typeof s.err === "string" ? s.err : JSON.stringify(s.err)}). No funds left your wallet.`,
+          );
         if (s?.confirmationStatus === "confirmed" || s?.confirmationStatus === "finalized") {
           break;
         }

@@ -33,6 +33,14 @@ export const X_HANDLE_RE = /^[A-Za-z0-9_]{1,15}$/;
 export const X_GIFT_MIN_EXPIRY_SEC = 3_600; // 1 hour
 export const X_GIFT_MAX_EXPIRY_SEC = 2_592_000; // 30 days
 export const X_GIFT_DEFAULT_EXPIRY_SEC = 604_800; // 7 days
+/**
+ * Loaded-accounts data size limit for X gift v1 txs. In v1 this defaults to 0 when
+ * unset, and the limit counts every loaded account INCLUDING executable programs
+ * (Token, ATA, System, Memo are several hundred KB), so 64 KiB failed on mainnet
+ * with MaxLoadedAccountsDataSizeExceeded. 4 MiB matches the network default budget.
+ */
+export const X_GIFT_V1_LOADED_ACCOUNTS_DATA_SIZE_LIMIT = 4 * 1024 * 1024;
+
 export const SPL_MEMO_PROGRAM_ID = new PublicKey(
   "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr",
 );
@@ -304,7 +312,7 @@ export function buildXGiftFundingV1Tx(params: {
     instructions: ixs,
     config: {
       computeUnitLimit: isNativeGiftToken(params.token) ? 50_000 : 120_000,
-      loadedAccountsDataSizeLimit: 64 * 1024,
+      loadedAccountsDataSizeLimit: X_GIFT_V1_LOADED_ACCOUNTS_DATA_SIZE_LIMIT,
       priorityFeeLamports: params.priorityFeeLamports ?? 1_000,
     },
     signers: [],
@@ -455,7 +463,7 @@ export function buildXGiftSweepV1Tx(params: {
     instructions: ixs,
     config: {
       computeUnitLimit: tokens.length > 0 ? 150_000 : 50_000,
-      loadedAccountsDataSizeLimit: 64 * 1024,
+      loadedAccountsDataSizeLimit: X_GIFT_V1_LOADED_ACCOUNTS_DATA_SIZE_LIMIT,
       priorityFeeLamports,
     },
     signers,
