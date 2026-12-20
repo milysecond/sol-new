@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from "@solana/spl-token";
 import { rpcUrlFor } from "@/lib/rpc-server";
-import { feePayerConfigured, loadFeePayerKeypair } from "@/lib/fee-payer";
+import { loadUsableSponsorFeePayer } from "@/lib/fee-payer";
 import { redactRpcError } from "@/lib/redact-error";
 import { clientIpFrom, hitRateLimits } from "@/lib/rate-limit";
 import { sendAndConfirmV1Transaction } from "@/lib/solana-v1-tx";
@@ -141,7 +141,7 @@ export async function POST(req: NextRequest) {
       throw new Error("Gift escrow is empty on-chain");
     }
 
-    const feePayer = feePayerConfigured() ? loadFeePayerKeypair() : null;
+    const feePayer = await loadUsableSponsorFeePayer(connection);
     const memo = xGiftClaimMemo(gift.id, gift.recipientHandle);
 
     broadcastStarted = true;

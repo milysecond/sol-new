@@ -53,7 +53,7 @@ function shortMint(m: string) {
 export function formatTokenUi(n: number, decimals = 6): string {
   if (!Number.isFinite(n)) return "0";
   if (n >= 1000) {
-    return n.toLocaleString(undefined, {
+    return n.toLocaleString("en-US", {
       maximumFractionDigits: Math.min(2, decimals),
     });
   }
@@ -87,7 +87,7 @@ export function formatUsd(n: number | null | undefined, opts?: { compact?: boole
     if (abs >= 10_000) return `$${(n / 1000).toFixed(1)}k`;
   }
   if (abs >= 1000) {
-    return n.toLocaleString(undefined, {
+    return n.toLocaleString("en-US", {
       style: "currency",
       currency: "USD",
       maximumFractionDigits: 2,
