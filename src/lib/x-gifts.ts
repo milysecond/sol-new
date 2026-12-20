@@ -81,12 +81,58 @@ export interface XSessionUser {
  * Validate and normalize an X handle: trims whitespace, strips a single leading
  * "@", checks /^[A-Za-z0-9_]{1,15}$/, and returns lowercase. Returns null if invalid.
  */
-export function normalizeXHandle(raw: unknown): string | null {
-  if (typeof raw !== "string") return null;
+/** X routes that are not profile handles (rejected when pasted as x.com/<path>). */
+export const X_RESERVED_PATHS = new Set([
+  "home", "i", "search", "explore", "settings", "intent", "notifications", "messages",
+  "compose", "login", "logout", "signup", "tos", "privacy", "about", "hashtag", "share",
+  "account", "download", "jobs", "help",
+]);
+
+const X_URL_RE =
+  /^(?:https?:\/\/)?(?:www\.|mobile\.|m\.)?(?:x|twitter)\.com\/([^\s?#]*)(?:[?#]\S*)?$/i;
+
+export type XHandleInput = { handle: string; fromUrl: boolean } | { handle: null; fromUrl: boolean; reserved?: boolean };
+
+/**
+ * Parse user input for an X handle: plain handles ("elonmusk", "@elonmusk") or
+ * pasted X / Twitter profile or tweet URLs ("https://x.com/elonmusk?s=11",
+ * "https://twitter.com/priyansh_ptl18/status/123?s=20", "mobile.x.com/elonmusk").
+ * Keeps the input's casing; reserved X paths (x.com/home, x.com/i/..., etc.) are invalid.
+ */
+export function parseXHandleInput(raw: unknown): XHandleInput {
+  if (typeof raw !== "string") return { handle: null, fromUrl: false };
   const trimmed = raw.trim();
+  const url = trimmed.match(X_URL_RE);
+  if (url) {
+    const segments = url[1].split("/").filter(Boolean);
+    let first = segments[0] ?? "";
+    try {
+      first = decodeURIComponent(first);
+    } catch {
+      /* keep raw */
+    }
+    if (first.startsWith("@")) first = first.slice(1);
+    if (!first) return { handle: null, fromUrl: true };
+    if (X_RESERVED_PATHS.has(first.toLowerCase())) return { handle: null, fromUrl: true, reserved: true };
+    if (!X_HANDLE_RE.test(first)) return { handle: null, fromUrl: true };
+    return { handle: first, fromUrl: true };
+  }
+  // Looks like a URL but not an X/Twitter URL -> invalid.
+  if (/^(?:https?:\/\/|www\.)/i.test(trimmed) || /^[a-z0-9.-]+\.[a-z]{2,}\//i.test(trimmed)) {
+    return { handle: null, fromUrl: true };
+  }
   const stripped = trimmed.startsWith("@") ? trimmed.slice(1) : trimmed;
-  if (!X_HANDLE_RE.test(stripped)) return null;
-  return stripped.toLowerCase();
+  if (!X_HANDLE_RE.test(stripped)) return { handle: null, fromUrl: false };
+  return { handle: stripped, fromUrl: false };
+}
+
+/**
+ * Validate and normalize an X handle (or pasted X/Twitter URL): returns the
+ * lowercase username, or null if invalid / a reserved X path.
+ */
+export function normalizeXHandle(raw: unknown): string | null {
+  const parsed = parseXHandleInput(raw);
+  return parsed.handle ? parsed.handle.toLowerCase() : null;
 }
 
 /** Validate expiry seconds (3600..2592000, default 604800). */

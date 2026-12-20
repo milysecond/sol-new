@@ -115,3 +115,38 @@ describe("vxTwitter fallback parsing", () => {
     assert.equal(parseVxProfileResponse(200, { screen_name: "other" }, "nasa").status, "unavailable");
   });
 });
+
+describe("Pasted X / Twitter URL parsing", () => {
+  it("extracts the username from profile, tweet and mobile URLs", async () => {
+    const { normalizeXHandle, parseXHandleInput } = await import("@/lib/x-gifts");
+    assert.equal(normalizeXHandle("https://x.com/priyansh_ptl18?s=11"), "priyansh_ptl18");
+    assert.equal(normalizeXHandle("https://www.x.com/priyansh_ptl18/"), "priyansh_ptl18");
+    assert.equal(normalizeXHandle("https://twitter.com/priyansh_ptl18/status/2134534703449600006?s=20"), "priyansh_ptl18");
+    assert.equal(normalizeXHandle("https://mobile.x.com/elonmusk?t=abc"), "elonmusk");
+    assert.equal(normalizeXHandle("https://mobile.twitter.com/elonmusk"), "elonmusk");
+    assert.equal(normalizeXHandle("x.com/elonmusk"), "elonmusk");
+    assert.equal(normalizeXHandle("@elonmusk"), "elonmusk");
+    assert.equal(normalizeXHandle("https://x.com/@NASA"), "nasa");
+    // Input casing preserved for the UI cleaner
+    assert.deepEqual(parseXHandleInput("https://x.com/NASA?s=20"), { handle: "NASA", fromUrl: true });
+    // Lookup query parser shares the same rules
+    assert.equal(parseLookupHandle("https://twitter.com/priyansh_ptl18/status/2134534703449600006?s=20"), "priyansh_ptl18");
+  });
+
+  it("rejects reserved X paths and non-X URLs", async () => {
+    const { normalizeXHandle, parseXHandleInput } = await import("@/lib/x-gifts");
+    for (const u of [
+      "https://x.com/home",
+      "x.com/i/flow/login",
+      "https://x.com/search?q=sol",
+      "https://twitter.com/explore",
+      "https://x.com/settings",
+      "https://x.com/intent/tweet?text=hi",
+    ]) {
+      assert.equal(normalizeXHandle(u), null, u);
+    }
+    assert.equal(parseXHandleInput("https://x.com/home").fromUrl, true);
+    assert.equal(normalizeXHandle("https://example.com/elonmusk"), null);
+    assert.equal(normalizeXHandle("https://x.com/"), null);
+  });
+});

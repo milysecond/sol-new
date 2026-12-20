@@ -27,6 +27,7 @@ import {
 } from "@/lib/wallet-tokens";
 import {
   normalizeXHandle,
+  parseXHandleInput,
   signV1TransactionWithKeypair,
   X_GIFT_DEFAULT_EXPIRY_SEC,
 } from "@/lib/x-gifts";
@@ -46,6 +47,12 @@ const PRESETS_USDC = ["5", "10", "20", "50"];
 const SPL_GIFT_SENDER_LAMPORTS = SPL_GIFT_FUND_LAMPORTS + 2_100_000;
 
 type Status = "idle" | "auth" | "sending" | "confirming" | "done" | "error";
+
+/** If the typed/pasted value is an X/Twitter URL, reduce it to just the username. */
+function cleanHandleInput(value: string): string {
+  const parsed = parseXHandleInput(value);
+  return parsed.fromUrl && parsed.handle ? parsed.handle : value;
+}
 
 export function XGiftSender() {
   const [defaultToken] = useDefaultToken();
@@ -485,12 +492,21 @@ export function XGiftSender() {
             <input
               type="text"
               value={handleInput.replace(/^@+/, "")}
-              onChange={(e) => setHandleInput(e.target.value)}
+              onChange={(e) => setHandleInput(cleanHandleInput(e.target.value))}
+              onPaste={(e) => {
+                const text = e.clipboardData?.getData("text") ?? "";
+                const parsed = parseXHandleInput(text);
+                if (parsed.fromUrl) {
+                  e.preventDefault();
+                  // Pasted X/Twitter URL -> keep just the username (invalid/reserved URLs show the validation hint).
+                  setHandleInput(parsed.handle ?? text.trim());
+                }
+              }}
               placeholder="elonmusk"
               autoCapitalize="none"
               autoCorrect="off"
               spellCheck={false}
-              maxLength={16}
+              maxLength={300}
               disabled={busy}
               className="w-full rounded-2xl border border-gray-200 dark:border-white/10 bg-white dark:bg-black/50 pl-8 pr-4 py-3 text-base font-medium outline-none focus:border-purple-500"
             />

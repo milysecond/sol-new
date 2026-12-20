@@ -36,12 +36,8 @@ export const X_LOOKUP_TIMEOUT_MS = 6_000;
 
 /** Normalize + validate a lookup query. Returns lowercase handle or null. */
 export function parseLookupHandle(raw: unknown): string | null {
-  if (typeof raw !== "string") return null;
-  let s = raw.trim();
-  // Accept pasted profile URLs: https://x.com/elonmusk, twitter.com/@elonmusk
-  const m = s.match(/^(?:https?:\/\/)?(?:www\.|mobile\.)?(?:x|twitter)\.com\/@?([A-Za-z0-9_]{1,15})(?:[/?#].*)?$/i);
-  if (m?.[1]) s = m[1];
-  return normalizeXHandle(s);
+  // Shared parser: handles, @handles and pasted X/Twitter URLs; reserved paths rejected.
+  return normalizeXHandle(raw);
 }
 
 function safeAvatarUrl(url: unknown): string | null {
