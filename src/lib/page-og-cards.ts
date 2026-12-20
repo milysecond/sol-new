@@ -57,6 +57,7 @@ export const PAGE_OG_CARDS: Record<string, PageOgCard> = {
 
   // Wallet / payments
   "/get": { eyebrow: "Get funds", title: "Fund your wallet", subtitle: "Receive SOL or USDC on-chain, or buy SOL or USDC with Stripe (US & EU).", cta: "Get funds", accent: "green" },
+  "/ramp": { eyebrow: "Buy with Stripe", title: "Buy SOL or USDC with Stripe", subtitle: "Deeplink straight into Stripe checkout. Apple Pay or card (US & EU), sent to your sol.new wallet.", cta: "Buy with Stripe", accent: "purple" },
   "/pos": { eyebrow: "POS", title: "Point of sale", subtitle: "Charge customers with a Solana Pay QR. Tips, USDC or SOL, live confirmation.", cta: "Open POS", accent: "green" },
   "/sub": { eyebrow: "Subscriptions", title: "Credits & plans", subtitle: "Credits and on-chain USDC subscription plans for sol.new.", cta: "See plans", accent: "purple" },
   "/wallet/find": { eyebrow: "Find wallet", title: "Find your wallet", subtitle: "Match passkeys to Solana addresses when you have many wallets.", cta: "Find wallet", accent: "pink" },
