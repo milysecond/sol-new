@@ -4,6 +4,7 @@ import {
   parseLookupHandle,
   parseFxProfileResponse,
   parseXApiUserResponse,
+  parseVxProfileResponse,
 } from "@/lib/x-handle-lookup";
 
 describe("X handle lookup validation & normalization", () => {
@@ -87,5 +88,30 @@ describe("X API v2 fallback parsing", () => {
     assert.equal(r.status, "found");
     assert.equal(parseXApiUserResponse(200, { errors: [{ title: "Not Found Error" }] }, "nope").status, "not_found");
     assert.equal(parseXApiUserResponse(503, null, "jack").status, "unavailable");
+  });
+});
+
+describe("vxTwitter fallback parsing", () => {
+  it("maps a found profile and keeps exact casing", () => {
+    const r = parseVxProfileResponse(200, {
+      id: 11348282,
+      name: "NASA",
+      screen_name: "NASA",
+      profile_image_url: "https://pbs.twimg.com/profile_images/1/n_normal.jpg",
+      followers_count: 92015920,
+      description: "Making the seemingly impossible, possible.",
+    }, "nasa");
+    assert.equal(r.status, "found");
+    if (r.status !== "found") return;
+    assert.equal(r.profile.screenName, "NASA");
+    assert.equal(r.profile.id, "11348282");
+    assert.equal(r.profile.followers, 92015920);
+    assert.equal(r.profile.avatarUrl, "https://pbs.twimg.com/profile_images/1/n_200x200.jpg");
+    assert.equal(r.profile.verified, false);
+  });
+
+  it("treats vxTwitter errors and mismatched accounts as unavailable (never a confirmed not_found)", () => {
+    assert.equal(parseVxProfileResponse(500, { error: "Extract error" }, "zzqqxx9").status, "unavailable");
+    assert.equal(parseVxProfileResponse(200, { screen_name: "other" }, "nasa").status, "unavailable");
   });
 });
