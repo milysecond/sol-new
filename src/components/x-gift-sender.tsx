@@ -226,6 +226,9 @@ export function XGiftSender() {
       }
     }
 
+    let draftId: string | null = null;
+    let broadcastStarted = false;
+    let landedOk = false;
     try {
       setStatus("auth");
 
@@ -279,6 +282,7 @@ export function XGiftSender() {
       if (!createRes.ok || !created.ok || !created.id || !created.tx || !created.claimUrl) {
         throw new Error(created.error || "Could not create X gift");
       }
+      draftId = created.id;
 
       // 3. Sign & broadcast: Solana v1 tx for passkey wallets, legacy fallback for external wallets
       let signature: string;
@@ -305,6 +309,7 @@ export function XGiftSender() {
       }
 
       // 4. Wait for confirmation & confirm gift on server
+      broadcastStarted = true;
       setStatus("confirming");
       const connection = new Connection(rpc, "confirmed");
       for (let i = 0; i < 20; i++) {
@@ -315,6 +320,7 @@ export function XGiftSender() {
             `Funding transaction failed on-chain (${typeof s.err === "string" ? s.err : JSON.stringify(s.err)}). No funds left your wallet.`,
           );
         if (s?.confirmationStatus === "confirmed" || s?.confirmationStatus === "finalized") {
+          landedOk = true;
           break;
         }
         await new Promise((r) => setTimeout(r, 1000));
@@ -357,6 +363,23 @@ export function XGiftSender() {
       const { toast } = await import("@/lib/toast");
       toast.success(`Gift sent to @${normalizedHandle}!`);
     } catch (err) {
+      // Best-effort: discard the unfunded draft when signing was rejected/aborted or the
+      // funding tx failed on-chain. The server re-checks on-chain balances before canceling,
+      // so a draft whose funds actually arrived is recovered to "funded" instead.
+      const msg0 = err instanceof Error ? err.message : String(err);
+      const failedOnChain = /failed on-chain/i.test(msg0);
+      if (draftId && publicKey && !landedOk && (!broadcastStarted || failedOnChain)) {
+        try {
+          const cancelProof = await signWalletAuthWithPasskey("x-gift-cancel", draftId, publicKey);
+          await fetch("/api/gift/x/cancel", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...walletAuthHeaders(cancelProof) },
+            body: JSON.stringify({ giftId: draftId, senderWallet: publicKey }),
+          });
+        } catch {
+          /* best-effort; the draft stays manageable on /gift/x */
+        }
+      }
       const msg = err instanceof Error ? err.message : "Could not send X gift";
       setError(msg);
       setStatus("error");

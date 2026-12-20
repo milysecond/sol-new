@@ -16,6 +16,11 @@ import {
   ArrowRight,
 } from "lucide-react";
 import { useWallet } from "@/lib/wallet-context";
+import { useNetwork } from "@/lib/network";
+import { getPasskeyKeypair } from "@/lib/passkey-wallet";
+import { broadcastSignedTx } from "@/lib/broadcast-tx";
+import { signV1TransactionWithKeypair } from "@/lib/x-gifts";
+import { Connection, PublicKey, Transaction } from "@solana/web3.js";
 import { signWalletAuthWithPasskey } from "@/lib/wallet-auth-client";
 import { walletAuthHeaders } from "@/lib/wallet-auth";
 import {
@@ -74,7 +79,8 @@ function StatusBadge({ gift, nowSec }: { gift: XGiftPublic; nowSec: number }) {
 }
 
 export default function XGiftsHubPage() {
-  const { publicKey } = useWallet();
+  const { publicKey, walletKind } = useWallet();
+  const { rpc, rotateMainnetRpc } = useNetwork();
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
   const [oauthConfigured, setOauthConfigured] = useState<boolean | null>(null);
   const [xUser, setXUser] = useState<XSessionUser | null>(null);
@@ -83,6 +89,8 @@ export default function XGiftsHubPage() {
   const [loadingMe, setLoadingMe] = useState(true);
   const [loadingSent, setLoadingSent] = useState(false);
   const [refundingId, setRefundingId] = useState<string | null>(null);
+  const [cancelingId, setCancelingId] = useState<string | null>(null);
+  const [fundingId, setFundingId] = useState<string | null>(null);
   const [refundErr, setRefundErr] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -171,6 +179,115 @@ export default function XGiftsHubPage() {
       setRefundErr(e instanceof Error ? e.message : "Could not refund gift");
     } finally {
       setRefundingId(null);
+    }
+  };
+
+  const handleCancel = async (gift: XGiftPublic) => {
+    if (!publicKey) return;
+    setRefundErr(null);
+    setCancelingId(gift.id);
+    try {
+      const proof = await signWalletAuthWithPasskey("x-gift-cancel", gift.id, publicKey);
+      const res = await fetch("/api/gift/x/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...walletAuthHeaders(proof) },
+        body: JSON.stringify({ giftId: gift.id, senderWallet: publicKey }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string; fundedOnChain?: boolean };
+      if (data.fundedOnChain) {
+        await loadSent();
+        throw new Error(data.error || "Funds already arrived on-chain for this gift — refresh to manage it.");
+      }
+      if (!res.ok || !data.ok) throw new Error(data.error || "Could not cancel gift");
+      setSentGifts((prev) => prev.filter((g) => g.id !== gift.id));
+      const { toast } = await import("@/lib/toast");
+      toast.success("Unfunded gift canceled");
+    } catch (e) {
+      setRefundErr(e instanceof Error ? e.message : "Could not cancel gift");
+    } finally {
+      setCancelingId(null);
+    }
+  };
+
+  const handleCompleteFunding = async (gift: XGiftPublic) => {
+    if (!publicKey) return;
+    setRefundErr(null);
+    setFundingId(gift.id);
+    try {
+      // If funds already arrived (e.g. confirmation lagged earlier), just confirm.
+      const pre = await fetch("/api/gift/x/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: gift.id }),
+      });
+      let signature: string | null = null;
+      if (!pre.ok) {
+        const proof = await signWalletAuthWithPasskey("x-gift-fund", gift.id, publicKey);
+        const txRes = await fetch("/api/gift/x/fund-tx", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...walletAuthHeaders(proof) },
+          body: JSON.stringify({ giftId: gift.id }),
+        });
+        const built = (await txRes.json()) as {
+          ok?: boolean; error?: string; tx?: string; legacyTx?: string; blockhash?: string;
+        };
+        if (!txRes.ok || !built.ok || !built.tx) {
+          throw new Error(built.error || "Could not build the funding transaction");
+        }
+        if (walletKind === "external" && built.legacyTx) {
+          const { signTransactionWithInjected } = await import("@/lib/external-wallet");
+          const legacy = Transaction.from(Buffer.from(built.legacyTx, "base64"));
+          legacy.feePayer = new PublicKey(publicKey);
+          if (built.blockhash) legacy.recentBlockhash = built.blockhash;
+          const signed = await signTransactionWithInjected(legacy);
+          const raw =
+            typeof (signed as Transaction).serialize === "function"
+              ? (signed as Transaction).serialize({ requireAllSignatures: true })
+              : (signed as unknown as Uint8Array);
+          signature = await broadcastSignedTx(raw, { rpc, rotateMainnetRpc });
+        } else {
+          const { keypair } = await getPasskeyKeypair(publicKey);
+          if (keypair.publicKey.toBase58() !== publicKey) {
+            throw new Error("That passkey belongs to a different wallet.");
+          }
+          const signedV1 = signV1TransactionWithKeypair(
+            Uint8Array.from(Buffer.from(built.tx, "base64")),
+            keypair.secretKey,
+            keypair.publicKey.toBase58(),
+          );
+          signature = await broadcastSignedTx(signedV1, { rpc, rotateMainnetRpc });
+        }
+        const connection = new Connection(rpc, "confirmed");
+        for (let i = 0; i < 25; i++) {
+          const st = await connection.getSignatureStatuses([signature]);
+          const s = st.value[0];
+          if (s?.err) {
+            throw new Error(
+              `Funding transaction failed on-chain (${typeof s.err === "string" ? s.err : JSON.stringify(s.err)}). No funds left your wallet.`,
+            );
+          }
+          if (s?.confirmationStatus === "confirmed" || s?.confirmationStatus === "finalized") break;
+          await new Promise((r) => setTimeout(r, 1000));
+        }
+      }
+      let confirmed = pre.ok;
+      for (let attempt = 0; !confirmed && attempt < 8; attempt++) {
+        const cRes = await fetch("/api/gift/x/confirm", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: gift.id, fundingSig: signature ?? undefined }),
+        });
+        if (cRes.ok) { confirmed = true; break; }
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+      await loadSent();
+      const { toast } = await import("@/lib/toast");
+      if (confirmed) toast.success(`Gift to @${gift.recipientHandle} is funded — claim link is ready`);
+      else toast.error("Funding sent, but confirmation is still pending. Refresh in a moment.");
+    } catch (e) {
+      setRefundErr(e instanceof Error ? e.message : "Could not complete funding");
+    } finally {
+      setFundingId(null);
     }
   };
 
@@ -334,6 +451,7 @@ export default function XGiftsHubPage() {
             <div className="space-y-3">
               {sentGifts.map((g) => {
                 const canRefund = g.status === "funded" && nowSec >= g.expiresAt;
+                const awaiting = g.status === "awaiting_funding";
                 return (
                   <div
                     key={g.id}
@@ -375,6 +493,28 @@ export default function XGiftsHubPage() {
                         <ExternalLink className="h-3 w-3" />
                       </Link>
 
+                      {awaiting && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={fundingId === g.id || cancelingId === g.id}
+                            onClick={() => handleCompleteFunding(g)}
+                            className="ml-auto inline-flex items-center gap-1.5 rounded-xl bg-purple-600 text-white px-3.5 py-1.5 text-xs font-semibold hover:bg-purple-500 disabled:opacity-50"
+                          >
+                            {fundingId === g.id && <Spinner />}
+                            Complete funding
+                          </button>
+                          <button
+                            type="button"
+                            disabled={fundingId === g.id || cancelingId === g.id}
+                            onClick={() => handleCancel(g)}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/40 text-red-600 dark:text-red-400 px-3.5 py-1.5 text-xs font-semibold hover:bg-red-500/10 disabled:opacity-50"
+                          >
+                            {cancelingId === g.id && <Spinner />}
+                            Cancel
+                          </button>
+                        </>
+                      )}
                       {canRefund && (
                         <button
                           type="button"

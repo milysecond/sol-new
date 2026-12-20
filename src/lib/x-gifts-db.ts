@@ -300,7 +300,7 @@ export async function listSentXGifts(
   await ensureXGiftsSchema();
   const res = await db.execute({
     sql: `SELECT * FROM x_gifts
-          WHERE sender = ?
+          WHERE sender = ? AND status != 'canceled'
           ORDER BY created_at DESC
           LIMIT ?`,
     args: [sender, Math.min(Math.max(limit, 1), 100)],
@@ -362,4 +362,19 @@ export async function consumeXOAuthSession(
     codeVerifier: String(row.code_verifier),
     giftId: row.gift_id ? String(row.gift_id) : null,
   };
+}
+
+/**
+ * Atomically cancel an unfunded draft: awaiting_funding -> canceled, wiping the
+ * encrypted escrow seed. Callers MUST verify on-chain that no funds arrived first.
+ */
+export async function cancelAwaitingXGift(id: string, sender: string): Promise<boolean> {
+  await ensureXGiftsSchema();
+  const res = await db.execute({
+    sql: `UPDATE x_gifts
+          SET status = 'canceled', enc_seed = '', enc_iv = ''
+          WHERE id = ? AND sender = ? AND status = 'awaiting_funding'`,
+    args: [id, sender],
+  });
+  return (res.rowsAffected ?? 0) === 1;
 }

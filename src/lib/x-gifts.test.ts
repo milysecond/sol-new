@@ -12,6 +12,8 @@ import {
   signV1TransactionWithKeypair,
   xGiftClaimMemo,
   xGiftRefundMemo,
+  checkCancelEligibility,
+  filterVisibleSentXGifts,
   SPL_MEMO_PROGRAM_ID,
   X_GIFT_DEFAULT_EXPIRY_SEC,
 } from "@/lib/x-gifts";
@@ -326,5 +328,36 @@ describe("X gift v1 loaded-accounts data size limit (mainnet MaxLoadedAccountsDa
       feePayerKeypair: null,
     });
     assert.ok((parseV1Transaction(sweep.raw).config.loadedAccountsDataSizeLimit ?? 0) >= 1024 * 1024);
+  });
+});
+
+describe("Canceling unfunded X gift drafts", () => {
+  const base = { sender: "SenderWallet111", status: "awaiting_funding" as const };
+
+  it("allows the sender to cancel an awaiting_funding draft", () => {
+    assert.deepEqual(checkCancelEligibility(base, base.sender), { ok: true });
+  });
+
+  it("refuses to cancel funded, claimed, refunded gifts", () => {
+    for (const status of ["funded", "claiming", "claimed", "refunding", "refunded"] as const) {
+      const r = checkCancelEligibility({ ...base, status }, base.sender);
+      assert.equal(r.ok, false, status);
+      if (!r.ok) assert.equal(r.status, 409);
+    }
+  });
+
+  it("refuses cancel by anyone other than the sender", () => {
+    const r = checkCancelEligibility(base, "OtherWallet");
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.equal(r.status, 403);
+  });
+
+  it("hides canceled rows from the sent gifts list", () => {
+    const rows = [
+      { id: "a", status: "funded" as const },
+      { id: "b", status: "canceled" as const },
+      { id: "c", status: "awaiting_funding" as const },
+    ];
+    assert.deepEqual(filterVisibleSentXGifts(rows).map((r) => r.id), ["a", "c"]);
   });
 });
