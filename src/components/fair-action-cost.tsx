@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { formatSolUsd, useSolPrice } from "@/lib/sol-price";
 import {
   estimateFairClaimCost,
+  estimateFairGraduationCost,
   estimateFairSettlementCost,
   formatSolCost,
 } from "@/lib/fair-action-costs";
@@ -47,13 +48,18 @@ export function FairActionCostLine({
   hasBaseAta = null,
   className = "",
 }: {
-  kind: "claim" | "settlement";
+  kind: "claim" | "settlement" | "graduation";
   hasBaseAta?: boolean | null;
   className?: string;
 }) {
   const price = useSolPrice();
   const claim = estimateFairClaimCost(hasBaseAta);
-  const sol = kind === "claim" ? claim.sol : estimateFairSettlementCost().sol;
+  const sol =
+    kind === "claim"
+      ? claim.sol
+      : kind === "graduation"
+        ? estimateFairGraduationCost().sol
+        : estimateFairSettlementCost().sol;
   const note =
     kind === "claim"
       ? claim.includesAtaRent
@@ -61,7 +67,9 @@ export function FairActionCostLine({
           ? " (incl. new token account rent)"
           : " (if a token account must be created)"
         : " (network fee)"
-      : " (network fee, paid by you)";
+      : kind === "graduation"
+        ? " (Raydium CPMM pool creation fee, paid by you)"
+        : " (network fee, paid by you)";
   return (
     <p className={"text-[11px] text-gray-500 dark:text-white/40 font-mono " + className} data-testid={"fair-cost-" + kind}>
       Est. cost: ~{formatSolCost(sol)} ({formatSolUsd(sol, price)}){note}

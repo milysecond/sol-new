@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { rpcUrlFor } from "@/lib/rpc-server";
 import { redactRpcError } from "@/lib/redact-error";
-import { FAIR_BUCKET_INDEX, fairQuoteInfoForMint } from "@/lib/fair-launch";
+import { FAIR_BUCKET_INDEX, FAIR_DECIMALS, fairQuoteInfoForMint } from "@/lib/fair-launch";
+import { computeRaydiumGraduationBlockedReason } from "@/lib/fair-settlement-tx";
 
 export const runtime = "nodejs";
 
@@ -154,10 +155,15 @@ export async function GET(req: Request, { params }: { params: Promise<{ mint: st
       }
     }
 
+    const raydiumPoolState =
+      raydiumBucket && raydiumBucket.poolState.toString() !== DEFAULT_PUBKEY
+        ? raydiumBucket.poolState.toString()
+        : null;
     const raydiumGraduated = raydiumBucket
-      ? raydiumBucket.poolState.toString() !== DEFAULT_PUBKEY ||
-        raydiumBucket.graduatedBaseTokenAmount > BigInt(0)
+      ? raydiumPoolState !== null || raydiumBucket.graduatedBaseTokenAmount > BigInt(0)
       : false;
+    const raydiumHasCreatorFee = raydiumBucket ? isSome(raydiumBucket.extensions.creatorFee) : false;
+    const raydiumQuoteInSigner = raydiumBucket ? raydiumBucket.quoteTokenInSigner.toString() : null;
 
     const creatorRecipient = creatorBucket ? creatorBucket.recipient.toString() : null;
     const creatorTokenAllocation = creatorBucket
@@ -184,6 +190,20 @@ export async function GET(req: Request, { params }: { params: Promise<{ mint: st
 
       const minDep = launchPoolBucket.extensions.minimumDepositAmount;
       const maxDep = launchPoolBucket.extensions.depositLimit;
+      const endBehaviors = launchPoolBucket.endBehaviors ?? [];
+      const settlementTriggered =
+        endBehaviors.length > 0 && endBehaviors.every((b) => Boolean(b.processed));
+      const raydiumGraduationBlockedReason = raydiumBucket
+        ? computeRaydiumGraduationBlockedReason({
+            settlementTriggered,
+            raydiumGraduated,
+            lpBaseAllocationRaw: raydiumBucket.bucket.baseTokenAllocation,
+            quoteInSignerRaw: raydiumBucket.quoteTokenInSigner,
+            priceNumeratorRaw: raydiumBucket.priceNumerator,
+            priceDenominatorRaw: raydiumBucket.priceDenominator,
+            baseDecimals: FAIR_DECIMALS,
+          })
+        : null;
 
       return NextResponse.json({
         ok: true,
@@ -206,6 +226,11 @@ export async function GET(req: Request, { params }: { params: Promise<{ mint: st
           ? raydiumBucket.bucket.baseTokenAllocation.toString()
           : undefined,
         raydiumGraduated,
+        raydiumPoolState,
+        raydiumQuoteInSigner,
+        raydiumHasCreatorFee,
+        settlementTriggered,
+        raydiumGraduationBlockedReason,
         phase,
         finalized: account.finalized,
         totalSupply: account.totalSupplyBaseToken.toString(),

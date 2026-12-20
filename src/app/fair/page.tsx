@@ -444,8 +444,8 @@ export default function FairLaunchPage() {
                       Deposits are open for {result.depositWindowMins} minutes on {result.network}, then buyers have{" "}
                       {formatClaimWindowLabel(result.claimWindowSecs)} to claim.{" "}
                       {result.creatorClaimed
-                        ? "Your 1% (10M tokens) is already in your wallet."
-                        : "Claim your 1% (10M tokens) on the pool page."}
+                        ? "Your 2.5% (25M tokens) is already in your wallet."
+                        : "Claim your 2.5% (25M tokens) on the pool page."}
                     </p>
                   </div>
                 </div>
@@ -494,7 +494,7 @@ export default function FairLaunchPage() {
                 {!publicKey ? (
                   <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] p-4 space-y-2.5">
                     <p className="text-xs text-gray-500 dark:text-white/50">
-                      Connect your wallet to receive your {FAIR_CREATOR_PCT}% creator supply (10M tokens). No SOL needed — sol.new pays all launch fees.
+                      Connect your wallet to receive your {FAIR_CREATOR_PCT}% creator supply (25M tokens). No SOL needed — sol.new pays all launch fees.
                     </p>
                     <div className="flex gap-2">
                       <button
@@ -914,8 +914,8 @@ export default function FairLaunchPage() {
                 </button>
 
                 <p className="text-[11px] text-center text-gray-400 dark:text-white/40 leading-relaxed">
-                  1B total supply: 840M shared by buyers · 150M + 95% of raised {quoteSymbol} becomes locked trading liquidity · 10M
-                  (1%) goes to you · 5% of raised {quoteSymbol} is the platform fee.
+                  1B total supply: 500M shared by buyers · 475M + 95% of raised {quoteSymbol} becomes locked trading liquidity · 25M
+                  (2.5%) goes to you · 5% of raised {quoteSymbol} is the platform fee.
                 </p>
               </form>
             )}
