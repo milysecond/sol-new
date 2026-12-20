@@ -16,6 +16,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { PublicKey } from "@solana/web3.js";
+import { XProfileSummary, type XProfilePreview } from "@/components/x-profile-card";
 import { useWallet } from "@/lib/wallet-context";
 import {
   formatXGiftAmount,
@@ -59,6 +60,7 @@ export default function XGiftClaimPage() {
   const [claiming, setClaiming] = useState(false);
   const [claimError, setClaimError] = useState<string | null>(null);
   const [claimSig, setClaimSig] = useState<string | null>(null);
+  const [recipientProfile, setRecipientProfile] = useState<XProfilePreview | null>(null);
 
   useEffect(() => {
     const t = setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 15_000);
@@ -95,6 +97,22 @@ export default function XGiftClaimPage() {
   useEffect(() => {
     loadAll();
   }, [loadAll]);
+
+  // Optional: show the recipient's public X avatar/display name.
+  const recipientHandle = gift?.recipientHandle ?? null;
+  useEffect(() => {
+    if (!recipientHandle) return;
+    let cancelled = false;
+    fetch(`/api/gift/x/lookup?handle=${encodeURIComponent(recipientHandle)}`)
+      .then((r) => r.json() as Promise<{ status?: string; profile?: XProfilePreview }>)
+      .then((d) => {
+        if (!cancelled && d.status === "found" && d.profile) setRecipientProfile(d.profile);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [recipientHandle]);
 
   const handleSwitchX = async () => {
     await fetch("/api/auth/x/logout", { method: "POST" }).catch(() => {});
@@ -183,6 +201,11 @@ export default function XGiftClaimPage() {
                 {formatXGiftAmount(gift.amountBase, gift.decimals)}{" "}
                 {xGiftTokenLabel(gift.token, gift.mint)}
               </h1>
+              {recipientProfile && (
+                <div className="flex justify-center pt-1">
+                  <XProfileSummary profile={recipientProfile} size={36} />
+                </div>
+              )}
               <p className="text-xs text-gray-500 dark:text-white/50">
                 From {shortAddr(gift.sender)} ·{" "}
                 <span className="inline-flex items-center gap-1">
@@ -280,8 +303,7 @@ export default function XGiftClaimPage() {
                   Sign in with X to claim
                 </a>
                 <p className="text-center text-xs text-gray-500 dark:text-white/50">
-                  Read-only X check to verify you own @{gift.recipientHandle}. No Privy, no
-                  posting permissions.
+                  Read-only X check to verify you own @{gift.recipientHandle}. No posting permissions.
                 </p>
               </div>
             ) : !handleMatches ? (
