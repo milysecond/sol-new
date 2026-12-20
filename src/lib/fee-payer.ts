@@ -49,7 +49,7 @@ export const SPONSOR_RATE_RULES = {
   perWalletDay: 30,
   /** Bounds total exposure even if an attacker rotates IPs and keys. */
   globalHour: 120,
-  globalAtaCreatesDay: 200,
+  globalAtaCreatesDay: 25,
 } as const;
 
 export class SponsorRejected extends Error {
