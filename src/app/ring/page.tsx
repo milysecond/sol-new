@@ -401,6 +401,7 @@ function Shell({ children, aside }: { children: React.ReactNode; aside?: React.R
         <RingBetaBanner />
         <RingPrivacyCard />
         {children}
+        <ShieldedSolLink />
       </main>
     );
   }
@@ -415,7 +416,27 @@ function Shell({ children, aside }: { children: React.ReactNode; aside?: React.R
         </div>
         <div className="space-y-4">{children}</div>
       </div>
+      <div className="mt-6">
+        <ShieldedSolLink />
+      </div>
     </main>
+  );
+}
+
+/** Footer link to Shielded Sol, the live TVL tracker for Solana privacy protocols (incl. Helius Rings). */
+function ShieldedSolLink() {
+  return (
+    <p className="pt-2 text-center text-[11px] text-gray-400 dark:text-white/30">
+      Track privacy on Solana at{" "}
+      <a
+        href="https://shieldedsol.com"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="underline underline-offset-2 hover:text-emerald-600 dark:hover:text-emerald-400"
+      >
+        shieldedsol.com
+      </a>
+    </p>
   );
 }
 
