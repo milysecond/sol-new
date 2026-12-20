@@ -52,10 +52,9 @@ export function LivePresence() {
   const firstBeat = useRef(true);
   const wrapRef = useRef<HTMLDivElement>(null);
   // Arrival sound: default ON; persisted in localStorage.
-  const [soundOn, setSoundOn] = useState(true);
+  const [soundOn, setSoundOn] = useState(() => (typeof window === "undefined" ? true : isPresenceSoundOn()));
 
   useEffect(() => {
-    setSoundOn(isPresenceSoundOn());
     return installPresenceAudioUnlock();
   }, []);
 
