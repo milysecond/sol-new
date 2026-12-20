@@ -183,7 +183,7 @@ export async function POST(req: NextRequest) {
       {
         kind: "create_token_built",
         emoji: "🪙",
-        title: "Token creator: tx built",
+        title: "Token creator: tx built · Type: Flat",
         fields: {
           name: v.value.name,
           symbol: v.value.symbol,

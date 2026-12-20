@@ -27,7 +27,12 @@ import { MintLimitError, attachMintTx, releaseMint, reserveMint } from "@/lib/cr
 import { IrysBalanceError, isIrysGatewayUrl, uploadToIrys } from "@/lib/create-token/irys";
 import { DEFAULT_DECIMALS, DEFAULT_SUPPLY, buildMetadataJson, validateCreateInput } from "@/lib/create-token/token";
 import { alertOncePerHour } from "@/lib/create-token/alerts";
-import { claimGroundKey, initDb, markGroundKeyUsed } from "@/lib/db";
+import {
+  VanityUnavailableError,
+  markAnyVanityUsed,
+  releaseAnyVanity,
+  reserveCategoryVanity,
+} from "@/lib/create-token/vanity";
 import {
   CURVE_MAX_SPEND_LAMPORTS,
   CURVE_SPONSOR,
@@ -124,21 +129,26 @@ export async function POST(req: NextRequest) {
       throw new UserFacing("Metadata upload failed. Try again.");
     }
 
-    // Pre-ground NEW… vanity mint when the pool has one (random otherwise).
-    let mint: Keypair = Keypair.generate();
-    try {
-      await initDb().catch(() => {});
-      const g = await claimGroundKey("NEW");
-      if (g) {
-        const kp = Keypair.fromSecretKey(bs58.decode(g.secretKey));
-        const taken = await conn.getAccountInfo(kp.publicKey, "confirmed");
-        if (!taken) {
-          mint = kp;
-          groundKey = kp.publicKey.toBase58();
-        }
+    // Optional pre-ground vanity style (same picker + pools as /create and /fair).
+    // Users choose a category only, never a specific address. Random = fresh keypair.
+    let mint: Keypair;
+    if (typeof body.vanityMint === "string" && body.vanityMint.trim()) {
+      throw new UserFacing("Pick an address style instead of a specific address.");
+    }
+    const vanityCategory = typeof body.vanityCategory === "string" ? body.vanityCategory.trim() : "";
+    if (vanityCategory) {
+      try {
+        mint = await reserveCategoryVanity(vanityCategory, reservation, async (pk) => {
+          const info = await conn.getAccountInfo(new PublicKey(pk), "confirmed");
+          return info !== null;
+        });
+        groundKey = mint.publicKey.toBase58();
+      } catch (e) {
+        if (e instanceof VanityUnavailableError) throw new UserFacing(e.message);
+        throw e;
       }
-    } catch {
-      /* random mint */
+    } else {
+      mint = Keypair.generate();
     }
 
     const { tx, pool, blockhash, lastValidBlockHeight } = await buildCurveLaunchTx({
@@ -181,13 +191,13 @@ export async function POST(req: NextRequest) {
       signature = bs58.encode(tx.signatures[0]!.signature!);
     }
     await attachMintTx(reservation, mint.publicKey.toBase58(), signature, "curve");
-    if (groundKey) void markGroundKeyUsed(groundKey, owner.toBase58()).catch(() => {});
+    if (groundKey) void markAnyVanityUsed(reservation, owner.toBase58()).catch(() => {});
 
     void notifyEvent(
       {
         kind: "curve_launch_built",
         emoji: "📈",
-        title: "Curve launch: tx built",
+        title: "Curve launch: tx built · Type: Curve",
         fields: {
           name: v.value.name,
           symbol: v.value.symbol,
@@ -217,6 +227,7 @@ export async function POST(req: NextRequest) {
       vanity: !!groundKey,
     });
   } catch (e) {
+    await releaseAnyVanity(reservation);
     await releaseMint(reservation, "curve");
     if (!(e instanceof UserFacing)) console.error("curve/build error", e instanceof Error ? e.name : "error");
     return fail(e instanceof UserFacing ? e.message : "Could not prepare this launch. Try again.", 502);

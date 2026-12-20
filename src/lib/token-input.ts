@@ -3,6 +3,7 @@
  * POST /api/token and for off-chain metadata echoed by GET /api/token/[mint].
  */
 import { PublicKey } from "@solana/web3.js";
+import { parseLaunchType } from "@/lib/launch-type";
 
 export const TOKEN_LIMITS = {
   name: 64,
@@ -44,6 +45,8 @@ export interface TokenPostInput {
   metadataUri?: string;
   mintAddress?: string;
   network?: string;
+  /** Launch type for the Telegram alert (allowlisted). */
+  launchType?: string;
 }
 
 const isPresent = (v: unknown) => v !== undefined && v !== null && v !== "";
@@ -64,6 +67,7 @@ export function validateTokenPost(data: unknown): string | null {
   if (isPresent(d.metadataUri) && !isHttpsUrl(d.metadataUri)) return "Invalid metadataUri";
   if (isPresent(d.mintAddress) && !isValidPubkey(d.mintAddress)) return "Invalid mintAddress";
   if (isPresent(d.network) && d.network !== "mainnet" && d.network !== "devnet") return "Invalid network";
+  if (isPresent(d.launchType) && !parseLaunchType(d.launchType)) return "Invalid launchType";
   return null;
 }
 

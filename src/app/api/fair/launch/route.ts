@@ -1,4 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
+import { notifyEvent, notifyTokenLaunch } from "@/lib/notify";
+import { launchTypeLabel } from "@/lib/launch-type";
 import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import { rpcUrlFor } from "@/lib/rpc-server";
 import { redactRpcError, sanitizeErrorMessage } from "@/lib/redact-error";
@@ -225,6 +227,49 @@ export async function POST(req: NextRequest) {
     } catch {
       // Non-fatal: creator can still claim their 1% (10M) on /fair/[mint]
       creatorClaimed = false;
+    }
+
+    // Best-effort: Telegram launch alerts (public channel + log), labelled "Type: Fair (SOL|USDC)".
+    try {
+      const fairMint = built.baseMint.publicKey.toString();
+      const fairQuote = built.quoteSymbol;
+      const fairCreatorClaimed = creatorClaimed;
+      after(async () => {
+        const { fetchMetadataImage } = await import("@/lib/fair-launches-db");
+        const imageUrl = await fetchMetadataImage(uri).catch(() => null);
+        await Promise.allSettled([
+          notifyTokenLaunch({
+            name,
+            symbol,
+            imageUrl,
+            mintAddress: fairMint,
+            network,
+            launchType: "fair",
+            quoteSymbol: fairQuote,
+          }),
+          notifyEvent(
+            {
+              kind: "fair_launch",
+              emoji: network === "devnet" ? "🟡" : "🟢",
+              title: "Token launched · " + launchTypeLabel("fair", fairQuote) + " (" + (network === "devnet" ? "test" : "live") + ")",
+              fields: {
+                type: launchTypeLabel("fair", fairQuote),
+                name,
+                symbol,
+                mint: fairMint,
+                quote: fairQuote,
+                creator: walletKey,
+                creatorClaimed: fairCreatorClaimed ? "yes" : "no",
+                network,
+                page: "https://sol.new/fair/" + fairMint + (network === "devnet" ? "?cluster=devnet" : ""),
+              },
+            },
+            { req },
+          ),
+        ]);
+      });
+    } catch (e) {
+      console.error("fair/launch notify error", redactRpcError(e));
     }
 
     // Best-effort: record the confirmed launch for the /fair/launches directory.

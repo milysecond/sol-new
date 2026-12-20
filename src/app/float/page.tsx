@@ -412,6 +412,7 @@ function FloatLaunch() {
           metadataUri: uri,
           mintAddress: mint,
           network: "mainnet",
+          launchType: "float",
         }),
       }).catch(() => {});
 

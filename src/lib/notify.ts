@@ -1,3 +1,4 @@
+import { launchPageUrl, launchTypeEmoji, launchTypeLabel, type LaunchType } from "@/lib/launch-type";
 async function sendWebPush(payload: {
   title: string;
   body: string;
@@ -272,14 +273,52 @@ export async function notifyEvent(
   }
 }
 
-export async function notifyTokenLaunch(data: {
+export type TokenLaunchNotice = {
   name: string;
   symbol: string;
   description?: string | null;
   imageUrl?: string | null;
   mintAddress: string;
   network?: string | null;
-}) {
+  /** Fair / Curve / Flat / Pump / Bags / Meteora / Genesis / Float */
+  launchType?: LaunchType | null;
+  /** Fair quote currency (SOL / USDC). */
+  quoteSymbol?: string | null;
+};
+
+/** Pure formatter for the public-channel launch caption (HTML parse mode). */
+export function formatTokenLaunchCaption(data: TokenLaunchNotice): string {
+  const esc = (s: string) =>
+    s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+  const networkTag =
+    data.network === "devnet"
+      ? "🟡 <b>TEST</b> · "
+      : data.network === "mainnet"
+        ? "🟢 <b>LIVE</b> · "
+        : "";
+
+  const t = data.launchType ?? null;
+  const pageUrl = launchPageUrl(t, data.mintAddress, data.network);
+  const pageLabel = t === "fair" ? "View Fair launch" : t === "genesis" ? "View Genesis launch" : "View token";
+
+  const lines = [
+    launchTypeEmoji(t) + " <b>Type: " + esc(launchTypeLabel(t, data.quoteSymbol)) + "</b>",
+    networkTag + "<b>" + esc(data.name) + "</b> ($" + esc(data.symbol) + ") just launched on sol.new",
+  ];
+  if (data.description) {
+    lines.push("", esc(data.description));
+  }
+  lines.push(
+    "",
+    "<code>" + data.mintAddress + "</code>",
+    "",
+    '<a href="' + pageUrl + '">' + pageLabel + '</a>  ·  <a href="https://jup.ag/tokens/' + data.mintAddress + '?refId=yfgv2ibxy07v">Buy on Jup</a>  ·  <a href="https://sol.new">Launch yours</a>',
+  );
+  return lines.join("\n");
+}
+
+export async function notifyTokenLaunch(data: TokenLaunchNotice) {
   if (!TG_BOT_TOKEN) {
     console.error(
       "[notify] TG_BOT_TOKEN not configured - skipping notification",
@@ -293,37 +332,15 @@ export async function notifyTokenLaunch(data: {
     mintAddress: data.mintAddress,
   });
 
-  const esc = (s: string) =>
-    s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-
-  const networkTag =
-    data.network === "devnet"
-      ? "🟡 <b>TEST</b> · "
-      : data.network === "mainnet"
-        ? "🟢 <b>LIVE</b> · "
-        : "";
-
-  const lines = [
-    `${networkTag}<b>${esc(data.name)}</b> ($${esc(data.symbol)}) just launched on sol.new`,
-  ];
-  if (data.description) {
-    lines.push("", esc(data.description));
-  }
-  lines.push(
-    "",
-    `<code>${data.mintAddress}</code>`,
-    "",
-    `<a href="https://sol.new/token/${data.mintAddress}">View token</a>  ·  <a href="https://jup.ag/tokens/${data.mintAddress}?refId=yfgv2ibxy07v">Buy on Jup</a>  ·  <a href="https://sol.new">Launch yours</a>`,
-  );
-
-  const caption = lines.join("\n");
+  const caption = formatTokenLaunchCaption(data);
+  const t = data.launchType ?? null;
 
   const reply_markup = {
     inline_keyboard: [
       [
         {
-          text: "View token",
-          url: `https://sol.new/token/${data.mintAddress}`,
+          text: t === "fair" ? "View Fair launch" : t === "genesis" ? "View Genesis launch" : "View token",
+          url: launchPageUrl(t, data.mintAddress, data.network),
         },
         {
           text: "Buy on Jup",
@@ -411,9 +428,9 @@ export async function notifyTokenLaunch(data: {
   }
 
   await sendWebPush({
-    title: `${data.name} ($${data.symbol}) just launched`,
+    title: `${data.name} ($${data.symbol}) just launched · ${launchTypeLabel(data.launchType ?? null, data.quoteSymbol)}`,
     body: data.description?.slice(0, 100) || "New token live on sol.new",
-    url: `/token/${data.mintAddress}`,
+    url: launchPageUrl(data.launchType ?? null, data.mintAddress, data.network).replace("https://sol.new", ""),
     tag: `launch-${data.mintAddress}`,
     topic: "launch",
   });

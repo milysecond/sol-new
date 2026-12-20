@@ -333,6 +333,7 @@ export default function CreateTokenPage() {
           metadataUri: built.metadataUri,
           mintAddress: built.mint,
           network: "mainnet",
+          launchType: "flat",
         }),
       }).catch(() => {});
 
