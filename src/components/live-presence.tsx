@@ -17,8 +17,27 @@ import {
   setPresenceSoundOn,
   unlockPresenceAudio,
 } from "@/lib/presence-sound";
+import { VISITOR_STAT_ROWS, formatVisitorCount } from "@/lib/visitor-stats";
 
 const STORAGE_KEY = "solnew:presence-session";
+const VISITOR_KEY = "solnew:visitor-id";
+
+/** Persistent anonymous visitor id (localStorage) used for unique-visitor counts. */
+function getVisitorId(): string | null {
+  try {
+    let id = localStorage.getItem(VISITOR_KEY);
+    if (!id || !/^[A-Za-z0-9-]{8,64}$/.test(id)) {
+      id =
+        typeof crypto !== "undefined" && "randomUUID" in crypto
+          ? crypto.randomUUID()
+          : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+      localStorage.setItem(VISITOR_KEY, id);
+    }
+    return id;
+  } catch {
+    return null;
+  }
+}
 
 function getSessionId(): string | null {
   try {
@@ -92,7 +111,7 @@ export function LivePresence() {
       const res = await fetch("/api/presence", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId }),
+        body: JSON.stringify({ sessionId, visitorId: getVisitorId() ?? undefined }),
         cache: "no-store",
         keepalive: true,
       });
@@ -285,6 +304,23 @@ export function LivePresence() {
               {soundOn ? <Volume2 size={14} aria-hidden /> : <VolumeX size={14} aria-hidden />}
             </button>
           </div>
+          {snap?.visitors && (
+            <dl
+              data-testid="visitor-stats"
+              className="mb-2 flex flex-col gap-1 border-b border-black/10 dark:border-white/10 pb-2"
+            >
+              {VISITOR_STAT_ROWS.map(({ key, label }) => (
+                <div key={key} className="flex items-center justify-between gap-3">
+                  <dt className={key === "current" ? "font-medium text-gray-900 dark:text-white" : "text-gray-600 dark:text-white/60"}>
+                    {label}
+                  </dt>
+                  <dd className="tabular-nums text-gray-900 dark:text-white">
+                    {formatVisitorCount(snap.visitors![key])}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
           {snap && snap.locations.length > 0 ? (
             <ul className="flex flex-col gap-1">
               {snap.locations.map((l) => (

@@ -3,6 +3,8 @@
  * Backed by Turso `live_presence` (see presence-db.ts). Never stores raw IPs.
  */
 
+import type { VisitorStats } from "@/lib/visitor-stats";
+
 export const PRESENCE_ACTIVE_MS = 90_000;
 export const PRESENCE_ARRIVAL_MS = 30_000;
 export const PRESENCE_HEARTBEAT_MS = 15_000;
@@ -19,6 +21,8 @@ export type PresenceSnapshot = {
   arrivals: PresenceArrival[];
   /** Hashed id of the caller's own session (POST only) so the client can skip its own arrival. */
   you?: string;
+  /** Unique-visitor counters (omitted if the stats store is unavailable). */
+  visitors?: VisitorStats;
 };
 
 const SESSION_RE = /^[A-Za-z0-9-]{8,64}$/;

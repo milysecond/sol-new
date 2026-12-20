@@ -36,7 +36,8 @@
     "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",
     "predeploy": "node -e \"const b=require('child_process').execSync('git branch --show-current').toString().trim(); if(b!=='main'){console.error('REFUSING to deploy from branch: '+b);process.exit(1)}\"",
     "postinstall": "cp node_modules/@lightprotocol/hasher.rs/dist/hasher_wasm_simd_bg.wasm node_modules/@lightprotocol/hasher.rs/dist/browser-fat/es/ && cp node_modules/@lightprotocol/hasher.rs/dist/light_wasm_hasher_bg.wasm node_modules/@lightprotocol/hasher.rs/dist/browser-fat/es/",
-    "test:x-gifts": "node scripts/test-x-gifts.mjs"
+    "test:x-gifts": "node scripts/test-x-gifts.mjs",
+    "test:visitor-stats": "node scripts/test-visitor-stats.mjs"
   },
   "dependencies": {
     "@bonfida/spl-name-service": "^3.0.23",

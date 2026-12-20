@@ -8,6 +8,12 @@ import {
   removePresence,
   touchPresence,
 } from "@/lib/presence-db";
+import {
+  resolveVisitorId,
+  visitorStatsForHeartbeat,
+  visitorStatsForRead,
+} from "@/lib/visitor-stats-db";
+import type { PresenceSnapshot } from "@/lib/presence";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -55,10 +61,22 @@ function snapshotError() {
   );
 }
 
-/** GET — read-only snapshot of who is on sol.new now. */
+/** Attach visitor counters; never fails the presence response. */
+async function withVisitors(
+  snap: PresenceSnapshot,
+  record: { visitorId: unknown; headers: Headers } | null,
+  now = Date.now(),
+): Promise<PresenceSnapshot> {
+  const visitors = record
+    ? await visitorStatsForHeartbeat(resolveVisitorId(record.visitorId, record.headers, now), snap.count, now)
+    : await visitorStatsForRead(snap.count, now);
+  return visitors ? { ...snap, visitors } : snap;
+}
+
+/** GET — read-only snapshot of who is on sol.new now (does not count a visit). */
 export async function GET() {
   try {
-    const snap = await presenceSnapshot();
+    const snap = await withVisitors(await presenceSnapshot(), null);
     return NextResponse.json(snap, { headers: NO_STORE });
   } catch {
     return snapshotError();
@@ -66,7 +84,7 @@ export async function GET() {
 }
 
 /**
- * POST { sessionId } — heartbeat (upsert + prune + snapshot).
+ * POST { sessionId, visitorId? } — heartbeat (upsert + prune + snapshot).
  * POST { sessionId, leave: true } — tab closed (sendBeacon), remove immediately.
  */
 export async function POST(req: Request) {
@@ -86,7 +104,7 @@ export async function POST(req: Request) {
     if (limited) {
       const snap = await presenceSnapshot().catch(() => null);
       return snap
-        ? NextResponse.json(snap, { headers: NO_STORE })
+        ? NextResponse.json(await withVisitors(snap, null), { headers: NO_STORE })
         : limited;
     }
     const now = Date.now();
@@ -94,7 +112,9 @@ export async function POST(req: Request) {
     await touchPresence(sessionId, country, city, now);
     await prunePresence(now).catch(() => {});
     const snap = await presenceSnapshot(now);
-    return NextResponse.json({ ...snap, you: presencePublicId(sessionId) }, { headers: NO_STORE });
+    // Persistent anonymous visitor id from localStorage; falls back to a daily IP+UA hash.
+    const full = await withVisitors(snap, { visitorId: body?.visitorId, headers: req.headers }, now);
+    return NextResponse.json({ ...full, you: presencePublicId(sessionId) }, { headers: NO_STORE });
   } catch {
     return snapshotError();
   }
