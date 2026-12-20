@@ -5,14 +5,20 @@ import { Volume2, VolumeX } from "lucide-react";
 import {
   ARRIVAL_VISIBLE_MS,
   PRESENCE_HEARTBEAT_MS,
+  collapseCityBursts,
   enqueueArrivals,
+  mergeCitySeen,
   pickNewArrivals,
   type ArrivalNotice,
   type PresenceSnapshot,
 } from "@/lib/presence";
 import {
+  claimCrossTabChime,
   installPresenceAudioUnlock,
+  isActivePresenceTab,
   isPresenceSoundOn,
+  readCitySeen,
+  writeCitySeen,
   playArrivalChime,
   setPresenceSoundOn,
   unlockPresenceAudio,
@@ -67,6 +73,7 @@ export function LivePresence() {
   const [current, setCurrent] = useState<ArrivalNotice | null>(null);
   const [fading, setFading] = useState(false);
   const announced = useRef<Set<string>>(new Set());
+  const citySeen = useRef<Record<string, number>>({});
   const ownIds = useRef<Set<string>>(new Set());
   const firstBeat = useRef(true);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -99,7 +106,19 @@ export function LivePresence() {
       return;
     }
     const fresh = pickNewArrivals(data.arrivals, announced.current, ownIds.current);
-    if (fresh.length) setQueue((q) => enqueueArrivals(q, fresh));
+    if (fresh.length) {
+      // Collapse bursts (e.g. repeated same-city bot sessions) across all tabs of this browser.
+      const byId = new Map((data.arrivals ?? []).map((a) => [a.id, a] as const));
+      const seen = mergeCitySeen(readCitySeen(), citySeen.current);
+      const kept = collapseCityBursts(
+        fresh.map((n) => ({ ...n, ...(byId.get(n.id) ?? {}) })),
+        seen,
+        Date.now(),
+      );
+      citySeen.current = seen;
+      writeCitySeen(seen);
+      if (kept.length) setQueue((q) => enqueueArrivals(q, kept.map(({ id, text }) => ({ id, text }))));
+    }
     // Keep the announced set bounded.
     if (announced.current.size > 500) announced.current = new Set([...announced.current].slice(-200));
   }, []);
@@ -185,7 +204,8 @@ export function LivePresence() {
     setQueue(rest);
     setCurrent(next ?? null);
     setFading(false);
-    if (next) playArrivalChime();
+    // Sound: only the visible + focused tab, and at most one tab per browser per cooldown.
+    if (next && isActivePresenceTab() && isPresenceSoundOn() && claimCrossTabChime()) playArrivalChime();
   }, [current, queue]);
 
   useEffect(() => {

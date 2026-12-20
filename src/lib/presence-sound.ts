@@ -5,7 +5,12 @@
  * and never throws.
  */
 export const PRESENCE_SOUND_KEY = "solnew:presence-sound";
-export const ARRIVAL_SOUND_COOLDOWN_MS = 1500;
+/** Cross-tab cooldown: at most one arrival chime per browser every 20s. */
+export const ARRIVAL_SOUND_COOLDOWN_MS = 20_000;
+/** localStorage key holding the last arrival chime time (ms) across all tabs. */
+export const PRESENCE_CHIME_AT_KEY = "solnew:presence-chime-at";
+/** localStorage key holding recently announced arrival cities (shared across tabs). */
+export const PRESENCE_CITY_SEEN_KEY = "solnew:presence-city-seen";
 export const ARRIVAL_CHIME_GAIN = 0.07;
 
 /** Parse the stored preference. Anything other than "off"/"0" means ON (default). */
@@ -30,7 +35,7 @@ export function setPresenceSoundOn(on: boolean): void {
   }
 }
 
-/** Pure cooldown check so bursts of arrivals only chime once per ~1.5s. */
+/** Pure cooldown check so bursts of arrivals only chime once per cooldown window. */
 export function shouldPlayArrival(now: number, lastPlayedAt: number, cooldownMs = ARRIVAL_SOUND_COOLDOWN_MS): boolean {
   return now - lastPlayedAt >= cooldownMs;
 }
@@ -125,5 +130,75 @@ export function playArrivalChime(opts: { force?: boolean; ignoreCooldown?: boole
     return true;
   } catch {
     return false;
+  }
+}
+
+type SimpleStorage = Pick<Storage, "getItem" | "setItem">;
+
+function ls(): SimpleStorage | null {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Only the visible, focused tab may chime, so background tabs / other windows stay silent.
+ */
+export function isActivePresenceTab(
+  doc: { visibilityState?: string; hasFocus?: () => boolean } | undefined =
+    typeof document === "undefined" ? undefined : document,
+): boolean {
+  if (!doc) return false;
+  if (doc.visibilityState !== "visible") return false;
+  try {
+    return typeof doc.hasFocus === "function" ? doc.hasFocus() : true;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Cross-tab chime claim: returns true for at most one caller (across all tabs of this
+ * browser) per cooldown window, and records the claim time in localStorage.
+ */
+export function claimCrossTabChime(
+  now = Date.now(),
+  cooldownMs = ARRIVAL_SOUND_COOLDOWN_MS,
+  storage: SimpleStorage | null = ls(),
+): boolean {
+  if (!storage) return true;
+  try {
+    const last = Number(storage.getItem(PRESENCE_CHIME_AT_KEY));
+    if (Number.isFinite(last) && last > 0 && now - last < cooldownMs && now >= last) return false;
+    storage.setItem(PRESENCE_CHIME_AT_KEY, String(now));
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+/** Read the cross-tab map of recently announced arrival cities. */
+export function readCitySeen(storage: SimpleStorage | null = ls()): Record<string, number> {
+  if (!storage) return {};
+  try {
+    const raw = storage.getItem(PRESENCE_CITY_SEEN_KEY);
+    const j = raw ? JSON.parse(raw) : {};
+    if (!j || typeof j !== "object" || Array.isArray(j)) return {};
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(j as Record<string, unknown>)) if (typeof v === "number") out[k] = v;
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function writeCitySeen(seen: Record<string, number>, storage: SimpleStorage | null = ls()): void {
+  if (!storage) return;
+  try {
+    storage.setItem(PRESENCE_CITY_SEEN_KEY, JSON.stringify(seen));
+  } catch {
+    /* ignore */
   }
 }

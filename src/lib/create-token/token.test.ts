@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import path from "node:path";
 import nacl from "tweetnacl";
 import { Connection, Keypair, PublicKey, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
 import {
@@ -204,4 +205,47 @@ test("vanity: reservation lifecycle in sqlite (node:sqlite)", async (t) => {
     ["NEWbbb", 0, null],
     ["NEWccc", 1, "pending"],
   ]);
+});
+
+test("vanity: list counts are batched into one UNION ALL query per database", async () => {
+  const { vanityCountSql, VANITY_POOLS, isRemovedVanityStyle } = await import("./vanity");
+  const { DatabaseSync } = await import("node:sqlite" as string).catch(() => ({ DatabaseSync: null as unknown as never }));
+  for (const which of ["solnew", "addresses"] as const) {
+    const sql = vanityCountSql(which);
+    const pools = VANITY_POOLS.filter((p) => p.db === which && !isRemovedVanityStyle(p.id));
+    assert.equal((sql.match(/SELECT/g) ?? []).length, pools.length, which);
+    assert.equal((sql.match(/UNION ALL/g) ?? []).length, Math.max(0, pools.length - 1), which);
+    for (const r of VANITY_POOLS.filter((p) => isRemovedVanityStyle(p.id) && p.db === which)) {
+      assert.ok(!sql.includes(`'${r.id}' AS pool`), r.id);
+    }
+  }
+  if (DatabaseSync) {
+    // Execute the batched addresses query against in-memory tables and compare with per-pool counts.
+    const d = new DatabaseSync(":memory:");
+    const pools = VANITY_POOLS.filter((p) => p.db === "addresses");
+    for (const p of pools) {
+      d.exec(`CREATE TABLE IF NOT EXISTS ${p.table} (id INTEGER PRIMARY KEY AUTOINCREMENT, ${p.keyCol} TEXT, prefix TEXT, consumed INTEGER DEFAULT 0);`);
+    }
+    d.exec(`INSERT INTO new_keypairs (public_key) VALUES ('aaaNew1'), ('bbbNew2'), ('cccPump');`);
+    d.exec(`INSERT INTO keypairs (address, prefix) VALUES ('xxxxA', 'xxxx'), ('xxxxB', 'xxxx'), ('clawC', 'claw');`);
+    const rows = d.prepare(vanityCountSql("addresses")).all() as { pool: string; n: number }[];
+    const m = new Map(rows.map((r) => [r.pool, Number(r.n)]));
+    assert.equal(m.get("new"), 2); // 'cccPump' blocked by suffix
+    assert.equal(m.get("XXXX"), 2);
+  }
+});
+
+test("vanity: listing is read-only and cleanup is throttled in the background", async () => {
+  const src = await import("node:fs").then((fs) => fs.readFileSync(path.join(process.cwd(), "src/lib/create-token/vanity.ts"), "utf8")).catch(() => "");
+  const route = await import("node:fs").then((fs) => fs.readFileSync(path.join(process.cwd(), "src/app/api/create/vanity/route.ts"), "utf8")).catch(() => "");
+  if (src) {
+    const body = src.slice(src.indexOf("export async function listCategories"), src.indexOf("/**\n * Claim the next available key"));
+    assert.ok(!body.includes("reconcileVanity()"), "listCategories must not reconcile inline");
+    assert.ok(!body.includes("reconcileClaims()"), "listCategories must not reconcile claims inline");
+  }
+  if (route) {
+    assert.ok(route.includes("s-maxage=15, stale-while-revalidate=60"));
+    assert.ok(!route.includes("no-store"));
+    assert.ok(route.includes("scheduleVanityReconcile"));
+  }
 });

@@ -77,11 +77,11 @@ test("presence sound defaults ON and persists toggle", () => {
   assert.equal(parseSoundPref("0"), false);
 });
 
-test("arrival chime cooldown is 1.5s", () => {
-  assert.equal(ARRIVAL_SOUND_COOLDOWN_MS, 1500);
+test("arrival chime cooldown is 20s (cross-tab)", () => {
+  assert.equal(ARRIVAL_SOUND_COOLDOWN_MS, 20_000);
   assert.equal(shouldPlayArrival(10_000, -Infinity), true);
-  assert.equal(shouldPlayArrival(10_000, 9_000), false);
-  assert.equal(shouldPlayArrival(10_500, 9_000), true);
+  assert.equal(shouldPlayArrival(29_000, 10_000), false);
+  assert.equal(shouldPlayArrival(30_000, 10_000), true);
 });
 
 const SYS = "11111111111111111111111111111111";
