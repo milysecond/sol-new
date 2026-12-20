@@ -20,6 +20,17 @@ const nextConfig: NextConfig = {
       { source: "/ring/:path*", headers: [{ key: "Document-Isolation-Policy", value: "isolate-and-credentialless" }] },
     ];
   },
+  // WebAuthn Related Origin Requests: browsers fetch
+  // https://sol.new/.well-known/webauthn (rpId host) to learn which related
+  // origins may use the sol.new passkey. Served by /api/well-known/webauthn.
+  async rewrites() {
+    return [
+      {
+        source: "/.well-known/webauthn",
+        destination: "/api/well-known/webauthn",
+      },
+    ];
+  },
   async redirects() {
     return [
       { source: "/fairs", destination: "/fair/launches", permanent: true },
