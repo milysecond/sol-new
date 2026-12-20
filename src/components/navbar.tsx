@@ -40,6 +40,7 @@ import {
 } from "@/lib/bottom-nav";
 import { getPushPermission, subscribePush, unsubscribePush, type PushPermission } from "@/lib/push-client";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { LivePresence } from "@/components/live-presence";
 import { SocialLinks } from "@/components/social-links";
 import { Spinner } from "@/components/spinner";
 import { PageBack } from "@/components/page-back";
@@ -321,6 +322,7 @@ export function Navbar() {
           </div>
 
           <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+            <LivePresence />
             <div className="hidden sm:block">
               <SocialLinks />
             </div>
