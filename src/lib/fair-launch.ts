@@ -42,7 +42,7 @@ export const FAIR_SOL_FEE_BPS = 500; // 5% of raised SOL → Fee bucket
 export const FAIR_WINDOW_MINUTES = 69;
 export const FAIR_WINDOW_SECS = FAIR_WINDOW_MINUTES * 60; // 4,140 seconds
 export const FAIR_CLAIM_DELAY_SECS = 60;
-export const FAIR_CLAIM_WINDOW_SECS = 30 * 86_400; // 30 days
+export const FAIR_CLAIM_WINDOW_SECS = 7 * 86_400; // 7 days
 export const FAIR_CREATOR_CLAIM_WINDOW_SECS = 365 * 86_400; // 365 days
 
 /** Total priority fee per v1 transaction in lamports (NOT microLamports/CU). */

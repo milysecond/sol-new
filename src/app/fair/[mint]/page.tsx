@@ -12,6 +12,12 @@ import { useNetwork } from "@/lib/network";
 import { friendlyError } from "@/lib/friendly-errors";
 import { formatSolUsd, useSolPrice } from "@/lib/sol-price";
 import {
+  fairBuyerClaimEligibility,
+  fairCreatorClaimEligibility,
+  fairWithdrawEligibility,
+} from "@/lib/fair-claim-eligibility";
+import { FairActionCostLine, useHasBaseTokenAccount } from "@/components/fair-action-cost";
+import {
   fairQuoteInfoForMint,
   formatQuoteAmount,
   quoteAmountToRaw,
@@ -36,6 +42,8 @@ interface FairPoolState {
   creatorRecipient?: string | null;
   creatorTokenAllocation?: string | null;
   creatorClaimed?: boolean;
+  creatorClaimStartTs?: number;
+  creatorClaimEndTs?: number;
   raydiumBucket?: string;
   raydiumTokenAllocation?: string;
   raydiumGraduated?: boolean;
@@ -118,6 +126,12 @@ export default function FairPoolPage() {
   const [txMsg, setTxMsg] = useState<string | null>(null);
   const [txError, setTxError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const claimEligRef = useRef(false);
+  const creatorEligRef = useRef(false);
+  // Wallet the current `state` was fetched for (undefined = never loaded) so we never
+  // evaluate claim eligibility against another wallet's (or no-wallet) deposit record.
+  const [stateWallet, setStateWallet] = useState<string | null | undefined>(undefined);
+  const [nowSecs, setNowSecs] = useState(() => Math.floor(Date.now() / 1000));
 
   const load = useCallback(async () => {
     try {
@@ -127,6 +141,8 @@ export default function FairPoolPage() {
       const data = (await res.json()) as FairPoolState;
       if (!res.ok) throw new Error(data.error || "Not found");
       setState(data);
+      setStateWallet(publicKey ?? null);
+      setNowSecs(Math.floor(Date.now() / 1000));
       setError(null);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Failed to load Fair pool");
@@ -140,6 +156,11 @@ export default function FairPoolPage() {
     const id = setInterval(load, 15_000);
     return () => clearInterval(id);
   }, [load]);
+
+  useEffect(() => {
+    const id = setInterval(() => setNowSecs(Math.floor(Date.now() / 1000)), 1000);
+    return () => clearInterval(id);
+  }, []);
 
   const countdownTarget =
     state?.phase === "upcoming"
@@ -172,6 +193,7 @@ export default function FairPoolPage() {
   const fmtQ = (n: number) => formatQuoteAmount(n, quoteSym);
   const depositPresets = quoteSym === "USDC" ? ["5", "10", "25", "100"] : ["0.1", "0.5", "1", "5"];
   const quoteBalance = !publicKey ? null : quoteSym === "USDC" ? usdcBalance : balance;
+  const hasBaseAta = useHasBaseTokenAccount(rpc, publicKey, mint, txMsg);
 
   // Default deposit input is "0.1"; on USDC pools that reads as $0.10, so switch to $10 once.
   const depositTouched = useRef(false);
@@ -218,6 +240,8 @@ export default function FairPoolPage() {
 
   const doWithdraw = async () => {
     if (!state?.launchPoolBucket || !launchAccountAddr) return;
+    if (!state?.userDepositLamports || BigInt(state.userDepositLamports) <= BigInt(0)) return;
+    if (stateWallet !== (publicKey ?? null)) return;
     const solAmt = parseFloat(withdrawSol);
     if (isNaN(solAmt) || solAmt <= 0) return;
     const rawAmt = quoteAmountToRaw(withdrawSol.trim(), quoteDecimals);
@@ -252,6 +276,7 @@ export default function FairPoolPage() {
   };
 
   const doClaim = async () => {
+    if (!claimEligRef.current) return;
     if (!state?.launchPoolBucket || !launchAccountAddr) return;
     setBusyAction("claim");
     setTxError(null);
@@ -279,6 +304,7 @@ export default function FairPoolPage() {
 
   const doClaimCreator = async () => {
     if (!state?.creatorBucket || !state.creatorRecipient || !launchAccountAddr) return;
+    if (!creatorEligRef.current) return;
     setBusyAction("claimCreator");
     setTxError(null);
     setTxMsg(null);
@@ -311,15 +337,18 @@ export default function FairPoolPage() {
     setTxMsg(null);
     try {
       const umi = await getUmi();
-      const { triggerBehaviorsV2 } = await import("@metaplex-foundation/genesis");
-      const { publicKey: umiPk } = await import("@metaplex-foundation/umi");
+      if (!state.raydiumBucket || !state.unlockedBucket) throw new Error("Settlement accounts unavailable");
+      const { buildFairSettlementTx } = await import("@/lib/fair-settlement-tx");
 
-      await triggerBehaviorsV2(umi, {
-        quoteMint: state.quoteMint ? umiPk(state.quoteMint) : undefined,
-        genesisAccount: umiPk(launchAccountAddr),
-        primaryBucket: umiPk(state.launchPoolBucket),
-        baseMint: umiPk(mint),
-      }).sendAndConfirm(umi);
+      // Destination buckets must be passed as remaining-account pairs or the program rejects it (0x93).
+      await (await buildFairSettlementTx(umi, {
+        genesisAccount: launchAccountAddr,
+        bucket: state.launchPoolBucket,
+        baseMint: mint,
+        quoteMint: state.quoteMint ?? null,
+        raydiumBucket: state.raydiumBucket,
+        feeBucket: state.unlockedBucket,
+      })).sendAndConfirm(umi);
 
       setTxMsg("Settlement triggered — " + quoteSym + " routed to Raydium LP & fee bucket!");
       await load();
@@ -386,6 +415,40 @@ export default function FairPoolPage() {
   const maxSol = state.depositLimitLamports ? Number(state.depositLimitLamports) / quoteDivisor : null;
   const hasCreatorAllocation = Boolean(state.creatorBucket && state.creatorRecipient);
   const isCreator = Boolean(publicKey && state.creatorRecipient && publicKey === state.creatorRecipient);
+
+  // Eligibility is only evaluated against state fetched for the currently connected wallet.
+  const walletStateLoading = loading || stateWallet !== (publicKey ?? null);
+  const claimElig = fairBuyerClaimEligibility({
+    loading: walletStateLoading,
+    walletConnected: Boolean(publicKey),
+    phase: state.phase,
+    claimStartTs: state.claimStartTs,
+    claimEndTs: state.claimEndTs,
+    quoteTokenDepositTotal: state.quoteTokenDepositTotal,
+    depositCount: state.depositCount,
+    userDepositRaw: state.userDepositLamports,
+    userClaimed: state.userClaimed,
+    nowSecs,
+  });
+  const withdrawElig = fairWithdrawEligibility({
+    loading: walletStateLoading,
+    walletConnected: Boolean(publicKey),
+    phase: state.phase,
+    userDepositRaw: state.userDepositLamports,
+  });
+  const creatorElig = fairCreatorClaimEligibility({
+    loading: walletStateLoading,
+    wallet: publicKey,
+    creatorRecipient: state.creatorRecipient,
+    creatorBucket: state.creatorBucket,
+    creatorTokenAllocation: state.creatorTokenAllocation,
+    creatorClaimed: state.creatorClaimed,
+    creatorClaimStartTs: state.creatorClaimStartTs,
+    creatorClaimEndTs: state.creatorClaimEndTs,
+    nowSecs,
+  });
+  claimEligRef.current = claimElig.eligible;
+  creatorEligRef.current = creatorElig.eligible;
 
   return (
     <div className="min-h-screen bg-white dark:bg-black text-gray-900 dark:text-white flex flex-col">
@@ -540,8 +603,8 @@ export default function FairPoolPage() {
         </div>
 
         {/* Creator 1% claim card (only shown to creator if not yet auto-delivered) */}
-        {isCreator && hasCreatorAllocation && !state.creatorClaimed && (
-          <div className="rounded-2xl border border-green-500/30 bg-green-500/10 p-4 flex items-center justify-between gap-3">
+        {isCreator && hasCreatorAllocation && !state.creatorClaimed && creatorElig.reason !== "Creator claim window ended." && (
+          <div className="rounded-2xl border border-green-500/30 bg-green-500/10 p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="text-xs font-semibold flex items-center gap-1.5 text-green-700 dark:text-green-300">
                 <Gift size={14} /> Creator Allocation Ready
@@ -553,12 +616,16 @@ export default function FairPoolPage() {
             <button
               type="button"
               onClick={doClaimCreator}
-              disabled={busyAction !== null}
+              disabled={busyAction !== null || !creatorElig.eligible}
               className="bg-green-600 hover:bg-green-500 disabled:opacity-50 text-white text-xs font-semibold rounded-xl px-4 py-2.5 transition cursor-pointer shrink-0 flex items-center gap-1.5"
             >
               {busyAction === "claimCreator" ? <Spinner size={12} /> : null}
               Claim 1%
             </button>
+            <FairActionCostLine kind="claim" hasBaseAta={hasBaseAta} className="w-full" />
+            {!creatorElig.eligible && creatorElig.reason && (
+              <p className="w-full text-xs text-green-700/80 dark:text-green-300/80">{creatorElig.reason}</p>
+            )}
           </div>
         )}
 
@@ -680,7 +747,7 @@ export default function FairPoolPage() {
                   <button
                     type="button"
                     onClick={doWithdraw}
-                    disabled={busyAction !== null || !withdrawSol}
+                    disabled={busyAction !== null || !withdrawSol || !withdrawElig.eligible}
                     className="border border-black/15 dark:border-white/15 hover:border-orange-400/60 disabled:opacity-50 font-semibold rounded-xl px-4 py-2 transition cursor-pointer disabled:cursor-not-allowed text-xs flex items-center gap-1.5"
                   >
                     {busyAction === "withdraw" ? <Spinner size={12} /> : null}
@@ -710,11 +777,12 @@ export default function FairPoolPage() {
               {busyAction === "trigger" ? <Spinner size={14} /> : null}
               Trigger settlement
             </button>
+            <FairActionCostLine kind="settlement" />
           </div>
         )}
 
         {/* Claim */}
-        {state.phase === "claiming" && (
+        {(state.phase === "claiming" || state.phase === "ended") && (
           <div className="bg-black/[0.03] dark:bg-white/[0.04] border border-black/10 dark:border-white/10 rounded-2xl p-4 space-y-2.5">
             <h2 className="font-semibold text-sm">Claim your tokens</h2>
             <p className="text-xs text-gray-500 dark:text-white/40">
@@ -723,12 +791,18 @@ export default function FairPoolPage() {
             <button
               type="button"
               onClick={doClaim}
-              disabled={busyAction !== null || !publicKey || state.userClaimed}
+              disabled={busyAction !== null || !claimElig.eligible}
               className="bg-orange-500 hover:bg-orange-400 disabled:opacity-50 text-white font-semibold rounded-xl px-4 py-2.5 transition cursor-pointer disabled:cursor-not-allowed text-sm flex items-center gap-1.5"
             >
               {busyAction === "claim" ? <Spinner size={14} /> : null}
               {state.userClaimed ? "Already claimed" : "Claim tokens"}
             </button>
+            <FairActionCostLine kind="claim" hasBaseAta={hasBaseAta} />
+            {!claimElig.eligible && claimElig.reason && (
+              <p className="text-xs text-gray-500 dark:text-white/50" data-testid="fair-claim-reason">
+                {claimElig.reason}
+              </p>
+            )}
           </div>
         )}
 
