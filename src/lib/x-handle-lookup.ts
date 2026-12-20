@@ -160,15 +160,57 @@ async function fetchJson(url: string, headers?: Record<string, string>): Promise
   }
 }
 
-/** Look up a public X profile by (already normalized) handle. Never throws. */
-export async function fetchXProfile(handle: string): Promise<XLookupResult> {
-  try {
-    const fx = await fetchJson(`https://api.fxtwitter.com/2/profile/${encodeURIComponent(handle)}`);
-    const parsed = parseFxProfileResponse(fx.status, fx.body, handle);
-    if (parsed.status !== "unavailable") return parsed;
-  } catch {
-    /* fall through to X API fallback */
+/** Parse a vxTwitter profile response (fallback; no verified flag available). */
+export function parseVxProfileResponse(httpStatus: number, body: unknown, handle: string): XLookupResult {
+  const b = (body && typeof body === "object" ? body : {}) as {
+    screen_name?: unknown;
+    name?: unknown;
+    id?: unknown;
+    profile_image_url?: unknown;
+    followers_count?: unknown;
+    description?: unknown;
+    error?: unknown;
+  };
+  if (httpStatus >= 200 && httpStatus < 300 && typeof b.screen_name === "string" && b.screen_name) {
+    if (b.screen_name.toLowerCase() !== handle.toLowerCase()) return { status: "unavailable", handle };
+    return {
+      status: "found",
+      handle,
+      profile: {
+        id: b.id != null ? String(b.id) : null,
+        screenName: b.screen_name,
+        name: typeof b.name === "string" && b.name ? b.name : b.screen_name,
+        avatarUrl: safeAvatarUrl(b.profile_image_url),
+        verified: false,
+        verifiedType: null,
+        followers:
+          typeof b.followers_count === "number" && Number.isFinite(b.followers_count) ? b.followers_count : null,
+        description: typeof b.description === "string" ? b.description.slice(0, 280) : null,
+      },
+    };
   }
+  return { status: "unavailable", handle };
+}
+
+/**
+ * Look up a public X profile by (already normalized) handle. Never throws.
+ *
+ * FxTwitter /2/profile is primary (it has the verified flag and a JSON 404),
+ * but it has been observed returning 404 "User not found" for real accounts
+ * (e.g. NASA, jack). So a FxTwitter 404 is only reported as not_found when the
+ * vxTwitter fallback also fails to find the account; if vxTwitter finds it,
+ * the profile is returned (without a verified badge).
+ */
+export async function fetchXProfile(handle: string): Promise<XLookupResult> {
+  let fx: XLookupResult = { status: "unavailable", handle };
+  try {
+    const res = await fetchJson(`https://api.fxtwitter.com/2/profile/${encodeURIComponent(handle)}`);
+    fx = parseFxProfileResponse(res.status, res.body, handle);
+  } catch {
+    /* unavailable */
+  }
+  if (fx.status === "found") return fx;
+
   const bearer = envVar("X_BEARER_TOKEN");
   if (bearer) {
     try {
@@ -176,10 +218,23 @@ export async function fetchXProfile(handle: string): Promise<XLookupResult> {
         `https://api.x.com/2/users/by/username/${encodeURIComponent(handle)}?user.fields=profile_image_url,verified,verified_type,public_metrics,description`,
         { Authorization: `Bearer ${bearer}` },
       );
-      return parseXApiUserResponse(x.status, x.body, handle);
+      const parsed = parseXApiUserResponse(x.status, x.body, handle);
+      if (parsed.status === "found") return parsed;
+      if (parsed.status === "not_found" && fx.status === "not_found") return parsed;
     } catch {
-      /* unavailable */
+      /* fall through */
     }
   }
-  return { status: "unavailable", handle };
+
+  try {
+    const vx = await fetchJson(`https://api.vxtwitter.com/${encodeURIComponent(handle)}`);
+    const parsed = parseVxProfileResponse(vx.status, vx.body, handle);
+    if (parsed.status === "found") return parsed;
+  } catch {
+    /* unavailable */
+  }
+
+  // Neither source confirmed the account. Only call it missing when FxTwitter
+  // explicitly said so; otherwise report unavailable so sending isn't blocked.
+  return fx.status === "not_found" ? { status: "not_found", handle } : { status: "unavailable", handle };
 }
