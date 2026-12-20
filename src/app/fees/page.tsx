@@ -53,7 +53,7 @@ const MODES: Mode[] = [
 const OTHER: { label: string; href: string; sol: number; note: string }[] = [
   { label: "NFT — Standard", href: "/nft", sol: 0.02, note: "Rent ≈ 0.015 + platform 0.005" },
   { label: "NFT — Compressed", href: "/nft", sol: 0.001, note: "Platform fee only" },
-  { label: "Multisig create (Squads)", href: "/multisig", sol: 0.05, note: "Rent ≈ 0.04 + platform 0.01" },
+  { label: "Multisig create (Squads)", href: "/multisig", sol: 0.012, note: "Rent ≈ 0.002 + platform 0.01" },
 ];
 
 function fmtSol(n: number) {
