@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, ArrowRight, Clock, Rocket, ShieldCheck, Users } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, Clock, Rocket, ShieldCheck, Users } from "lucide-react";
 import { Navbar } from "@/components/navbar";
 import { Spinner } from "@/components/spinner";
 import { PageTransition } from "@/components/page-transition";
 import { useNetwork } from "@/lib/network";
 import { formatSolUsd, useSolPrice } from "@/lib/sol-price";
+import { fairTradeLink } from "@/lib/fair-trade-link";
 
 type Status = "upcoming" | "live" | "ended" | "graduated" | "unknown";
 type Filter = "all" | "live" | "ended";
@@ -221,10 +222,13 @@ export default function FairLaunchesPage() {
                   const vanity = l.mint.startsWith("FA1R");
                   return (
                     <li key={l.mint}>
+                      <div
+                        className="rounded-2xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] hover:border-green-500/50 transition"
+                        data-testid="fair-launch-card"
+                      >
                       <Link
                         href={"/fair/" + l.mint + (network === "devnet" ? "?network=devnet" : "")}
-                        className="block rounded-2xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] p-4 hover:border-green-500/50 transition"
-                        data-testid="fair-launch-card"
+                        className="block p-4"
                       >
                         <div className="flex items-start gap-3">
                           <TokenImage src={l.imageUrl} symbol={l.symbol} />
@@ -291,6 +295,23 @@ export default function FairLaunchesPage() {
                           </div>
                         </div>
                       </Link>
+                      {status === "graduated" && (() => {
+                        const t = fairTradeLink({ mint: l.mint, quoteSymbol: l.quoteSymbol, network: l.network, graduated: true });
+                        return (
+                          <div className="flex justify-end px-4 pb-3 -mt-1">
+                            <a
+                              href={t.href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              data-testid="fair-launch-trade"
+                              className="inline-flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-full border border-green-500/40 bg-green-500/10 text-green-600 dark:text-green-400 hover:bg-green-500/20 transition"
+                            >
+                              Trade <ArrowUpRight size={12} />
+                            </a>
+                          </div>
+                        );
+                      })()}
+                      </div>
                     </li>
                   );
                 })}

@@ -6,6 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { fairPoolTradable, fairTradeLink } from "./fair-trade-link";
 import { Keypair, PublicKey, SystemProgram, ComputeBudgetProgram } from "@solana/web3.js";
 import { createUmi } from "@metaplex-foundation/umi-bundle-defaults";
 import { createNoopSigner, publicKey, signerIdentity } from "@metaplex-foundation/umi";
@@ -610,5 +611,35 @@ describe("fair action costs + claim window", () => {
   });
   it("new Fair launches use a 7-day claim window", () => {
     assert.equal(FAIR_CLAIM_WINDOW_SECS, 7 * 86_400);
+  });
+});
+
+describe("fair trade links", () => {
+  it("points mainnet pools at the Jupiter swap pair for the pool's quote currency", () => {
+    assert.equal(
+      fairTradeLink({ mint: "MINT", quoteSymbol: "SOL", network: "mainnet" }).href,
+      "https://jup.ag/swap/SOL-MINT?refId=yfgv2ibxy07v",
+    );
+    const u = fairTradeLink({ mint: "MINT", quoteSymbol: "USDC", network: "mainnet" });
+    assert.equal(u.href, "https://jup.ag/swap/USDC-MINT?refId=yfgv2ibxy07v");
+    assert.equal(u.label, "Trade on Jupiter");
+  });
+  it("defaults unknown quote to SOL", () => {
+    assert.equal(fairTradeLink({ mint: "MINT" }).href, "https://jup.ag/swap/SOL-MINT?refId=yfgv2ibxy07v");
+  });
+  it("uses Raydium devnet swap for devnet pools", () => {
+    assert.equal(
+      fairTradeLink({ mint: "MINT", quoteSymbol: "SOL", network: "devnet" }).href,
+      "https://raydium.io/swap/?inputMint=sol&outputMint=MINT&cluster=devnet",
+    );
+    assert.equal(
+      fairTradeLink({ mint: "MINT", quoteSymbol: "USDC", network: "devnet" }).href,
+      "https://raydium.io/swap/?inputMint=4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU&outputMint=MINT&cluster=devnet",
+    );
+  });
+  it("treats a pool as tradable only once Raydium graduation is recorded", () => {
+    assert.equal(fairPoolTradable({ raydiumGraduated: true, phase: "claiming" }), true);
+    assert.equal(fairPoolTradable({ raydiumGraduated: false, phase: "claiming" }), false);
+    assert.equal(fairPoolTradable({ phase: "ended" }), false);
   });
 });
