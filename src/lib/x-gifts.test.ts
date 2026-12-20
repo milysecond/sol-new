@@ -293,3 +293,38 @@ describe("Solana v1 funding, claim, and refund transactions + SPL Memo", () => {
 });
 
 import "@/lib/x-handle-lookup.test";
+
+describe("X gift v1 loaded-accounts data size limit (mainnet MaxLoadedAccountsDataSizeExceeded fix)", () => {
+  it("funding (SOL + USDC) and sweep v1 txs set a loaded-accounts limit that covers program accounts", () => {
+    const sender = Keypair.generate();
+    const gift = Keypair.generate();
+    for (const token of ["SOL", "USDC"]) {
+      const built = buildXGiftFundingV1Tx({
+        giftId: "abc123",
+        recipientHandle: "elonmusk",
+        sender: sender.publicKey,
+        giftPubkey: gift.publicKey,
+        amountBase: BigInt(1_000_000),
+        token,
+        network: "mainnet",
+        decimals: token === "SOL" ? 9 : 6,
+        recentBlockhash: TEST_BLOCKHASH,
+      });
+      const cfg = parseV1Transaction(built.raw).config;
+      assert.ok(
+        (cfg.loadedAccountsDataSizeLimit ?? 0) >= 1024 * 1024,
+        token + " funding limit too small: " + cfg.loadedAccountsDataSizeLimit,
+      );
+    }
+    const sweep = buildXGiftSweepV1Tx({
+      giftKeypair: gift,
+      destination: sender.publicKey,
+      lamports: 1_000_000,
+      tokens: [],
+      memo: xGiftRefundMemo("abc123"),
+      recentBlockhash: TEST_BLOCKHASH,
+      feePayerKeypair: null,
+    });
+    assert.ok((parseV1Transaction(sweep.raw).config.loadedAccountsDataSizeLimit ?? 0) >= 1024 * 1024);
+  });
+});
