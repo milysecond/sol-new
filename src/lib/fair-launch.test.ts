@@ -293,7 +293,7 @@ for (const [label, opts] of [
       );
       assert.deepEqual(remainingPks, [
         built.unlockedFeeBucket,
-        built.raydiumBucket,
+        built.meteoraLpBucket,
         built.launchPoolBucket,
         built.unlockedCreatorBucket,
       ]);
@@ -303,7 +303,7 @@ for (const [label, opts] of [
       }
     });
 
-    it("sets 95/5 quote split + exactly one SendStartPrice behavior targeting Raydium", async () => {
+    it("sets 95/5 quote split targeting Meteora LP UnlockedBucketV2 (no SendStartPrice)", async () => {
       const { built } = await buildFairV1Suite(opts);
       // setLaunchPoolBucketV2Behaviors is immediately before finalizeV2
       const behaviorsIx = built.setupInstructions[built.setupInstructions.length - 2];
@@ -318,17 +318,18 @@ for (const [label, opts] of [
         percentageBps?: number;
       }>;
 
-      const toRaydium = behaviors.filter((b) => b.destinationBucket?.toString() === built.raydiumBucket);
+      const toMeteora = behaviors.filter((b) => b.destinationBucket?.toString() === built.meteoraLpBucket);
       assert.equal(
-        toRaydium.filter((b) => b.__kind === "SendQuoteTokenPercentage").length,
+        toMeteora.filter((b) => b.__kind === "SendQuoteTokenPercentage").length,
         1,
-        "exactly one SendQuoteTokenPercentage to Raydium",
+        "exactly one SendQuoteTokenPercentage to Meteora LP bucket",
       );
       assert.equal(
-        toRaydium.filter((b) => b.__kind === "SendStartPrice").length,
-        1,
-        "exactly one SendStartPrice to Raydium",
+        behaviors.filter((b) => b.__kind === "SendStartPrice").length,
+        0,
+        "no SendStartPrice for UnlockedBucketV2 Meteora LP",
       );
+      assert.equal(built.raydiumBucket, null, "new Fair launches do not create a Raydium bucket");
       const totalBps = behaviors
         .filter((b) => b.__kind === "SendQuoteTokenPercentage")
         .reduce((s, b) => s + (b.percentageBps ?? 0), 0);
