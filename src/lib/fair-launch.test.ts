@@ -14,6 +14,15 @@ import { mplTokenMetadata } from "@metaplex-foundation/mpl-token-metadata";
 import { genesis, getSetLaunchPoolBucketV2BehaviorsInstructionDataSerializer } from "@metaplex-foundation/genesis";
 import {
   buildFairLaunchTransactions,
+  FAIR_POOL_PCT,
+  FAIR_LP_PCT,
+  FAIR_CREATOR_PCT,
+  FAIR_TOTAL_SUPPLY_RAW,
+  FAIR_POOL_ALLOCATION_RAW,
+  FAIR_LP_ALLOCATION_RAW,
+  FAIR_CREATOR_ALLOCATION_RAW,
+  FAIR_SOL_TO_LP_BPS,
+  isFairAllocationGraduatable,
   FAIR_PROGRAM_ID,
   FAIR_V1_SETUP_CONFIG,
   FAIR_V1_CLAIM_CONFIG,
@@ -812,5 +821,34 @@ describe("fair clearing price math + formatting", () => {
     assert.ok(Math.abs((quoteToUsd(0.000001, "SOL", 200) ?? 0) - 0.0002) < 1e-15);
     assert.equal(quoteToUsd(0.000001, "SOL", null), null);
     assert.equal(formatUsdPrice(quoteToUsd("0.000000001190476", "USDC", null)), "$0.0₈119");
+  });
+});
+
+describe("Fair launch split math & Raydium graduation invariant", () => {
+  it("allocations sum to 100% (1B supply) and satisfy LP >= 95% * buyer tokens", () => {
+    assert.equal(FAIR_POOL_PCT + FAIR_LP_PCT + FAIR_CREATOR_PCT, 100);
+    assert.equal(
+      FAIR_POOL_ALLOCATION_RAW + FAIR_LP_ALLOCATION_RAW + FAIR_CREATOR_ALLOCATION_RAW,
+      FAIR_TOTAL_SUPPLY_RAW,
+    );
+    assert.equal(
+      isFairAllocationGraduatable({
+        poolAllocationRaw: FAIR_POOL_ALLOCATION_RAW,
+        lpAllocationRaw: FAIR_LP_ALLOCATION_RAW,
+        quoteToLpBps: FAIR_SOL_TO_LP_BPS,
+      }),
+      true,
+    );
+  });
+
+  it("rejects the legacy 84/15 split where 95% * 840M = 798M > 150M LP", () => {
+    assert.equal(
+      isFairAllocationGraduatable({
+        poolAllocationRaw: BigInt(840_000_000) * BigInt(1_000_000_000),
+        lpAllocationRaw: BigInt(150_000_000) * BigInt(1_000_000_000),
+        quoteToLpBps: FAIR_SOL_TO_LP_BPS,
+      }),
+      false,
+    );
   });
 });

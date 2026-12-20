@@ -224,7 +224,7 @@ export async function POST(req: NextRequest) {
       await markAnyVanityUsed(reservationId, walletKey);
     }
 
-    // Best-effort v1 tx: Deliver 1% creator supply (10M tokens) immediately to creator wallet
+    // Best-effort v1 tx: Deliver 2.5% creator supply (25M tokens) immediately to creator wallet
     let creatorClaimed = false;
     try {
       signatures.push(
@@ -244,7 +244,7 @@ export async function POST(req: NextRequest) {
       );
       creatorClaimed = true;
     } catch {
-      // Non-fatal: creator can still claim their 1% (10M) on /fair/[mint]
+      // Non-fatal: creator can still claim their 2.5% (25M) on /fair/[mint]
       creatorClaimed = false;
     }
 

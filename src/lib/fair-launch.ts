@@ -2,16 +2,16 @@
  * Fair — 69-minute uniform-price fair launch on Solana.
  *
  * Economics (1,000,000,000 total supply, 9 decimals):
- *  - 84% (840,000,000 tokens) → Launch Pool Bucket (bucketIndex 2), pro-rata to depositors
- *  - 15% (150,000,000 tokens) + 95% of raised SOL → Raydium CPMM LP Bucket (bucketIndex 1), LP locked
- *  -  1% ( 10,000,000 tokens) → Unlocked Creator Bucket (bucketIndex 3), recipient = creator wallet
+ *  - 50%   (500,000,000 tokens) → Launch Pool Bucket (bucketIndex 2), pro-rata to depositors
+ *  - 47.5% (475,000,000 tokens) + 95% of raised SOL → Raydium CPMM LP Bucket (bucketIndex 1), LP locked
+ *  -  2.5% ( 25,000,000 tokens) → Unlocked Creator Bucket (bucketIndex 3), recipient = creator wallet
  *  -  5% of raised SOL → Unlocked Fee Bucket (bucketIndex 0), recipient = sol.new dev wallet
  *  - Deposit window: 69 minutes (4,140s), uniform clearing price, optional min/max SOL per wallet
  *
  * Transaction layout (Solana v1 / SIMD-0385, 4,096-byte format):
  *  - Tx 1 (~1,987–2,021 B, atomic): initializeV2 + fee/creator/Raydium/launch-pool buckets
  *                                   + [min/max extensions] + 95/5 & SendStartPrice behaviors + finalizeV2
- *  - Tx 2 (~500 B, best-effort):    claimUnlockedV2 (auto-deliver 1% creator allocation)
+ *  - Tx 2 (~500 B, best-effort):    claimUnlockedV2 (auto-deliver 2.5% creator allocation)
  *    (Kept as a separate v1 tx because combining claimUnlockedV2 into Tx 1 exceeds
  *     Solana's 64-entry runtime CPI trace limit: MaxInstructionTraceLengthExceeded.)
  */
@@ -30,15 +30,37 @@ export const FAIR_DECIMALS = 9;
 export const FAIR_DECIMALS_FACTOR = BigInt(1_000_000_000);
 export const FAIR_TOTAL_SUPPLY_RAW = BigInt(FAIR_TOTAL_SUPPLY_TOKENS) * FAIR_DECIMALS_FACTOR;
 
-export const FAIR_POOL_PCT = 84;
-export const FAIR_LP_PCT = 15;
-export const FAIR_CREATOR_PCT = 1;
-export const FAIR_POOL_ALLOCATION_RAW = BigInt(840_000_000) * FAIR_DECIMALS_FACTOR;
-export const FAIR_LP_ALLOCATION_RAW = BigInt(150_000_000) * FAIR_DECIMALS_FACTOR;
-export const FAIR_CREATOR_ALLOCATION_RAW = BigInt(10_000_000) * FAIR_DECIMALS_FACTOR;
+export const FAIR_POOL_PCT = 50;
+export const FAIR_LP_PCT = 47.5;
+export const FAIR_CREATOR_PCT = 2.5;
+export const FAIR_POOL_ALLOCATION_RAW = BigInt(500_000_000) * FAIR_DECIMALS_FACTOR;
+export const FAIR_LP_ALLOCATION_RAW = BigInt(475_000_000) * FAIR_DECIMALS_FACTOR;
+export const FAIR_CREATOR_ALLOCATION_RAW = BigInt(25_000_000) * FAIR_DECIMALS_FACTOR;
 
 export const FAIR_SOL_TO_LP_BPS = 9500; // 95% of raised SOL → Raydium CPMM LP
 export const FAIR_SOL_FEE_BPS = 500; // 5% of raised SOL → Fee bucket
+
+/**
+ * Metaplex Genesis SendStartPrice sets the Raydium CPMM start price to the launch-pool
+ * clearing price (poolAllocationRaw / raisedQuote). When quoteToLpBps of raised quote is
+ * routed to the Raydium bucket, graduateToRaydiumCpmmV2 requires
+ *   requiredBase = floor(quoteInSigner * poolAllocationRaw / raisedQuote)
+ * which is bounded above by ceil(poolAllocationRaw * quoteToLpBps / 10_000).
+ * If lpAllocationRaw < requiredBase, Genesis rejects graduation with InvalidAmount (0x56).
+ */
+export function isFairAllocationGraduatable(params: {
+  poolAllocationRaw: bigint;
+  lpAllocationRaw: bigint;
+  quoteToLpBps: number;
+}): boolean {
+  if (params.poolAllocationRaw <= BigInt(0) || params.lpAllocationRaw <= BigInt(0)) return false;
+  if (!Number.isInteger(params.quoteToLpBps) || params.quoteToLpBps <= 0 || params.quoteToLpBps > 10_000) {
+    return false;
+  }
+  const requiredLpRaw =
+    (params.poolAllocationRaw * BigInt(params.quoteToLpBps) + BigInt(9_999)) / BigInt(10_000);
+  return params.lpAllocationRaw >= requiredLpRaw;
+}
 export const FAIR_WINDOW_MINUTES = 69;
 export const FAIR_WINDOW_SECS = FAIR_WINDOW_MINUTES * 60; // 4,140 seconds
 /** Deposit window is creator-selectable from 10 to 69 minutes (default 69). */
@@ -136,7 +158,7 @@ export const FAIR_V1_SETUP_CONFIG: V1TransactionConfig = {
   computeUnitLimit: 500_000,
   loadedAccountsDataSizeLimit: 3 * 1024 * 1024, // 3 MiB (96 x 32 KiB pages)
 };
-/** Best-effort creator 1% claim v1 tx resource limits. */
+/** Best-effort creator 2.5% claim v1 tx resource limits. */
 export const FAIR_V1_CLAIM_CONFIG: V1TransactionConfig = {
   priorityFeeLamports: FAIR_V1_PRIORITY_FEE_LAMPORTS,
   computeUnitLimit: 200_000,
@@ -403,6 +425,16 @@ export async function buildFairLaunchTransactions(
     true,
   );
 
+  if (
+    !isFairAllocationGraduatable({
+      poolAllocationRaw: FAIR_POOL_ALLOCATION_RAW,
+      lpAllocationRaw: FAIR_LP_ALLOCATION_RAW,
+      quoteToLpBps: FAIR_SOL_TO_LP_BPS,
+    })
+  ) {
+    throw new Error("Fair launch LP token allocation is insufficient for Raydium graduation at clearing price.");
+  }
+
   // Atomic v1 setup builder: initializeV2 + all 4 buckets + optional extensions + behaviors + finalizeV2
   let setupBuilder = initializeV2(umi, {
     baseMint,
@@ -555,7 +587,7 @@ export async function buildFairLaunchTransactions(
       ),
     );
 
-  // Best-effort auto-delivery: Claim 1% creator allocation (10M tokens) directly to creator wallet
+  // Best-effort auto-delivery: Claim 2.5% creator allocation (25M tokens) directly to creator wallet
   const claimCreatorBuilder = claimUnlockedV2(umi, {
     genesisAccount,
     bucket: unlockedCreatorBucket,

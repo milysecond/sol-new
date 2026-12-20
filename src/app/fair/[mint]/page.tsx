@@ -29,7 +29,13 @@ import {
 import { FairActionCostLine, useHasBaseTokenAccount } from "@/components/fair-action-cost";
 import { FairTradeCard, FairTradeHeaderLink } from "@/components/fair-trade-link";
 import { fairPoolTradable } from "@/lib/fair-trade-link";
-import { canTriggerFairSettlement, fairSettlementBlockReason } from "@/lib/fair-settlement-tx";
+import {
+  canGraduateFairPool,
+  canTriggerFairSettlement,
+  fairGraduationBlockReason,
+  fairSettlementBlockReason,
+} from "@/lib/fair-settlement-tx";
+import { RAYDIUM_GRADUATION_MIN_BALANCE_SOL } from "@/lib/fair-action-costs";
 import {
   fairQuoteInfoForMint,
   formatQuoteAmount,
@@ -60,6 +66,10 @@ interface FairPoolState {
   raydiumBucket?: string;
   raydiumTokenAllocation?: string;
   raydiumGraduated?: boolean;
+  raydiumPoolState?: string | null;
+  raydiumHasCreatorFee?: boolean;
+  settlementTriggered?: boolean;
+  raydiumGraduationBlockedReason?: string | null;
   phase: string;
   finalized: boolean;
   totalSupply: string;
@@ -115,6 +125,10 @@ function fmtCompact(n: number) {
   return n.toLocaleString(undefined, { maximumFractionDigits: 2 });
 }
 
+function fmtPct(pct: number) {
+  return (Number.isInteger(pct) ? pct.toString() : pct.toFixed(1).replace(/\.0$/, "")) + "%";
+}
+
 const PHASE_BADGE: Record<string, { label: string; color: string }> = {
   upcoming: { label: "Upcoming", color: "bg-blue-500/20 text-blue-600 dark:text-blue-400 border-blue-400/30" },
   depositing: { label: "Deposits Open", color: "bg-green-500/20 text-green-600 dark:text-green-400 border-green-400/30" },
@@ -135,7 +149,7 @@ export default function FairPoolPage() {
   const [depositSol, setDepositSol] = useState("0.1");
   const solUsdPrice = useSolPrice();
   const [withdrawSol, setWithdrawSol] = useState("");
-  const [busyAction, setBusyAction] = useState<null | "deposit" | "withdraw" | "claim" | "trigger" | "claimCreator">(null);
+  const [busyAction, setBusyAction] = useState<null | "deposit" | "withdraw" | "claim" | "trigger" | "graduate" | "claimCreator">(null);
   const [txMsg, setTxMsg] = useState<string | null>(null);
   const [txError, setTxError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -334,7 +348,7 @@ export default function FairPoolPage() {
         recipient: umiPk(state.creatorRecipient),
       }).sendAndConfirm(umi);
 
-      setTxMsg("1% creator supply (10M tokens) claimed!");
+      setTxMsg("Creator supply claimed!");
       await load();
     } catch (e: unknown) {
       setTxError(friendlyError(e));
@@ -367,6 +381,43 @@ export default function FairPoolPage() {
 
       setTxMsg("Settlement triggered — " + quoteSym + " routed to Raydium LP & fee bucket!");
       await load();
+    } catch (e: unknown) {
+      setTxError(friendlyError(e));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const doGraduate = async () => {
+    if (!state?.raydiumBucket || !launchAccountAddr) return;
+    setBusyAction("graduate");
+    setTxError(null);
+    setTxMsg(null);
+    try {
+      const blocked = fairGraduationBlockReason(state);
+      if (blocked) throw new Error(blocked);
+      if (balance !== null && balance < RAYDIUM_GRADUATION_MIN_BALANCE_SOL) {
+        throw new Error(
+          "Insufficient SOL balance: creating the Raydium CPMM pool requires at least " +
+            RAYDIUM_GRADUATION_MIN_BALANCE_SOL +
+            " SOL (~0.17 SOL Raydium pool creation fee + rent).",
+        );
+      }
+      const umi = await getUmi();
+      const { buildFairGraduationTx } = await import("@/lib/fair-settlement-tx");
+
+      await (await buildFairGraduationTx(umi, {
+        genesisAccount: launchAccountAddr,
+        raydiumBucket: state.raydiumBucket,
+        baseMint: mint,
+        quoteMint: state.quoteMint ?? null,
+        network,
+        creatorFee: Boolean(state.raydiumHasCreatorFee),
+      })).sendAndConfirm(umi);
+
+      setTxMsg("Raydium CPMM LP created — pool is now live for trading!");
+      await load();
+      refreshBalance();
     } catch (e: unknown) {
       setTxError(friendlyError(e));
     } finally {
@@ -444,6 +495,13 @@ export default function FairPoolPage() {
   const maxSol = state.depositLimitLamports ? Number(state.depositLimitLamports) / quoteDivisor : null;
   const hasCreatorAllocation = Boolean(state.creatorBucket && state.creatorRecipient);
   const isCreator = Boolean(publicKey && state.creatorRecipient && publicKey === state.creatorRecipient);
+  const totalSupplyTokens = state.totalSupply ? Number(state.totalSupply) / 1e9 : 1_000_000_000;
+  const lpTokens = state.raydiumTokenAllocation ? Number(state.raydiumTokenAllocation) / 1e9 : 0;
+  const creatorTokens = state.creatorTokenAllocation ? Number(state.creatorTokenAllocation) / 1e9 : 0;
+  const buyerPct = totalSupplyTokens > 0 && poolTokens > 0 ? Math.round((poolTokens / totalSupplyTokens) * 1000) / 10 : 50;
+  const lpPct = totalSupplyTokens > 0 && lpTokens > 0 ? Math.round((lpTokens / totalSupplyTokens) * 1000) / 10 : 47.5;
+  const creatorPct = totalSupplyTokens > 0 && creatorTokens > 0 ? Math.round((creatorTokens / totalSupplyTokens) * 1000) / 10 : 2.5;
+  const lowSolForGraduation = balance !== null && balance < RAYDIUM_GRADUATION_MIN_BALANCE_SOL;
 
   // Eligibility is only evaluated against state fetched for the currently connected wallet.
   const walletStateLoading = loading || stateWallet !== (publicKey ?? null);
@@ -631,7 +689,7 @@ export default function FairPoolPage() {
             </p>
             <p className="text-sm font-bold font-mono mt-1">{fmtCompact(poolTokens)} tokens</p>
             <p className="text-[11px] text-gray-400 dark:text-white/40 mt-0.5">
-              {hasCreatorAllocation ? "84% buyers · 15% LP · 1% creator" : "Pro-rata to depositors"}
+              {hasCreatorAllocation ? fmtPct(buyerPct) + " buyers · " + fmtPct(lpPct) + " LP · " + fmtPct(creatorPct) + " creator" : "Pro-rata to depositors"}
             </p>
           </div>
         </div>
@@ -643,7 +701,7 @@ export default function FairPoolPage() {
           </p>
           <p className="text-green-700/80 dark:text-green-300/80 leading-relaxed">
             {hasCreatorAllocation
-              ? `84% of supply (840M) splits pro-rata across depositors at one uniform price. 15% (150M) + 95% of raised ${quoteSym} graduate to Raydium LP (locked). 1% (10M) goes to the creator. 5% fee on raised ${quoteSym}.`
+              ? fmtPct(buyerPct) + " of supply (" + fmtCompact(poolTokens) + ") splits pro-rata across depositors at one uniform price. " + fmtPct(lpPct) + " (" + fmtCompact(lpTokens) + ") + 95% of raised " + quoteSym + " graduate to Raydium LP (locked). " + fmtPct(creatorPct) + " (" + fmtCompact(creatorTokens) + ") goes to the creator. 5% fee on raised " + quoteSym + "."
               : `Supply splits pro-rata across depositors at one uniform price. Liquidity + 95% of raised ${quoteSym} graduate to Raydium LP (locked). 5% fee on raised ${quoteSym}.`}
           </p>
           {(minSol !== null || maxSol !== null) && (
@@ -663,7 +721,7 @@ export default function FairPoolPage() {
                 <Gift size={14} /> Creator Allocation Ready
               </p>
               <p className="text-xs text-green-700/80 dark:text-green-300/80 mt-0.5">
-                Claim your 1% supply (10M {state.token?.symbol || "tokens"}).
+                Claim your {fmtPct(creatorPct)} supply ({fmtCompact(creatorTokens)} {state.token?.symbol || "tokens"}).
               </p>
             </div>
             <button
@@ -673,7 +731,7 @@ export default function FairPoolPage() {
               className="bg-green-600 hover:bg-green-500 disabled:opacity-50 text-white text-xs font-semibold rounded-xl px-4 py-2.5 transition cursor-pointer shrink-0 flex items-center gap-1.5"
             >
               {busyAction === "claimCreator" ? <Spinner size={12} /> : null}
-              Claim 1%
+              Claim {fmtPct(creatorPct)}
             </button>
             <FairActionCostLine kind="claim" hasBaseAta={hasBaseAta} className="w-full" />
             {!creatorElig.eligible && creatorElig.reason && (
@@ -835,6 +893,45 @@ export default function FairPoolPage() {
             </button>
             <FairActionCostLine kind="settlement" />
           </div>
+        )}
+
+        {/* Step 2: Create Raydium CPMM LP (after settlement is triggered, until graduated) */}
+        {state.settlementTriggered && !state.raydiumGraduated && (
+          state.raydiumGraduationBlockedReason ? (
+            <div className="bg-amber-500/5 border border-amber-500/25 rounded-2xl p-4 space-y-1.5" data-testid="fair-graduation-blocked">
+              <h2 className="font-semibold text-sm text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+                <Check size={14} /> Settlement Complete — Raydium LP Blocked
+              </h2>
+              <p className="text-xs text-amber-700/80 dark:text-amber-300/80 leading-relaxed">
+                {"Step 1 settlement already completed and routed raised " + quoteSym + " to the Raydium and fee buckets. "}
+                {state.raydiumGraduationBlockedReason}
+              </p>
+            </div>
+          ) : canGraduateFairPool(state, nowSecs) ? (
+            <div className="bg-black/[0.03] dark:bg-white/[0.04] border border-black/10 dark:border-white/10 rounded-2xl p-4 space-y-2.5" data-testid="fair-graduation-card">
+              <h2 className="font-semibold text-sm flex items-center gap-1.5">
+                <Zap size={14} className="text-green-500" /> Create Raydium LP
+              </h2>
+              <p className="text-xs text-gray-500 dark:text-white/40">
+                {"Settlement is complete. Anyone can now create the locked Raydium CPMM pool with the routed " + quoteSym + " and LP tokens so trading goes live."}
+              </p>
+              <button
+                type="button"
+                onClick={doGraduate}
+                disabled={busyAction !== null || !publicKey || lowSolForGraduation}
+                className="bg-green-600 hover:bg-green-500 disabled:opacity-50 text-white font-semibold rounded-xl px-4 py-2.5 transition cursor-pointer disabled:cursor-not-allowed text-sm flex items-center gap-1.5"
+              >
+                {busyAction === "graduate" ? <Spinner size={14} /> : null}
+                Create Raydium LP
+              </button>
+              <FairActionCostLine kind="graduation" />
+              {lowSolForGraduation && (
+                <p className="text-xs text-amber-600 dark:text-amber-400">
+                  {"Needs at least " + RAYDIUM_GRADUATION_MIN_BALANCE_SOL + " SOL in your wallet to cover the Raydium CPMM pool creation fee and rent."}
+                </p>
+              )}
+            </div>
+          ) : null
         )}
 
         {/* Claim */}

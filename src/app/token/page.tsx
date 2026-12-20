@@ -487,7 +487,7 @@ function StylePicker({ onSelect }: { onSelect: (s: Exclude<Style, "pick">) => vo
               </span>
             </span>
             <span className="block text-xs text-gray-500 dark:text-white/45 mt-0.5">
-              69-minute fair launch. 84% buyers, 15% Raydium LP, 1% to you.
+              69-minute fair launch. 50% buyers, 47.5% Raydium LP, 2.5% to you.
             </span>
           </span>
           <span className="text-xs font-mono text-green-600 dark:text-green-400 shrink-0">Free</span>
