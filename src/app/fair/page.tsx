@@ -26,12 +26,77 @@ import { useNetwork } from "@/lib/network";
 import { uploadImage, uploadMetadata } from "@/lib/api";
 import { friendlyError } from "@/lib/friendly-errors";
 import {
+  FAIR_CLAIM_WINDOW_DEFAULT_SECS,
+  FAIR_CLAIM_WINDOW_MAX_SECS,
+  FAIR_CLAIM_WINDOW_MIN_SECS,
   FAIR_CREATOR_PCT,
+  FAIR_DEPOSIT_WINDOW_DEFAULT_MINUTES,
+  FAIR_DEPOSIT_WINDOW_MAX_MINUTES,
+  FAIR_DEPOSIT_WINDOW_MIN_MINUTES,
   FAIR_LP_PCT,
   FAIR_POOL_PCT,
-  FAIR_WINDOW_MINUTES,
+  formatClaimWindowLabel,
   type FairQuoteSymbol,
 } from "@/lib/fair-launch";
+
+const DEPOSIT_PRESETS = [10, 30, 60, 69];
+const CLAIM_PRESETS_HOURS = [1, 6, 24, 72, 168];
+
+function SectionTitle({ n, title, hint }: { n: number; title: string; hint?: string }) {
+  return (
+    <div className="space-y-0.5">
+      <h2 className="text-sm font-bold flex items-center gap-2">
+        <span className="w-5 h-5 rounded-full bg-green-500/15 text-green-600 dark:text-green-400 text-[11px] font-mono flex items-center justify-center">
+          {n}
+        </span>
+        {title}
+      </h2>
+      {hint && <p className="text-[11px] text-gray-500 dark:text-white/45 pl-7">{hint}</p>}
+    </div>
+  );
+}
+
+function PresetPills<T extends number>({
+  values,
+  current,
+  label,
+  onPick,
+  disabled,
+  testid,
+}: {
+  values: T[];
+  current: number;
+  label: (v: T) => string;
+  onPick: (v: T) => void;
+  disabled: boolean;
+  testid: string;
+}) {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {values.map((v) => {
+        const on = current === v;
+        return (
+          <button
+            key={v}
+            type="button"
+            disabled={disabled}
+            aria-pressed={on}
+            data-testid={testid + "-" + v}
+            onClick={() => onPick(v)}
+            className={
+              "rounded-full border px-3 py-1 text-[11px] font-semibold font-mono transition cursor-pointer disabled:opacity-50 " +
+              (on
+                ? "border-green-500 bg-green-500/10 text-green-600 dark:text-green-400"
+                : "border-black/10 dark:border-white/15 text-gray-600 dark:text-white/70 hover:border-green-500/50")
+            }
+          >
+            {label(v)}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 type LaunchStage = "idle" | "uploading" | "launching" | "done" | "error";
 
@@ -47,6 +112,8 @@ interface LaunchResult {
   network: "mainnet" | "devnet";
   creatorClaimed: boolean;
   signatures: string[];
+  depositWindowMins: number;
+  claimWindowSecs: number;
 }
 
 export default function FairLaunchPage() {
@@ -70,6 +137,8 @@ export default function FairLaunchPage() {
   const [quoteSymbol, setQuoteSymbol] = useState<FairQuoteSymbol>("SOL");
   const [minDepositSol, setMinDepositSol] = useState("");
   const [maxDepositSol, setMaxDepositSol] = useState("");
+  const [depositMins, setDepositMins] = useState(FAIR_DEPOSIT_WINDOW_DEFAULT_MINUTES);
+  const [claimHours, setClaimHours] = useState(Math.round(FAIR_CLAIM_WINDOW_DEFAULT_SECS / 3600));
 
   const [stage, setStage] = useState<LaunchStage>("idle");
   const [stepLabel, setStepLabel] = useState("");
@@ -188,6 +257,8 @@ export default function FairLaunchPage() {
             network,
             quoteMint: quoteSymbol,
             vanityCategory: vanityCategory || undefined,
+            depositWindowMins: depositMins,
+            claimWindowSecs: claimHours * 3600,
           }),
         });
       } finally {
@@ -201,6 +272,8 @@ export default function FairLaunchPage() {
         network?: "mainnet" | "devnet";
         creatorClaimed?: boolean;
         signatures?: string[];
+        depositWindowSecs?: number;
+        claimWindowSecs?: number;
       };
 
       if (!res.ok || !data.ok || !data.mint) {
@@ -212,6 +285,14 @@ export default function FairLaunchPage() {
         network: data.network || network,
         creatorClaimed: Boolean(data.creatorClaimed),
         signatures: data.signatures || [],
+        depositWindowMins:
+          typeof data.depositWindowSecs === "number" && data.depositWindowSecs > 0
+            ? Math.round(data.depositWindowSecs / 60)
+            : depositMins,
+        claimWindowSecs:
+          typeof data.claimWindowSecs === "number" && data.claimWindowSecs > 0
+            ? data.claimWindowSecs
+            : claimHours * 3600,
       });
       setStage("done");
     } catch (err: unknown) {
@@ -243,6 +324,8 @@ export default function FairLaunchPage() {
     setQuoteSymbol("SOL");
     setMinDepositSol("");
     setMaxDepositSol("");
+    setDepositMins(FAIR_DEPOSIT_WINDOW_DEFAULT_MINUTES);
+    setClaimHours(Math.round(FAIR_CLAIM_WINDOW_DEFAULT_SECS / 3600));
     setResult(null);
     setError(null);
     setStage("idle");
@@ -288,22 +371,47 @@ export default function FairLaunchPage() {
             {/* Hero */}
             <div className="space-y-1.5">
               <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-green-600 dark:text-green-400 bg-green-500/10 border border-green-500/20 rounded-full px-2.5 py-0.5">
-                <ShieldCheck size={13} /> Free to launch · Zero snipers
+                <ShieldCheck size={13} /> Free to launch · No snipers · Same price for everyone
               </div>
-              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Fair</h1>
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Launch a token, fairly</h1>
               <p className="text-sm text-gray-500 dark:text-white/50 leading-relaxed">
-                {FAIR_WINDOW_MINUTES}-minute uniform-price fair launch. Every buyer gets the exact same price, Raydium LP locks automatically, and you get {FAIR_CREATOR_PCT}% of supply.
+                Everyone who joins pays the same price, no matter when they deposit. You pick how long deposits stay open
+                and how long buyers have to claim. sol.new pays the launch fees, and you get {FAIR_CREATOR_PCT}% of supply.
               </p>
             </div>
+
+            {/* 3-step explainer */}
+            <ol className="grid grid-cols-1 sm:grid-cols-3 gap-2" data-testid="fair-how-it-works">
+              {[
+                { t: "Everyone deposits", d: "Buyers add SOL or USDC to one shared pool while deposits are open." },
+                { t: "One clearing price", d: "When deposits close, the pool sets a single price and splits tokens pro-rata." },
+                { t: "Claim & trade", d: "Buyers claim their tokens, and the token starts trading with locked liquidity." },
+              ].map((s, i) => (
+                <li
+                  key={s.t}
+                  className="rounded-2xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] p-3 flex sm:flex-col gap-2.5 sm:gap-1.5"
+                >
+                  <span className="w-6 h-6 shrink-0 rounded-full bg-green-600 text-white text-xs font-bold flex items-center justify-center">
+                    {i + 1}
+                  </span>
+                  <div>
+                    <p className="text-xs font-bold">{s.t}</p>
+                    <p className="text-[11px] text-gray-500 dark:text-white/45 leading-snug mt-0.5">{s.d}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
 
             {/* Preset economics strip */}
             <div className="grid grid-cols-3 gap-2">
               <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] p-3">
                 <p className="text-[11px] text-gray-500 dark:text-white/40 flex items-center gap-1">
-                  <Clock size={11} /> Window
+                  <Clock size={11} /> Deposits
                 </p>
-                <p className="text-sm font-bold font-mono mt-0.5">{FAIR_WINDOW_MINUTES} min</p>
-                <p className="text-[10px] text-gray-400 dark:text-white/40">Same price</p>
+                <p className="text-sm font-bold font-mono mt-0.5">
+                  {FAIR_DEPOSIT_WINDOW_MIN_MINUTES}–{FAIR_DEPOSIT_WINDOW_MAX_MINUTES} min
+                </p>
+                <p className="text-[10px] text-gray-400 dark:text-white/40">You choose</p>
               </div>
               <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] p-3">
                 <p className="text-[11px] text-gray-500 dark:text-white/40 flex items-center gap-1">
@@ -333,7 +441,8 @@ export default function FairLaunchPage() {
                   <div>
                     <h2 className="font-bold text-base">Fair launch is live!</h2>
                     <p className="text-xs text-gray-500 dark:text-white/50">
-                      Deposits are open for {FAIR_WINDOW_MINUTES} minutes on {result.network}.{" "}
+                      Deposits are open for {result.depositWindowMins} minutes on {result.network}, then buyers have{" "}
+                      {formatClaimWindowLabel(result.claimWindowSecs)} to claim.{" "}
                       {result.creatorClaimed
                         ? "Your 1% (10M tokens) is already in your wallet."
                         : "Claim your 1% (10M tokens) on the pool page."}
@@ -416,6 +525,8 @@ export default function FairLaunchPage() {
                   </div>
                 )}
 
+                <section className="rounded-2xl border border-black/10 dark:border-white/10 p-4 space-y-3.5" data-testid="fair-section-token">
+                <SectionTitle n={1} title="Token details" hint="Give your token a name, ticker and logo." />
                 {/* Logo + Name + Symbol */}
                 <div className="flex items-start gap-3.5">
                   <ImageDropZone onImage={acceptImage}>
@@ -482,6 +593,184 @@ export default function FairLaunchPage() {
                   className="w-full bg-white dark:bg-black/60 border border-black/15 dark:border-white/15 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-green-500 resize-none disabled:opacity-50"
                 />
 
+                </section>
+
+                <section className="rounded-2xl border border-black/10 dark:border-white/10 p-4 space-y-3.5" data-testid="fair-section-raise">
+                <SectionTitle n={2} title="Currency & timing" hint="Choose what buyers pay with and how long each stage lasts." />
+                {/* Raise currency: SOL or USDC */}
+                <div className="space-y-1.5" data-testid="fair-quote-selector">
+                  <p className="text-xs font-medium text-gray-500 dark:text-white/50">Buyers deposit in</p>
+                  <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="Raise currency">
+                    {(
+                      [
+                        { id: "SOL", label: "SOL", hint: "Deposits in SOL" },
+                        { id: "USDC", label: "USDC", hint: "Deposits in USDC (dollars)" },
+                      ] as const
+                    ).map((q) => {
+                      const on = quoteSymbol === q.id;
+                      return (
+                        <button
+                          key={q.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={on}
+                          disabled={busy}
+                          data-testid={"fair-quote-" + q.id.toLowerCase()}
+                          onClick={() => setQuoteSymbol(q.id)}
+                          className={
+                            "rounded-xl border px-3 py-2 text-left transition cursor-pointer disabled:opacity-50 " +
+                            (on
+                              ? "border-green-500 bg-green-500/10 text-green-600 dark:text-green-400"
+                              : "border-black/10 dark:border-white/15 text-gray-700 dark:text-white/75 hover:border-green-500/50")
+                          }
+                        >
+                          <span className="block text-sm font-semibold font-mono">{q.label}</span>
+                          <span className="block text-[10px] opacity-70">{q.hint}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Deposit window slider: 10–69 minutes */}
+                <div className="space-y-2" data-testid="fair-deposit-window">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <label htmlFor="fair-deposit-window" className="text-xs font-medium text-gray-700 dark:text-white/80">
+                      Deposit window
+                    </label>
+                    <output
+                      htmlFor="fair-deposit-window"
+                      data-testid="fair-deposit-window-readout"
+                      className="text-sm font-bold font-mono text-green-600 dark:text-green-400"
+                    >
+                      {depositMins} minutes
+                    </output>
+                  </div>
+                  <input
+                    id="fair-deposit-window"
+                    type="range"
+                    min={FAIR_DEPOSIT_WINDOW_MIN_MINUTES}
+                    max={FAIR_DEPOSIT_WINDOW_MAX_MINUTES}
+                    step={1}
+                    value={depositMins}
+                    disabled={busy}
+                    onChange={(e) => setDepositMins(Number(e.target.value))}
+                    aria-valuetext={depositMins + " minutes"}
+                    className="w-full accent-green-500 h-2"
+                  />
+                  <div className="flex justify-between text-[10px] font-mono text-gray-400 dark:text-white/40">
+                    <span>{FAIR_DEPOSIT_WINDOW_MIN_MINUTES} min</span>
+                    <span>{FAIR_DEPOSIT_WINDOW_MAX_MINUTES} min</span>
+                  </div>
+                  <PresetPills
+                    values={DEPOSIT_PRESETS}
+                    current={depositMins}
+                    label={(v) => v + "m"}
+                    onPick={(v) => setDepositMins(v)}
+                    disabled={busy}
+                    testid="fair-deposit-preset"
+                  />
+                  <p className="text-[11px] text-gray-500 dark:text-white/45 leading-snug">
+                    How long people can deposit. Shorter is faster; longer gives more people time to join.
+                  </p>
+                </div>
+
+                {/* Claim window slider: 1 hour – 7 days */}
+                <div className="space-y-2" data-testid="fair-claim-window">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <label htmlFor="fair-claim-window" className="text-xs font-medium text-gray-700 dark:text-white/80">
+                      Claim window
+                    </label>
+                    <output
+                      htmlFor="fair-claim-window"
+                      data-testid="fair-claim-window-readout"
+                      className="text-sm font-bold font-mono text-green-600 dark:text-green-400"
+                    >
+                      {formatClaimWindowLabel(claimHours * 3600)}
+                    </output>
+                  </div>
+                  <input
+                    id="fair-claim-window"
+                    type="range"
+                    min={FAIR_CLAIM_WINDOW_MIN_SECS / 3600}
+                    max={FAIR_CLAIM_WINDOW_MAX_SECS / 3600}
+                    step={1}
+                    value={claimHours}
+                    disabled={busy}
+                    onChange={(e) => setClaimHours(Number(e.target.value))}
+                    aria-valuetext={formatClaimWindowLabel(claimHours * 3600)}
+                    className="w-full accent-green-500 h-2"
+                  />
+                  <div className="flex justify-between text-[10px] font-mono text-gray-400 dark:text-white/40">
+                    <span>1 hour</span>
+                    <span>7 days</span>
+                  </div>
+                  <PresetPills
+                    values={CLAIM_PRESETS_HOURS}
+                    current={claimHours}
+                    label={(v) => (v < 24 ? v + "h" : v / 24 + "d")}
+                    onPick={(v) => setClaimHours(v)}
+                    disabled={busy}
+                    testid="fair-claim-preset"
+                  />
+                  <p className="text-[11px] text-gray-500 dark:text-white/45 leading-snug">
+                    How long buyers have to collect their tokens after deposits close (default 7 days).
+                  </p>
+                </div>
+
+                {/* Optional wallet deposit limits */}
+                <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setShowLimits((v) => !v)}
+                    className="w-full px-4 py-3 flex items-center justify-between text-xs font-semibold text-gray-700 dark:text-white/80 cursor-pointer"
+                  >
+                    <span>Optional: limit how much each wallet can deposit</span>
+                    <ChevronDown
+                      size={15}
+                      className={"transition-transform " + (showLimits ? "rotate-180" : "")}
+                    />
+                  </button>
+                  {showLimits && (
+                    <div className="px-4 pb-4 grid grid-cols-2 gap-3 border-t border-black/5 dark:border-white/5 pt-3">
+                      <div className="space-y-1">
+                        <label className="block text-[11px] text-gray-500 dark:text-white/40">
+                          {"Min " + quoteSymbol + " / wallet"}
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          disabled={busy}
+                          value={minDepositSol}
+                          onChange={(e) => setMinDepositSol(e.target.value)}
+                          placeholder="None"
+                          className="w-full bg-white dark:bg-black/60 border border-black/15 dark:border-white/15 rounded-xl px-3 py-2 text-sm font-mono focus:outline-none focus:border-green-500"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="block text-[11px] text-gray-500 dark:text-white/40">
+                          {"Max " + quoteSymbol + " / wallet"}
+                        </label>
+                        <input
+                          type="number"
+                          step="0.1"
+                          min="0"
+                          disabled={busy}
+                          value={maxDepositSol}
+                          onChange={(e) => setMaxDepositSol(e.target.value)}
+                          placeholder="Unlimited"
+                          className="w-full bg-white dark:bg-black/60 border border-black/15 dark:border-white/15 rounded-xl px-3 py-2 text-sm font-mono focus:outline-none focus:border-green-500"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                </section>
+
+                <section className="rounded-2xl border border-black/10 dark:border-white/10 p-4 space-y-3.5" data-testid="fair-section-address">
+                <SectionTitle n={3} title="Token address & links" hint="Optional: pick a custom address style and add your socials." />
                 {/* Token address grind category picker */}
                 {(vanityLoading || vanityCats.length > 0) && (
                   <div data-testid="fair-vanity-row" className="space-y-1.5">
@@ -566,53 +855,35 @@ export default function FairLaunchPage() {
                   </div>
                 </div>
 
-                {/* Optional wallet deposit limits */}
-                <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] overflow-hidden">
-                  <button
-                    type="button"
-                    onClick={() => setShowLimits((v) => !v)}
-                    className="w-full px-4 py-3 flex items-center justify-between text-xs font-semibold text-gray-700 dark:text-white/80 cursor-pointer"
-                  >
-                    <span>Optional per-wallet deposit limits</span>
-                    <ChevronDown
-                      size={15}
-                      className={"transition-transform " + (showLimits ? "rotate-180" : "")}
-                    />
-                  </button>
-                  {showLimits && (
-                    <div className="px-4 pb-4 grid grid-cols-2 gap-3 border-t border-black/5 dark:border-white/5 pt-3">
-                      <div className="space-y-1">
-                        <label className="block text-[11px] text-gray-500 dark:text-white/40">
-                          {"Min " + quoteSymbol + " / wallet"}
-                        </label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          disabled={busy}
-                          value={minDepositSol}
-                          onChange={(e) => setMinDepositSol(e.target.value)}
-                          placeholder="None"
-                          className="w-full bg-white dark:bg-black/60 border border-black/15 dark:border-white/15 rounded-xl px-3 py-2 text-sm font-mono focus:outline-none focus:border-green-500"
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <label className="block text-[11px] text-gray-500 dark:text-white/40">
-                          {"Max " + quoteSymbol + " / wallet"}
-                        </label>
-                        <input
-                          type="number"
-                          step="0.1"
-                          min="0"
-                          disabled={busy}
-                          value={maxDepositSol}
-                          onChange={(e) => setMaxDepositSol(e.target.value)}
-                          placeholder="Unlimited"
-                          className="w-full bg-white dark:bg-black/60 border border-black/15 dark:border-white/15 rounded-xl px-3 py-2 text-sm font-mono focus:outline-none focus:border-green-500"
-                        />
-                      </div>
-                    </div>
-                  )}
+                </section>
+
+                {/* Live launch summary */}
+                <div
+                  className="rounded-2xl border border-green-500/25 bg-green-500/5 p-4 space-y-2"
+                  data-testid="fair-launch-summary"
+                >
+                  <p className="text-xs font-bold text-green-700 dark:text-green-300">Your launch summary</p>
+                  <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
+                    <dt className="text-gray-500 dark:text-white/50">Token</dt>
+                    <dd className="text-right font-semibold truncate">
+                      {name.trim() || "—"}
+                      {symbol.trim() ? " ($" + symbol.trim() + ")" : ""}
+                    </dd>
+                    <dt className="text-gray-500 dark:text-white/50">Buyers deposit in</dt>
+                    <dd className="text-right font-semibold font-mono">{quoteSymbol}</dd>
+                    <dt className="text-gray-500 dark:text-white/50">Deposit window</dt>
+                    <dd className="text-right font-semibold font-mono" data-testid="fair-summary-deposit">{depositMins} minutes</dd>
+                    <dt className="text-gray-500 dark:text-white/50">Claim window</dt>
+                    <dd className="text-right font-semibold font-mono" data-testid="fair-summary-claim">
+                      {formatClaimWindowLabel(claimHours * 3600)}
+                    </dd>
+                    <dt className="text-gray-500 dark:text-white/50">Split</dt>
+                    <dd className="text-right font-semibold font-mono">
+                      {FAIR_POOL_PCT}% buyers · {FAIR_LP_PCT}% liquidity · {FAIR_CREATOR_PCT}% you
+                    </dd>
+                    <dt className="text-gray-500 dark:text-white/50">Cost to launch</dt>
+                    <dd className="text-right font-semibold font-mono text-green-600 dark:text-green-400">Free</dd>
+                  </dl>
                 </div>
 
                 {/* Progress indicator during launch */}
@@ -643,7 +914,8 @@ export default function FairLaunchPage() {
                 </button>
 
                 <p className="text-[11px] text-center text-gray-400 dark:text-white/40 leading-relaxed">
-                  1B supply: 840M to buyers pro-rata · 150M + 95% raised {quoteSymbol} to Raydium LP · 10M (1%) to you · 5% fee on raised {quoteSymbol} · Free to launch.
+                  1B total supply: 840M shared by buyers · 150M + 95% of raised {quoteSymbol} becomes locked trading liquidity · 10M
+                  (1%) goes to you · 5% of raised {quoteSymbol} is the platform fee.
                 </p>
               </form>
             )}

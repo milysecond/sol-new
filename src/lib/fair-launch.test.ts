@@ -643,3 +643,174 @@ describe("fair trade links", () => {
     assert.equal(fairPoolTradable({ phase: "ended" }), false);
   });
 });
+
+import {
+  parseFairDepositWindow,
+  parseFairClaimWindow,
+  formatClaimWindowLabel,
+} from "@/lib/fair-launch";
+import {
+  fairClearingPrice,
+  formatPriceHuman,
+  formatPriceExact,
+  quoteToUsd,
+  formatUsdPrice,
+} from "@/lib/fair-price";
+
+describe("fair deposit window bounds (10–69 min)", () => {
+  it("accepts 10..69 minutes", () => {
+    for (let m = 10; m <= 69; m++) {
+      assert.deepEqual(parseFairDepositWindow({ depositWindowMins: m }), { ok: true, secs: m * 60 });
+      assert.deepEqual(parseFairDepositWindow({ depositWindowSecs: m * 60 }), { ok: true, secs: m * 60 });
+    }
+  });
+  it("rejects 9 min and 70 min", () => {
+    assert.equal(parseFairDepositWindow({ depositWindowMins: 9 }).ok, false);
+    assert.equal(parseFairDepositWindow({ depositWindowMins: 70 }).ok, false);
+    assert.equal(parseFairDepositWindow({ depositWindowSecs: 540 }).ok, false);
+    assert.equal(parseFairDepositWindow({ depositWindowSecs: 4200 }).ok, false);
+  });
+  it("rejects fractional, non-numeric, negative and mismatched values", () => {
+    assert.equal(parseFairDepositWindow({ depositWindowMins: 10.5 }).ok, false);
+    assert.equal(parseFairDepositWindow({ depositWindowMins: "abc" }).ok, false);
+    assert.equal(parseFairDepositWindow({ depositWindowMins: -30 }).ok, false);
+    assert.equal(parseFairDepositWindow({ depositWindowMins: true }).ok, false);
+    assert.equal(parseFairDepositWindow({ depositWindowSecs: 630 }).ok, false);
+    assert.equal(parseFairDepositWindow({ depositWindowMins: 30, depositWindowSecs: 1801 }).ok, false);
+  });
+  it("defaults to 69 minutes when omitted", () => {
+    assert.deepEqual(parseFairDepositWindow({}), { ok: true, secs: 4140 });
+  });
+});
+
+describe("fair claim window bounds (1h–7d)", () => {
+  it("accepts 1 hour .. 7 days", () => {
+    for (const secs of [3600, 3601, 6 * 3600, 86_400, 3 * 86_400, 604_800]) {
+      assert.deepEqual(parseFairClaimWindow({ claimWindowSecs: secs }), { ok: true, secs });
+    }
+    assert.deepEqual(parseFairClaimWindow({ claimWindowHours: 1 }), { ok: true, secs: 3600 });
+    assert.deepEqual(parseFairClaimWindow({ claimWindowHours: 168 }), { ok: true, secs: 604_800 });
+  });
+  it("rejects < 1 hour and > 7 days", () => {
+    assert.equal(parseFairClaimWindow({ claimWindowSecs: 3599 }).ok, false);
+    assert.equal(parseFairClaimWindow({ claimWindowSecs: 60 }).ok, false);
+    assert.equal(parseFairClaimWindow({ claimWindowSecs: 604_801 }).ok, false);
+    assert.equal(parseFairClaimWindow({ claimWindowHours: 0.5 }).ok, false);
+    assert.equal(parseFairClaimWindow({ claimWindowHours: 169 }).ok, false);
+    assert.equal(parseFairClaimWindow({ claimWindowSecs: "nope" }).ok, false);
+  });
+  it("defaults to 7 days and labels windows", () => {
+    assert.deepEqual(parseFairClaimWindow({}), { ok: true, secs: 604_800 });
+    assert.equal(formatClaimWindowLabel(3600), "1 hour");
+    assert.equal(formatClaimWindowLabel(12 * 3600), "12 hours");
+    assert.equal(formatClaimWindowLabel(3 * 86_400), "3 days");
+    assert.equal(formatClaimWindowLabel(7 * 86_400), "7 days");
+  });
+});
+
+describe("fair launch builder honours chosen windows", () => {
+  const base = {
+    name: "Fair Window",
+    symbol: "FAIRW",
+    uri: "https://sol.new/api/metadata/test.json",
+    startTimeSecs: 1_800_000_000,
+  };
+  it("uses deposit + claim windows and keeps the v1 setup tx", async () => {
+    const payer = Keypair.generate();
+    const creator = Keypair.generate();
+    const umi = makeTestUmi(payer);
+    const built = await buildFairLaunchTransactions(umi, {
+      ...base,
+      creatorWallet: creator.publicKey.toBase58(),
+      depositWindowSecs: 10 * 60,
+      claimWindowSecs: 3600,
+    });
+    assert.equal(built.depositEndTs - built.depositStartTs, 600);
+    assert.equal(built.claimStartTs, built.depositEndTs + 60);
+    assert.equal(built.claimEndTs - built.claimStartTs, 3600);
+    const tx = built.buildSetupV1Tx({
+      feePayer: payer.publicKey.toBase58(),
+      recentBlockhash: DUMMY_BLOCKHASH,
+      signers: [payer],
+    });
+    assert.equal(tx.messageBytes[0], 0x81);
+    assert.ok(tx.raw.length <= 4096);
+  });
+  it("defaults to 69 min deposit / 7 day claim", async () => {
+    const payer = Keypair.generate();
+    const creator = Keypair.generate();
+    const built = await buildFairLaunchTransactions(makeTestUmi(payer), {
+      ...base,
+      creatorWallet: creator.publicKey.toBase58(),
+    });
+    assert.equal(built.depositEndTs - built.depositStartTs, 4140);
+    assert.equal(built.claimEndTs - built.claimStartTs, 7 * 86_400);
+  });
+  it("builder refuses out-of-range windows", async () => {
+    const payer = Keypair.generate();
+    const creator = Keypair.generate();
+    const umi = makeTestUmi(payer);
+    await assert.rejects(
+      buildFairLaunchTransactions(umi, { ...base, creatorWallet: creator.publicKey.toBase58(), depositWindowSecs: 540 }),
+      /10 and 69/,
+    );
+    await assert.rejects(
+      buildFairLaunchTransactions(umi, { ...base, creatorWallet: creator.publicKey.toBase58(), claimWindowSecs: 604_801 }),
+      /1 hour and 7 days/,
+    );
+  });
+});
+
+describe("fair clearing price math + formatting", () => {
+  const POOL_840M = "840000000000000000";
+  const SUPPLY_1B = "1000000000000000000";
+  it("1 USDC / 840M pool tokens keeps all significant digits", () => {
+    const c = fairClearingPrice({ raisedRaw: "1000000", poolAllocationRaw: POOL_840M, quoteDecimals: 6, totalSupplyRaw: SUPPLY_1B });
+    assert.ok(c.hasPrice);
+    assert.ok(c.price.startsWith("0.000000001190476190"));
+    assert.equal(formatPriceHuman(c.price), "0.0₈119");
+    assert.ok(c.fdv.startsWith("1.190476"));
+  });
+  it("1 USDC / 1B tokens = 0.000000001 USDC", () => {
+    const c = fairClearingPrice({ raisedRaw: "1000000", poolAllocationRaw: SUPPLY_1B, quoteDecimals: 6 });
+    assert.equal(c.price, "0.000000001");
+    assert.equal(formatPriceHuman(c.price), "0.0₈1");
+  });
+  it("0.01 SOL / 1B tokens uses 9-decimal SOL units", () => {
+    const c = fairClearingPrice({ raisedRaw: "10000000", poolAllocationRaw: SUPPLY_1B, quoteDecimals: 9 });
+    assert.equal(c.price, "0.00000000001");
+    assert.equal(formatPriceHuman(c.price), "0.0₁₀1");
+  });
+  it("1000 SOL / 1B tokens", () => {
+    const c = fairClearingPrice({ raisedRaw: "1000000000000", poolAllocationRaw: SUPPLY_1B, quoteDecimals: 9, totalSupplyRaw: SUPPLY_1B });
+    assert.equal(c.price, "0.000001");
+    assert.equal(formatPriceHuman(c.price), "0.0₅1");
+    assert.equal(Number(c.fdv), 1000);
+  });
+  it("USDC and SOL quotes are scaled by their own decimals", () => {
+    const usdc = fairClearingPrice({ raisedRaw: "1000000", poolAllocationRaw: SUPPLY_1B, quoteDecimals: 6 });
+    const sol = fairClearingPrice({ raisedRaw: "1000000000", poolAllocationRaw: SUPPLY_1B, quoteDecimals: 9 });
+    assert.equal(usdc.price, sol.price);
+  });
+  it("zero-deposit pools have no price", () => {
+    const c = fairClearingPrice({ raisedRaw: "0", poolAllocationRaw: POOL_840M, quoteDecimals: 9 });
+    assert.equal(c.hasPrice, false);
+    assert.equal(c.price, "0");
+    assert.equal(fairClearingPrice({ raisedRaw: null, poolAllocationRaw: null, quoteDecimals: 6 }).hasPrice, false);
+  });
+  it("formats normal and tiny prices without exponents or collapsed zeros", () => {
+    assert.equal(formatPriceHuman(0.0123), "0.0123");
+    assert.equal(formatPriceHuman(0.0001234), "0.0001234");
+    assert.equal(formatPriceHuman(1.5e-9), "0.0₈15");
+    assert.equal(formatPriceHuman(1.2e-11), "0.0₁₀12");
+    assert.equal(formatPriceHuman(1234.5678), "1,234.57");
+    assert.equal(formatPriceExact(1.5e-9), "0.0000000015");
+    assert.ok(!formatPriceHuman(1e-9).includes("e"));
+  });
+  it("USD conversion: USDC ~ $1, SOL uses SOL/USD", () => {
+    assert.equal(quoteToUsd("0.000000001", "USDC", null), 1e-9);
+    assert.ok(Math.abs((quoteToUsd(0.000001, "SOL", 200) ?? 0) - 0.0002) < 1e-15);
+    assert.equal(quoteToUsd(0.000001, "SOL", null), null);
+    assert.equal(formatUsdPrice(quoteToUsd("0.000000001190476", "USDC", null)), "$0.0₈119");
+  });
+});

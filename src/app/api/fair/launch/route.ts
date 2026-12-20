@@ -12,7 +12,12 @@ import {
   reserveCategoryVanity,
   VanityUnavailableError,
 } from "@/lib/create-token/vanity";
-import { buildFairLaunchTransactions, parseFairQuote } from "@/lib/fair-launch";
+import {
+  buildFairLaunchTransactions,
+  parseFairClaimWindow,
+  parseFairDepositWindow,
+  parseFairQuote,
+} from "@/lib/fair-launch";
 import { sendAndConfirmV1Transaction } from "@/lib/solana-v1-tx";
 
 export const runtime = "nodejs";
@@ -97,6 +102,18 @@ export async function POST(req: NextRequest) {
   if (minDepositSol !== null && maxDepositSol !== null && minDepositSol > maxDepositSol) {
     return fail("Minimum deposit cannot exceed maximum deposit.");
   }
+
+  // Timing: deposit window 10–69 min, claim window 1 hour–7 days (defaults 69 min / 7 days).
+  const depositWindow = parseFairDepositWindow({
+    depositWindowMins: body.depositWindowMins,
+    depositWindowSecs: body.depositWindowSecs,
+  });
+  if (!depositWindow.ok) return fail(depositWindow.error);
+  const claimWindow = parseFairClaimWindow({
+    claimWindowSecs: body.claimWindowSecs,
+    claimWindowHours: body.claimWindowHours,
+  });
+  if (!claimWindow.ok) return fail(claimWindow.error);
 
   if (!devWalletConfigured()) {
     return fail("Fair launch sponsorship is not configured yet.", 503);
@@ -183,6 +200,8 @@ export async function POST(req: NextRequest) {
       baseMint: baseMintSigner,
       quoteMint: quote.mint,
       network,
+      depositWindowSecs: depositWindow.secs,
+      claimWindowSecs: claimWindow.secs,
     });
 
     const signatures: string[] = [];
@@ -311,6 +330,8 @@ export async function POST(req: NextRequest) {
       creatorClaimed,
       quoteMint: built.quoteMint,
       quoteSymbol: built.quoteSymbol,
+      depositWindowSecs: built.depositEndTs - built.depositStartTs,
+      claimWindowSecs: built.claimEndTs - built.claimStartTs,
       signatures,
     });
   } catch (e) {
