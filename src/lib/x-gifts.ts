@@ -51,7 +51,8 @@ export type XGiftStatus =
   | "claiming"
   | "claimed"
   | "refunding"
-  | "refunded";
+  | "refunded"
+  | "canceled";
 
 export interface XGiftPublic {
   id: string;
@@ -469,4 +470,30 @@ export function buildXGiftSweepV1Tx(params: {
     signers,
     requireAllSignatures: true,
   });
+}
+
+/** Pure check: can this sender cancel this gift draft? Only unfunded drafts. */
+export function checkCancelEligibility(
+  gift: Pick<XGiftPublic, "sender" | "status">,
+  senderWallet: string,
+): { ok: true } | { ok: false; status: number; error: string } {
+  if (!senderWallet || gift.sender !== senderWallet) {
+    return { ok: false, status: 403, error: "Only the original sender can cancel this gift" };
+  }
+  if (gift.status !== "awaiting_funding") {
+    return {
+      ok: false,
+      status: 409,
+      error:
+        gift.status === "canceled"
+          ? "This gift draft was already canceled"
+          : "Only gifts that were never funded can be canceled — use refund after expiry instead",
+    };
+  }
+  return { ok: true };
+}
+
+/** Hide canceled drafts from lists. */
+export function filterVisibleSentXGifts<T extends Pick<XGiftPublic, "status">>(gifts: T[]): T[] {
+  return gifts.filter((g) => g.status !== "canceled");
 }
