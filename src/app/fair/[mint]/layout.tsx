@@ -9,7 +9,7 @@ export async function generateMetadata({
   const shortMint = mint.length > 12 ? mint.slice(0, 6) + "…" + mint.slice(-4) : mint;
   const title = "Fair Pool " + shortMint + " | sol.new";
   const description =
-    "69-minute uniform-price fair launch on Solana. 50% pro-rata to buyers, 47.5% + 95% of raised SOL to Raydium LP, 2.5% to the creator.";
+    "69-minute uniform-price fair launch on Solana. 50% pro-rata to buyers, 47.5% + 95% of raised SOL to Meteora LP, 2.5% to the creator.";
   const url = "https://sol.new/fair/" + mint;
   const ogImage = "https://sol.new/og/page?path=%2Ffair";
 

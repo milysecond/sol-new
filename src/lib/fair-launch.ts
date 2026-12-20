@@ -3,14 +3,14 @@
  *
  * Economics (1,000,000,000 total supply, 9 decimals):
  *  - 50%   (500,000,000 tokens) → Launch Pool Bucket (bucketIndex 2), pro-rata to depositors
- *  - 47.5% (475,000,000 tokens) + 95% of raised SOL → Raydium CPMM LP Bucket (bucketIndex 1), LP locked
+ *  - 47.5% (475,000,000 tokens) + 95% of raised SOL → Meteora DAMM v2 LP UnlockedBucketV2 (bucketIndex 1), permanently locked at graduation
  *  -  2.5% ( 25,000,000 tokens) → Unlocked Creator Bucket (bucketIndex 3), recipient = creator wallet
  *  -  5% of raised SOL → Unlocked Fee Bucket (bucketIndex 0), recipient = sol.new dev wallet
  *  - Deposit window: 69 minutes (4,140s), uniform clearing price, optional min/max SOL per wallet
  *
  * Transaction layout (Solana v1 / SIMD-0385, 4,096-byte format):
- *  - Tx 1 (~1,987–2,021 B, atomic): initializeV2 + fee/creator/Raydium/launch-pool buckets
- *                                   + [min/max extensions] + 95/5 & SendStartPrice behaviors + finalizeV2
+ *  - Tx 1 (~1,987–2,021 B, atomic): initializeV2 + fee/creator/Meteora-LP/launch-pool buckets
+ *                                   + [min/max extensions] + 95/5 behaviors + finalizeV2
  *  - Tx 2 (~500 B, best-effort):    claimUnlockedV2 (auto-deliver 2.5% creator allocation)
  *    (Kept as a separate v1 tx because combining claimUnlockedV2 into Tx 1 exceeds
  *     Solana's 64-entry runtime CPI trace limit: MaxInstructionTraceLengthExceeded.)
@@ -37,7 +37,7 @@ export const FAIR_POOL_ALLOCATION_RAW = BigInt(500_000_000) * FAIR_DECIMALS_FACT
 export const FAIR_LP_ALLOCATION_RAW = BigInt(475_000_000) * FAIR_DECIMALS_FACTOR;
 export const FAIR_CREATOR_ALLOCATION_RAW = BigInt(25_000_000) * FAIR_DECIMALS_FACTOR;
 
-export const FAIR_SOL_TO_LP_BPS = 9500; // 95% of raised SOL → Raydium CPMM LP
+export const FAIR_SOL_TO_LP_BPS = 9500; // 95% of raised quote → Meteora DAMM v2 LP
 export const FAIR_SOL_FEE_BPS = 500; // 5% of raised SOL → Fee bucket
 
 /**
@@ -149,6 +149,7 @@ export function formatClaimWindowLabel(secs: number): string {
   return h ? dl + " " + h + (h === 1 ? " hour" : " hours") : dl;
 }
 export const FAIR_CREATOR_CLAIM_WINDOW_SECS = 365 * 86_400; // 365 days
+export const FAIR_LP_CLAIM_WINDOW_SECS = 365 * 86_400; // 365 days after claimEndTs
 
 /** Total priority fee per v1 transaction in lamports (NOT microLamports/CU). */
 export const FAIR_V1_PRIORITY_FEE_LAMPORTS = BigInt(50_000);
@@ -243,9 +244,14 @@ export function formatQuoteAmount(n: number, symbol: FairQuoteSymbol): string {
 }
 export const FAIR_PROGRAM_ID = "GNS1S5J5AspKXgpjz6SvKL66kPaKWAhaGRhCqPRxii2B";
 export const FAIR_FEE_TREASURY = "devWkQkd657QJzCw9HFGDEwjvU8ufV96QruYZNYKjDg";
+/** Settlement wallet that receives the Meteora LP UnlockedBucketV2 and atomically creates + permanently locks the DAMM v2 pool. */
+export const FAIR_SETTLEMENT_WALLET = FAIR_FEE_TREASURY;
 
 export const FAIR_BUCKET_INDEX = {
   UNLOCKED_FEE: 0,
+  /** Meteora DAMM v2 LP UnlockedBucketV2 (new launches). Distinct PDA from legacy RaydiumCpmmBucketV2 at index 1. */
+  METEORA_LP: 1,
+  /** Legacy Raydium CPMM LP bucket (older launches, kept for backward compatibility). */
   RAYDIUM_LP: 1,
   LAUNCH_POOL: 2,
   UNLOCKED_CREATOR: 3,
@@ -263,6 +269,8 @@ export interface FairLaunchParams {
   maxDepositSol?: number | null;
   /** Optional fee recipient override (defaults to FAIR_FEE_TREASURY) */
   feeRecipient?: string;
+  /** Optional Meteora LP settlement wallet override (defaults to feeRecipient / FAIR_SETTLEMENT_WALLET) */
+  lpSettlementWallet?: string;
   /** Optional custom mint signer (e.g. vanity mint; defaults to fresh random KeypairSigner) */
   baseMint?: KeypairSigner;
   /** Optional start timestamp in unix seconds (defaults to now) */
@@ -293,7 +301,10 @@ export interface FairLaunchBuildResult {
   launchAccount: string;
   unlockedFeeBucket: string;
   unlockedCreatorBucket: string;
-  raydiumBucket: string;
+  /** Meteora LP UnlockedBucketV2 PDA (index 1). */
+  meteoraLpBucket: string;
+  /** Legacy field kept null for new Meteora launches. */
+  raydiumBucket: string | null;
   launchPoolBucket: string;
   depositStartTs: number;
   depositEndTs: number;
@@ -342,7 +353,6 @@ export async function buildFairLaunchTransactions(
   const {
     initializeV2,
     addUnlockedBucketV2Base,
-    addRaydiumCpmmBucketV2Base,
     addLaunchPoolBucketV2Base,
     addLaunchPoolBucketV2Extensions,
     setLaunchPoolBucketV2Behaviors,
@@ -350,7 +360,6 @@ export async function buildFairLaunchTransactions(
     claimUnlockedV2,
     findGenesisAccountV2Pda,
     findUnlockedBucketV2Pda,
-    findRaydiumCpmmBucketV2Pda,
     findLaunchPoolBucketV2Pda,
   } = await import("@metaplex-foundation/genesis");
   const { generateSigner, publicKey } = await import("@metaplex-foundation/umi");
@@ -366,6 +375,7 @@ export async function buildFairLaunchTransactions(
   // `wsol` kept as the variable name for the quote mint account passed to every Genesis instruction.
   const wsol = publicKey(quoteMintStr);
   const feeRecipient = publicKey(params.feeRecipient || FAIR_FEE_TREASURY);
+  const lpSettlementRecipient = publicKey(params.lpSettlementWallet || params.feeRecipient || FAIR_SETTLEMENT_WALLET);
   const creatorRecipient = publicKey(params.creatorWallet);
 
   const [genesisAccount] = findGenesisAccountV2Pda(umi, {
@@ -376,9 +386,9 @@ export async function buildFairLaunchTransactions(
     genesisAccount,
     bucketIndex: FAIR_BUCKET_INDEX.UNLOCKED_FEE,
   });
-  const [raydiumBucket] = findRaydiumCpmmBucketV2Pda(umi, {
+  const [meteoraLpBucket] = findUnlockedBucketV2Pda(umi, {
     genesisAccount,
-    bucketIndex: FAIR_BUCKET_INDEX.RAYDIUM_LP,
+    bucketIndex: FAIR_BUCKET_INDEX.METEORA_LP,
   });
   const [launchPoolBucket] = findLaunchPoolBucketV2Pda(umi, {
     genesisAccount,
@@ -408,6 +418,7 @@ export async function buildFairLaunchTransactions(
   const depositEndTs = depositStartTs + depositWindowSecs;
   const claimStartTs = depositEndTs + FAIR_CLAIM_DELAY_SECS;
   const claimEndTs = claimStartTs + claimWindowSecs;
+  const lpClaimEndTs = claimEndTs + FAIR_LP_CLAIM_WINDOW_SECS;
   const creatorClaimEndTs = depositStartTs + FAIR_CREATOR_CLAIM_WINDOW_SECS;
 
   const wsolWeb3 = new Web3PublicKey(quoteMintStr);
@@ -417,6 +428,11 @@ export async function buildFairLaunchTransactions(
   const feeQuoteAta = getAssociatedTokenAddressSync(
     wsolWeb3,
     new Web3PublicKey(unlockedFeeBucket.toString()),
+    true,
+  );
+  const meteoraLpQuoteAta = getAssociatedTokenAddressSync(
+    wsolWeb3,
+    new Web3PublicKey(meteoraLpBucket.toString()),
     true,
   );
   const creatorQuoteAta = getAssociatedTokenAddressSync(
@@ -480,16 +496,21 @@ export async function buildFairLaunchTransactions(
       }),
     )
     .add(
-      addRaydiumCpmmBucketV2Base(umi, {
+      addUnlockedBucketV2Base(umi, {
         genesisAccount,
+        bucket: meteoraLpBucket,
         baseMint: baseMint.publicKey,
-        // Defaults to WSOL in the SDK when omitted — must match initializeV2's quote mint.
         quoteMint: wsol,
-        bucketIndex: FAIR_BUCKET_INDEX.RAYDIUM_LP,
+        bucketQuoteTokenAccount: publicKey(meteoraLpQuoteAta.toBase58()),
+        quoteTokenProgram: tokenProgPk,
+        associatedTokenProgram: ataProgPk,
+        bucketIndex: FAIR_BUCKET_INDEX.METEORA_LP,
         padding: [0, 0, 0, 0, 0, 0],
         baseTokenAllocation: FAIR_LP_ALLOCATION_RAW,
-        startCondition: timeCondition(BigInt(claimStartTs)),
-        deferPoolCreationCost: true,
+        recipient: lpSettlementRecipient,
+        // Enforce on-chain that LP tokens + raised quote cannot be claimed before the claim window ends.
+        claimStartCondition: timeCondition(BigInt(claimEndTs)),
+        claimEndCondition: timeCondition(BigInt(lpClaimEndTs)),
       }),
     )
     .add(
@@ -551,7 +572,7 @@ export async function buildFairLaunchTransactions(
             processed: false,
             percentageBps: FAIR_SOL_TO_LP_BPS,
             padding: [0, 0, 0, 0],
-            destinationBucket: raydiumBucket,
+            destinationBucket: meteoraLpBucket,
           },
           {
             __kind: "SendQuoteTokenPercentage",
@@ -559,14 +580,6 @@ export async function buildFairLaunchTransactions(
             percentageBps: FAIR_SOL_FEE_BPS,
             padding: [0, 0, 0, 0],
             destinationBucket: unlockedFeeBucket,
-          },
-          // The Raydium CPMM bucket must receive exactly one SendStartPrice
-          // behavior, otherwise finalizeV2 fails with custom error 0x10e.
-          {
-            __kind: "SendStartPrice",
-            processed: false,
-            padding: [0, 0, 0, 0, 0, 0],
-            destinationBucket: raydiumBucket,
           },
         ],
       }),
@@ -579,7 +592,7 @@ export async function buildFairLaunchTransactions(
         genesisAccount,
         baseMint: baseMint.publicKey,
       }).addRemainingAccounts(
-        [unlockedFeeBucket, raydiumBucket, launchPoolBucket, unlockedCreatorBucket].map((pubkey) => ({
+        [unlockedFeeBucket, meteoraLpBucket, launchPoolBucket, unlockedCreatorBucket].map((pubkey) => ({
           pubkey,
           isSigner: false,
           isWritable: false,
@@ -608,7 +621,8 @@ export async function buildFairLaunchTransactions(
     launchAccount: genesisAccount.toString(),
     unlockedFeeBucket: unlockedFeeBucket.toString(),
     unlockedCreatorBucket: unlockedCreatorBucket.toString(),
-    raydiumBucket: raydiumBucket.toString(),
+    meteoraLpBucket: meteoraLpBucket.toString(),
+    raydiumBucket: null,
     launchPoolBucket: launchPoolBucket.toString(),
     depositStartTs,
     depositEndTs,

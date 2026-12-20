@@ -21,12 +21,14 @@ export interface FairTradeLink {
   graduated: boolean;
 }
 
-/** True once settlement has routed liquidity to Raydium. */
+/** True once graduation has created the DEX LP (Meteora DAMM v2 or legacy Raydium CPMM). */
 export function fairPoolTradable(s: {
+  graduated?: boolean | null;
+  meteoraGraduated?: boolean | null;
   raydiumGraduated?: boolean | null;
   phase?: string | null;
 }): boolean {
-  return Boolean(s.raydiumGraduated);
+  return Boolean(s.graduated || s.meteoraGraduated || s.raydiumGraduated);
 }
 
 export function fairTradeLink(opts: {

@@ -54,6 +54,14 @@ interface GenesisState {
   genesisAccount: string;
   launchPoolBucket?: string;
   unlockedBucket?: string;
+  graduationDex?: "meteora" | "raydium" | null;
+  graduated?: boolean;
+  meteoraLpBucket?: string;
+  meteoraTokenAllocation?: string;
+  meteoraGraduated?: boolean;
+  meteoraPool?: string | null;
+  meteoraBucketClaimed?: boolean;
+  meteoraGraduationBlockedReason?: string | null;
   raydiumBucket?: string;
   raydiumTokenAllocation?: string;
   raydiumGraduated?: boolean;
@@ -326,7 +334,9 @@ export default function GenesisDetailPage() {
       const umi = await getUmi();
       const blocked = fairSettlementBlockReason(state, Math.floor(Date.now() / 1000));
       if (blocked) throw new Error(blocked);
-      if (!state.raydiumBucket || !state.unlockedBucket) throw new Error("Settlement accounts unavailable");
+      const lpBucket = state.meteoraLpBucket ?? state.raydiumBucket;
+      const lpBucketType = state.graduationDex === "meteora" ? "meteora" : "raydium";
+      if (!lpBucket || !state.unlockedBucket) throw new Error("Settlement accounts unavailable");
       const { buildFairSettlementTx } = await import("@/lib/fair-settlement-tx");
 
       // Destination buckets must be passed as remaining-account pairs or the program rejects it (0x93).
@@ -335,11 +345,12 @@ export default function GenesisDetailPage() {
         bucket: state.launchPoolBucket,
         baseMint: mint,
         quoteMint: state.quoteMint ?? null,
-        raydiumBucket: state.raydiumBucket,
+        lpBucket,
+        lpBucketType,
         feeBucket: state.unlockedBucket,
       })).sendAndConfirm(umi);
 
-      setTxMsg("Settlement triggered — " + quoteSym + " routed to Raydium LP & fee bucket!");
+      setTxMsg("Settlement triggered — " + quoteSym + " routed to " + (lpBucketType === "meteora" ? "Meteora" : "Raydium") + " LP & fee bucket!");
       await load();
     } catch (e: unknown) {
       setTxError(friendlyError(e));
@@ -349,7 +360,39 @@ export default function GenesisDetailPage() {
   };
 
   const doGraduate = async () => {
-    if (!state?.raydiumBucket) return;
+    if (!state) return;
+    if (state.graduationDex === "meteora") {
+      setBusyAction("graduate");
+      setTxError(null);
+      setTxMsg(null);
+      try {
+        const blocked = fairGraduationBlockReason(state, Math.floor(Date.now() / 1000));
+        if (blocked) throw new Error(blocked);
+        const res = await fetch("/api/fair/graduate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mint, network }),
+        });
+        const data = (await res.json()) as { ok?: boolean; alreadyGraduated?: boolean; pool?: string; error?: string };
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || "Meteora graduation failed");
+        }
+        setTxMsg(
+          data.alreadyGraduated
+            ? "Meteora DAMM v2 LP is already live!"
+            : "Meteora DAMM v2 LP created & permanently locked — pool is now live for trading!",
+        );
+        await load();
+        refreshBalance();
+      } catch (e: unknown) {
+        setTxError(friendlyError(e));
+      } finally {
+        setBusyAction(null);
+      }
+      return;
+    }
+
+    if (!state.raydiumBucket) return;
     setBusyAction("graduate");
     setTxError(null);
     setTxMsg(null);
@@ -472,7 +515,7 @@ export default function GenesisDetailPage() {
   const minSol = state.minimumDepositLamports ? Number(state.minimumDepositLamports) / quoteDivisor : null;
   const maxSol = state.depositLimitLamports ? Number(state.depositLimitLamports) / quoteDivisor : null;
   const totalSupplyTokens = state.totalSupply ? Number(state.totalSupply) / 1e9 : 1_000_000_000;
-  const lpTokens = state.raydiumTokenAllocation ? Number(state.raydiumTokenAllocation) / 1e9 : 0;
+  const lpTokens = (state.meteoraTokenAllocation ?? state.raydiumTokenAllocation) ? Number(state.meteoraTokenAllocation ?? state.raydiumTokenAllocation) / 1e9 : 0;
   const buyerPct = totalSupplyTokens > 0 && poolTokens > 0 ? Math.round((poolTokens / totalSupplyTokens) * 1000) / 10 : 50;
   const lpPct = totalSupplyTokens > 0 && lpTokens > 0 ? Math.round((lpTokens / totalSupplyTokens) * 1000) / 10 : 47.5;
   const lowSolForGraduation = balance !== null && balance < RAYDIUM_GRADUATION_MIN_BALANCE_SOL;
@@ -778,11 +821,66 @@ export default function GenesisDetailPage() {
           </div>
         )}
 
-        {/* Trade (after graduation to Raydium) */}
+        {/* Trade (after graduation to Meteora or legacy Raydium) */}
         <FairTradeCard mint={mint} quoteSymbol={quoteSym} network={network} graduated={fairPoolTradable(state)} />
 
-        {/* Trigger settlement (only after the claim window ends, until graduated) */}
-        {canTriggerFairSettlement(state, nowSecs) && (
+        {/* Meteora DAMM v2 live pool badge (once graduated) */}
+        {state.graduationDex === "meteora" && state.meteoraGraduated && state.meteoraPool && (
+          <div className="bg-green-500/5 border border-green-500/20 rounded-2xl p-4 flex items-center justify-between gap-3" data-testid="fair-meteora-live">
+            <div className="space-y-0.5">
+              <p className="font-semibold text-sm text-green-700 dark:text-green-300 flex items-center gap-1.5">
+                <Check size={14} /> Meteora DAMM v2 LP Live (Permanently Locked)
+              </p>
+              <p className="text-xs text-gray-500 dark:text-white/40 font-mono">
+                {state.meteoraPool.slice(0, 6)}…{state.meteoraPool.slice(-6)}
+              </p>
+            </div>
+            <a
+              href={"https://app.meteora.ag/dammv2/" + state.meteoraPool}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs font-semibold px-3 py-1.5 rounded-xl bg-green-600 hover:bg-green-500 text-white transition shrink-0"
+            >
+              View on Meteora
+            </a>
+          </div>
+        )}
+
+        {/* Meteora DAMM v2 graduation (one-click atomic settlement + permanent LP lock) */}
+        {state.graduationDex === "meteora" && !state.meteoraGraduated && (
+          state.meteoraGraduationBlockedReason && (state.phase === "ended" || (state.claimEndTs && nowSecs >= state.claimEndTs)) ? (
+            <div className="bg-amber-500/5 border border-amber-500/25 rounded-2xl p-4 space-y-1.5" data-testid="fair-graduation-blocked">
+              <h2 className="font-semibold text-sm text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+                <Check size={14} /> Meteora LP Unavailable
+              </h2>
+              <p className="text-xs text-amber-700/80 dark:text-amber-300/80 leading-relaxed">
+                {state.meteoraGraduationBlockedReason}
+              </p>
+            </div>
+          ) : canGraduateFairPool(state, nowSecs) ? (
+            <div className="bg-black/[0.03] dark:bg-white/[0.04] border border-black/10 dark:border-white/10 rounded-2xl p-4 space-y-2.5" data-testid="fair-graduation-card">
+              <h2 className="font-semibold text-sm flex items-center gap-1.5">
+                <Zap size={14} className="text-green-500" /> Create Meteora LP
+              </h2>
+              <p className="text-xs text-gray-500 dark:text-white/40">
+                {"The claim window has ended. Anyone can now create and permanently lock the Meteora DAMM v2 pool with 95% of raised " + quoteSym + " and 47.5% LP tokens at the exact clearing price."}
+              </p>
+              <button
+                type="button"
+                onClick={doGraduate}
+                disabled={busyAction !== null}
+                className="bg-green-600 hover:bg-green-500 disabled:opacity-50 text-white font-semibold rounded-xl px-4 py-2.5 transition cursor-pointer disabled:cursor-not-allowed text-sm flex items-center gap-1.5"
+              >
+                {busyAction === "graduate" ? <Spinner size={14} /> : null}
+                Create Meteora LP
+              </button>
+              <FairActionCostLine kind="graduation" dex="meteora" />
+            </div>
+          ) : null
+        )}
+
+        {/* Legacy Raydium Step 1: Trigger settlement (only after the claim window ends, until graduated) */}
+        {state.graduationDex !== "meteora" && canTriggerFairSettlement(state, nowSecs) && (
           <div className="bg-black/[0.03] dark:bg-white/[0.04] border border-black/10 dark:border-white/10 rounded-2xl p-4 space-y-2.5">
             <h2 className="font-semibold text-sm flex items-center gap-1.5">
               <Zap size={14} className="text-yellow-500" /> Settle Launch Pool
@@ -803,8 +901,8 @@ export default function GenesisDetailPage() {
           </div>
         )}
 
-        {/* Step 2: Create Raydium CPMM LP (after settlement is triggered, until graduated) */}
-        {state.settlementTriggered && !state.raydiumGraduated && (
+        {/* Legacy Raydium Step 2: Create Raydium CPMM LP (after settlement is triggered, until graduated) */}
+        {state.graduationDex !== "meteora" && state.settlementTriggered && !state.raydiumGraduated && (
           state.raydiumGraduationBlockedReason ? (
             <div className="bg-amber-500/5 border border-amber-500/25 rounded-2xl p-4 space-y-1.5" data-testid="fair-graduation-blocked">
               <h2 className="font-semibold text-sm text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
@@ -832,7 +930,7 @@ export default function GenesisDetailPage() {
                 {busyAction === "graduate" ? <Spinner size={14} /> : null}
                 Create Raydium LP
               </button>
-              <FairActionCostLine kind="graduation" />
+              <FairActionCostLine kind="graduation" dex="raydium" />
               {lowSolForGraduation && (
                 <p className="text-xs text-amber-600 dark:text-amber-400">
                   {"Needs at least " + RAYDIUM_GRADUATION_MIN_BALANCE_SOL + " SOL in your wallet to cover the Raydium CPMM pool creation fee and rent."}

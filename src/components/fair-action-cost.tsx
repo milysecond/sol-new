@@ -45,10 +45,12 @@ export function useHasBaseTokenAccount(
 
 export function FairActionCostLine({
   kind,
+  dex = "meteora",
   hasBaseAta = null,
   className = "",
 }: {
   kind: "claim" | "settlement" | "graduation";
+  dex?: "meteora" | "raydium";
   hasBaseAta?: boolean | null;
   className?: string;
 }) {
@@ -58,7 +60,7 @@ export function FairActionCostLine({
     kind === "claim"
       ? claim.sol
       : kind === "graduation"
-        ? estimateFairGraduationCost().sol
+        ? estimateFairGraduationCost(dex).sol
         : estimateFairSettlementCost().sol;
   const note =
     kind === "claim"
@@ -68,7 +70,9 @@ export function FairActionCostLine({
           : " (if a token account must be created)"
         : " (network fee)"
       : kind === "graduation"
-        ? " (Raydium CPMM pool creation fee, paid by you)"
+        ? dex === "meteora"
+          ? " (Meteora DAMM v2 pool + permanent lock, sponsored by sol.new)"
+          : " (Raydium CPMM pool creation fee, paid by you)"
         : " (network fee, paid by you)";
   return (
     <p className={"text-[11px] text-gray-500 dark:text-white/40 font-mono " + className} data-testid={"fair-cost-" + kind}>

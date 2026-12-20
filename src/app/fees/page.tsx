@@ -44,7 +44,7 @@ const MODES: Mode[] = [
     tagline: "69-minute fair launch. Same price for everyone.",
     sponsoredSol: 0.03,
     sponsoredNote: "Mint, 4 buckets + ATAs, atomic v1 setup & finalize, 1% creator auto-claim",
-    ongoing: "5% of raised SOL · 95% + 475M tokens to Raydium LP, 500M to buyers, 25M (2.5%) to creator",
+    ongoing: "5% of raised SOL · 95% + 475M tokens to locked Meteora DAMM v2 LP (~0.02 SOL), 500M to buyers, 25M (2.5%) to creator",
     cta: "Launch Fair",
     accent: "text-green-600 dark:text-green-400",
   },

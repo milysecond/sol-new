@@ -2,7 +2,12 @@ import { NextResponse } from "next/server";
 import { rpcUrlFor } from "@/lib/rpc-server";
 import { redactRpcError } from "@/lib/redact-error";
 import { FAIR_BUCKET_INDEX, FAIR_DECIMALS, fairQuoteInfoForMint } from "@/lib/fair-launch";
-import { computeRaydiumGraduationBlockedReason } from "@/lib/fair-settlement-tx";
+import {
+  computeMeteoraGraduationBlockedReason,
+  computeRaydiumGraduationBlockedReason,
+  type FairGraduationDex,
+} from "@/lib/fair-settlement-tx";
+import { deriveCustomizablePool } from "@/lib/pool/damm";
 
 export const runtime = "nodejs";
 
@@ -79,6 +84,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ mint: st
       genesisAccount: genesisAccountPda,
       bucketIndex: FAIR_BUCKET_INDEX.UNLOCKED_FEE,
     });
+    const [meteoraLpBucketPda] = findUnlockedBucketV2Pda(umi, {
+      genesisAccount: genesisAccountPda,
+      bucketIndex: FAIR_BUCKET_INDEX.METEORA_LP,
+    });
     const [raydiumBucketPda] = findRaydiumCpmmBucketV2Pda(umi, {
       genesisAccount: genesisAccountPda,
       bucketIndex: FAIR_BUCKET_INDEX.RAYDIUM_LP,
@@ -96,9 +105,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ mint: st
       bucketIndex: 1,
     });
 
-    const [unlockedFeeBucket, raydiumBucket, fairPoolBucket, creatorBucket, legacyPoolBucket, onchainMeta] =
+    const [unlockedFeeBucket, meteoraLpBucket, raydiumBucket, fairPoolBucket, creatorBucket, legacyPoolBucket, onchainMeta] =
       await Promise.all([
         safeFetchUnlockedBucketV2(umi, unlockedFeePda).catch(() => null),
+        safeFetchUnlockedBucketV2(umi, meteoraLpBucketPda).catch(() => null),
         safeFetchRaydiumCpmmBucketV2(umi, raydiumBucketPda).catch(() => null),
         safeFetchLaunchPoolBucketV2(umi, fairPoolBucketPda).catch(() => null),
         safeFetchUnlockedBucketV2(umi, unlockedCreatorPda).catch(() => null),
@@ -106,7 +116,12 @@ export async function GET(req: Request, { params }: { params: Promise<{ mint: st
         safeFetchMetadataFromSeeds(umi, { mint: mintPk }).catch(() => null),
       ]);
 
-    const isFairLaunch = Boolean(fairPoolBucket || raydiumBucket);
+    const isFairLaunch = Boolean(fairPoolBucket || meteoraLpBucket || raydiumBucket);
+    const graduationDex: FairGraduationDex | null = meteoraLpBucket
+      ? "meteora"
+      : raydiumBucket
+        ? "raydium"
+        : null;
     // Quote currency comes from the on-chain genesis account (WSOL for SOL pools, USDC otherwise).
     const quote = fairQuoteInfoForMint(account.quoteMint.toString());
     const quoteFields = {
@@ -165,6 +180,19 @@ export async function GET(req: Request, { params }: { params: Promise<{ mint: st
     const raydiumHasCreatorFee = raydiumBucket ? isSome(raydiumBucket.extensions.creatorFee) : false;
     const raydiumQuoteInSigner = raydiumBucket ? raydiumBucket.quoteTokenInSigner.toString() : null;
 
+    let meteoraPool: string | null = null;
+    let meteoraGraduated = false;
+    if (meteoraLpBucket) {
+      const predictedPool = deriveCustomizablePool(mint, account.quoteMint.toString());
+      const poolAcc = await umi.rpc.getAccount(publicKey(predictedPool)).catch(() => null);
+      if (poolAcc?.exists) {
+        meteoraPool = predictedPool;
+        meteoraGraduated = true;
+      }
+    }
+    const meteoraBucketClaimed = meteoraLpBucket ? Boolean(meteoraLpBucket.claimed) : false;
+    const graduated = graduationDex === "meteora" ? meteoraGraduated : raydiumGraduated;
+
     const creatorRecipient = creatorBucket ? creatorBucket.recipient.toString() : null;
     const creatorTokenAllocation = creatorBucket
       ? creatorBucket.bucket.baseTokenAllocation.toString()
@@ -204,6 +232,14 @@ export async function GET(req: Request, { params }: { params: Promise<{ mint: st
             baseDecimals: FAIR_DECIMALS,
           })
         : null;
+      const meteoraGraduationBlockedReason = meteoraLpBucket
+        ? computeMeteoraGraduationBlockedReason({
+            meteoraGraduated,
+            lpBaseAllocationRaw: meteoraLpBucket.bucket.baseTokenAllocation,
+            raisedQuoteRaw: launchPoolBucket.quoteTokenDepositTotal,
+            lpBucketClaimed: meteoraBucketClaimed,
+          })
+        : null;
 
       return NextResponse.json({
         ok: true,
@@ -221,6 +257,16 @@ export async function GET(req: Request, { params }: { params: Promise<{ mint: st
         creatorClaimed,
         creatorClaimStartTs,
         creatorClaimEndTs,
+        graduationDex,
+        graduated,
+        meteoraLpBucket: meteoraLpBucket ? meteoraLpBucketPda.toString() : undefined,
+        meteoraTokenAllocation: meteoraLpBucket
+          ? meteoraLpBucket.bucket.baseTokenAllocation.toString()
+          : undefined,
+        meteoraGraduated,
+        meteoraPool,
+        meteoraBucketClaimed,
+        meteoraGraduationBlockedReason,
         raydiumBucket: raydiumBucket ? raydiumBucketPda.toString() : undefined,
         raydiumTokenAllocation: raydiumBucket
           ? raydiumBucket.bucket.baseTokenAllocation.toString()
@@ -263,6 +309,11 @@ export async function GET(req: Request, { params }: { params: Promise<{ mint: st
       creatorClaimed,
       creatorClaimStartTs,
       creatorClaimEndTs,
+      graduationDex,
+      graduated,
+      meteoraLpBucket: meteoraLpBucket ? meteoraLpBucketPda.toString() : undefined,
+      meteoraGraduated,
+      meteoraPool,
       raydiumBucket: raydiumBucket ? raydiumBucketPda.toString() : undefined,
       raydiumGraduated,
       phase,

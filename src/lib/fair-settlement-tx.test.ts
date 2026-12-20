@@ -229,3 +229,163 @@ describe("buildFairGraduationTx", () => {
     assert.ok(devnetKeys.includes(RAYDIUM_CP_SWAP_PROGRAM_ID_DEVNET.toString()), "devnet Raydium CP-Swap program");
   });
 });
+
+
+import { Connection, Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
+import { TOKEN_PROGRAM_ID, createSyncNativeInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { CP_AMM_PROGRAM_ID } from "@meteora-ag/cp-amm-sdk";
+import {
+  buildFairSettlementTx,
+  computeMeteoraGraduationBlockedReason,
+} from "@/lib/fair-settlement-tx";
+import {
+  prepareFairMeteoraGraduationV1,
+  stripWsolWrapInstructions,
+} from "@/lib/fair-meteora-graduate";
+import {
+  FAIR_DECIMALS,
+  WSOL_MINT_ADDRESS,
+} from "@/lib/fair-launch";
+import { estimateFairGraduationCost } from "@/lib/fair-action-costs";
+import {
+  SOLANA_V1_MAX_TX_BYTES,
+  SOLANA_V1_VERSION_BYTE,
+  verifyV1TransactionSignatures,
+} from "@/lib/solana-v1-tx";
+
+describe("Meteora DAMM v2 Fair graduation", () => {
+  it("canGraduateFairPool allows Meteora pools once claim window ends even before Step 1", () => {
+    const claimEndTs = 2_000_000;
+    assert.equal(
+      canGraduateFairPool(
+        { phase: "claiming", claimEndTs, graduationDex: "meteora", settlementTriggered: false, meteoraGraduated: false },
+        claimEndTs - 1,
+      ),
+      false,
+    );
+    assert.equal(
+      canGraduateFairPool(
+        { phase: "ended", claimEndTs, graduationDex: "meteora", settlementTriggered: false, meteoraGraduated: false },
+        claimEndTs,
+      ),
+      true,
+    );
+    assert.equal(
+      canGraduateFairPool(
+        { phase: "ended", claimEndTs, graduationDex: "meteora", settlementTriggered: true, meteoraGraduated: true },
+        claimEndTs + 10,
+      ),
+      false,
+    );
+    assert.equal(
+      computeMeteoraGraduationBlockedReason({
+        meteoraGraduated: false,
+        lpBaseAllocationRaw: FAIR_LP_ALLOCATION_RAW,
+        raisedQuoteRaw: BigInt(0),
+        lpBucketClaimed: false,
+      }) !== null,
+      true,
+      "blocks graduation when 0 quote was raised",
+    );
+    assert.equal(
+      computeMeteoraGraduationBlockedReason({
+        meteoraGraduated: false,
+        lpBaseAllocationRaw: FAIR_LP_ALLOCATION_RAW,
+        raisedQuoteRaw: BigInt(3_000_000),
+        lpBucketClaimed: false,
+      }),
+      null,
+    );
+  });
+
+  it("estimateFairGraduationCost returns ~0.02 SOL for Meteora and ~0.17 SOL for legacy Raydium", () => {
+    assert.equal(estimateFairGraduationCost("meteora").sol, 0.02);
+    assert.equal(estimateFairGraduationCost("raydium").sol, 0.17);
+  });
+
+  it("buildFairSettlementTx routes Meteora LP quote ATA to lpBucket directly (not raydiumSigner)", async () => {
+    const umi = createUmi("http://127.0.0.1:8899").use(genesis());
+    const payer = generateSigner(umi);
+    umi.use(signerIdentity(payer));
+    const genesisAccount = generateSigner(umi).publicKey;
+    const launchPoolBucket = generateSigner(umi).publicKey;
+    const meteoraLpBucket = generateSigner(umi).publicKey;
+    const feeBucket = generateSigner(umi).publicKey;
+    const baseMint = generateSigner(umi).publicKey;
+
+    const tx = await buildFairSettlementTx(umi, {
+      genesisAccount: genesisAccount.toString(),
+      bucket: launchPoolBucket.toString(),
+      baseMint: baseMint.toString(),
+      quoteMint: USDC_MINT_MAINNET,
+      lpBucket: meteoraLpBucket.toString(),
+      lpBucketType: "meteora",
+      feeBucket: feeBucket.toString(),
+    });
+    const keys = tx.getInstructions()[0].keys.map((k) => k.pubkey.toString());
+    const expectedLpAta = getAssociatedTokenAddressSync(
+      new PublicKey(USDC_MINT_MAINNET),
+      new PublicKey(meteoraLpBucket.toString()),
+      true,
+    ).toBase58();
+    assert.ok(keys.includes(expectedLpAta), "Meteora LP quote ATA owned directly by meteoraLpBucket");
+  });
+
+  it("stripWsolWrapInstructions removes SystemProgram.transfer + SyncNative for wsolAta only", () => {
+    const payer = Keypair.generate().publicKey;
+    const wsolAta = getAssociatedTokenAddressSync(new PublicKey(WSOL_MINT_ADDRESS), payer, false);
+    const otherTarget = Keypair.generate().publicKey;
+    const keepIx = SystemProgram.transfer({ fromPubkey: payer, toPubkey: otherTarget, lamports: 1000 });
+    const wrapTransfer = SystemProgram.transfer({ fromPubkey: payer, toPubkey: wsolAta, lamports: 5_000_000 });
+    const syncNative = createSyncNativeInstruction(wsolAta, TOKEN_PROGRAM_ID);
+
+    const filtered = stripWsolWrapInstructions([keepIx, wrapTransfer, syncNative], payer, wsolAta);
+    assert.equal(filtered.length, 1);
+    assert.equal(filtered[0], keepIx);
+  });
+
+  it("prepareFairMeteoraGraduationV1 builds a valid signed atomic v1 tx with claim + DAMM v2 + permanent lock", async () => {
+    const umi = createUmi("http://127.0.0.1:8899").use(genesis());
+    const settlementWallet = Keypair.generate();
+    const payer = generateSigner(umi);
+    umi.use(signerIdentity(payer));
+    const conn = new Connection("http://127.0.0.1:8899", "confirmed");
+    const genesisAccount = Keypair.generate().publicKey.toBase58();
+    const meteoraLpBucket = Keypair.generate().publicKey.toBase58();
+    const baseMint = Keypair.generate().publicKey.toBase58();
+    // 10 SOL raised -> 9.5 SOL to LP paired with 475M tokens => clearing price = 10 / 500M = 2e-8 SOL/token
+    const quoteRaw = BigInt(9_500_000_000);
+    const blockhash = Keypair.generate().publicKey.toBase58();
+
+    const prepared = await prepareFairMeteoraGraduationV1({
+      umi,
+      conn,
+      genesisAccount,
+      meteoraLpBucket,
+      baseMint,
+      quoteMint: WSOL_MINT_ADDRESS,
+      baseRaw: FAIR_LP_ALLOCATION_RAW,
+      quoteRaw,
+      baseDecimals: FAIR_DECIMALS,
+      quoteDecimals: 9,
+      settlementWallet,
+    });
+
+    const tx = prepared.buildTx(blockhash);
+    assert.equal(tx.raw[0], SOLANA_V1_VERSION_BYTE, "must be Solana v1 transaction");
+    assert.ok(tx.raw.length <= SOLANA_V1_MAX_TX_BYTES, `graduation v1 tx fits in 4096 B (${tx.raw.length} B)`);
+    assert.equal(tx.numRequiredSignatures, 2, "signed by settlementWallet + positionNftKeypair");
+    assert.equal(verifyV1TransactionSignatures(tx.raw), true, "all Ed25519 signatures valid");
+
+    // Must contain Genesis claimUnlockedV2 + Meteora CP_AMM initializeCustomizablePool + permanentLockPosition
+    const programIds = prepared.instructions.map((ix) =>
+      typeof ix.programId === "string" ? ix.programId : ix.programId.toBase58(),
+    );
+    assert.ok(programIds.includes("GNS1S5J5AspKXgpjz6SvKL66kPaKWAhaGRhCqPRxii2B"), "includes Genesis claimUnlockedV2");
+    const cpAmmCount = programIds.filter((id) => id === CP_AMM_PROGRAM_ID.toBase58()).length;
+    assert.equal(cpAmmCount, 2, "includes initializeCustomizablePool + permanentLockPosition");
+
+    // Clearing price check: 9.5 SOL / 475M tokens = 2e-8 SOL/token
+    assert.ok(Math.abs(prepared.price - 2e-8) / 2e-8 < 1e-4, `clearing price matches 2e-8 (${prepared.price})`);
+  });
+});
