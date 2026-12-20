@@ -503,3 +503,112 @@ describe("Fair pool user transactions — USDC quote", () => {
     }
   });
 });
+
+import {
+  fairBuyerClaimEligibility,
+  fairCreatorClaimEligibility,
+  fairWithdrawEligibility,
+} from "@/lib/fair-claim-eligibility";
+
+describe("fair claim eligibility", () => {
+  const base = {
+    loading: false,
+    walletConnected: true,
+    phase: "claiming",
+    claimStartTs: 1000,
+    claimEndTs: 2000,
+    quoteTokenDepositTotal: "20000000",
+    depositCount: 1,
+    userDepositRaw: "20000000",
+    userClaimed: false,
+    nowSecs: 1500,
+  };
+
+  it("buyer: eligible depositor during claim window", () => {
+    assert.deepEqual(fairBuyerClaimEligibility(base), { eligible: true, reason: null });
+  });
+  it("buyer: not connected", () => {
+    assert.equal(fairBuyerClaimEligibility({ ...base, walletConnected: false }).eligible, false);
+  });
+  it("buyer: loading never enables", () => {
+    assert.equal(fairBuyerClaimEligibility({ ...base, loading: true }).eligible, false);
+  });
+  it("buyer: no deposit", () => {
+    for (const d of [null, undefined, "0"]) {
+      assert.deepEqual(fairBuyerClaimEligibility({ ...base, userDepositRaw: d }), {
+        eligible: false,
+        reason: "You didn't deposit in this launch.",
+      });
+    }
+  });
+  it("buyer: already claimed", () => {
+    assert.equal(fairBuyerClaimEligibility({ ...base, userClaimed: true }).reason, "Already claimed.");
+  });
+  it("buyer: pool with no deposits", () => {
+    assert.equal(
+      fairBuyerClaimEligibility({ ...base, quoteTokenDepositTotal: "0", userDepositRaw: null }).reason,
+      "No deposits were made in this launch.",
+    );
+  });
+  it("buyer: window not open / ended / wrong phase", () => {
+    assert.equal(fairBuyerClaimEligibility({ ...base, phase: "transitioning" }).reason, "Claim window hasn't opened yet.");
+    assert.equal(fairBuyerClaimEligibility({ ...base, nowSecs: 999 }).reason, "Claim window hasn't opened yet.");
+    assert.equal(fairBuyerClaimEligibility({ ...base, nowSecs: 2000 }).reason, "Claim window ended.");
+    assert.equal(fairBuyerClaimEligibility({ ...base, phase: "ended" }).reason, "Claim window ended.");
+    assert.equal(fairBuyerClaimEligibility({ ...base, phase: "unknown" }).eligible, false);
+  });
+
+  const cbase = {
+    loading: false,
+    wallet: "CREATOR",
+    creatorRecipient: "CREATOR",
+    creatorBucket: "BUCKET",
+    creatorTokenAllocation: "10000000000000000",
+    creatorClaimed: false,
+    creatorClaimStartTs: 100,
+    creatorClaimEndTs: 5000,
+    nowSecs: 1500,
+  };
+  it("creator: eligible", () => {
+    assert.equal(fairCreatorClaimEligibility(cbase).eligible, true);
+  });
+  it("creator: non-creator / claimed / expired / loading", () => {
+    assert.equal(fairCreatorClaimEligibility({ ...cbase, wallet: "OTHER" }).eligible, false);
+    assert.equal(fairCreatorClaimEligibility({ ...cbase, creatorClaimed: true }).reason, "Creator allocation already claimed.");
+    assert.equal(fairCreatorClaimEligibility({ ...cbase, nowSecs: 5000 }).reason, "Creator claim window ended.");
+    assert.equal(fairCreatorClaimEligibility({ ...cbase, nowSecs: 50 }).reason, "Creator claim hasn't opened yet.");
+    assert.equal(fairCreatorClaimEligibility({ ...cbase, loading: true }).eligible, false);
+    assert.equal(fairCreatorClaimEligibility({ ...cbase, wallet: null }).eligible, false);
+  });
+
+  it("withdraw: needs active deposit in deposit window", () => {
+    const w = { loading: false, walletConnected: true, phase: "depositing", userDepositRaw: "5" };
+    assert.equal(fairWithdrawEligibility(w).eligible, true);
+    assert.equal(fairWithdrawEligibility({ ...w, userDepositRaw: "0" }).eligible, false);
+    assert.equal(fairWithdrawEligibility({ ...w, userDepositRaw: null }).eligible, false);
+    assert.equal(fairWithdrawEligibility({ ...w, phase: "claiming" }).eligible, false);
+    assert.equal(fairWithdrawEligibility({ ...w, loading: true }).eligible, false);
+  });
+});
+
+import {
+  estimateFairClaimCost,
+  estimateFairSettlementCost,
+  formatSolCost,
+} from "@/lib/fair-action-costs";
+import { FAIR_CLAIM_WINDOW_SECS } from "@/lib/fair-launch";
+
+describe("fair action costs + claim window", () => {
+  it("claim cost: tx fee only when ATA exists, + ATA rent otherwise/unknown", () => {
+    assert.equal(estimateFairClaimCost(true).lamports, 5_000);
+    assert.equal(estimateFairClaimCost(false).lamports, 759_475);
+    assert.equal(estimateFairClaimCost(null).lamports, 759_475);
+  });
+  it("settlement trigger cost is the base tx fee", () => {
+    assert.equal(estimateFairSettlementCost().lamports, 5_000);
+    assert.equal(formatSolCost(0.000005), "0.000005 SOL");
+  });
+  it("new Fair launches use a 7-day claim window", () => {
+    assert.equal(FAIR_CLAIM_WINDOW_SECS, 7 * 86_400);
+  });
+});

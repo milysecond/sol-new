@@ -164,6 +164,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ mint: st
       ? creatorBucket.bucket.baseTokenAllocation.toString()
       : null;
     const creatorClaimed = creatorBucket ? Boolean(creatorBucket.claimed) : false;
+    const creatorClaimStartTs = creatorBucket ? getTime(creatorBucket.claimStartCondition) : undefined;
+    const creatorClaimEndTs = creatorBucket ? getTime(creatorBucket.claimEndCondition) : undefined;
 
     const nowSecs = Math.floor(Date.now() / 1000);
     let phase = "unknown";
@@ -197,6 +199,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ mint: st
         creatorRecipient,
         creatorTokenAllocation,
         creatorClaimed,
+        creatorClaimStartTs,
+        creatorClaimEndTs,
         raydiumBucket: raydiumBucket ? raydiumBucketPda.toString() : undefined,
         raydiumTokenAllocation: raydiumBucket
           ? raydiumBucket.bucket.baseTokenAllocation.toString()
@@ -232,6 +236,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ mint: st
       creatorRecipient,
       creatorTokenAllocation,
       creatorClaimed,
+      creatorClaimStartTs,
+      creatorClaimEndTs,
       raydiumBucket: raydiumBucket ? raydiumBucketPda.toString() : undefined,
       raydiumGraduated,
       phase,
