@@ -7,6 +7,7 @@ import { Gift, Check, Share2, Undo2, Copy, X, ChevronDown, Link2, Globe, Externa
 import { AnimatedIcon } from "@/components/animated-icon";
 import { Spinner } from "@/components/spinner";
 import { SlideToSend } from "@/components/slide-to-send";
+import { XGiftSender } from "@/components/x-gift-sender";
 import { useWallet } from "@/lib/wallet-context";
 import { useNetwork } from "@/lib/network";
 import { useDefaultToken } from "@/lib/currency-pref";
@@ -54,6 +55,12 @@ const CANCEL_WINDOW_SEC = 30;
 
 export default function GiftPage() {
   const [defaultToken] = useDefaultToken();
+  const [giftMode, setGiftMode] = useState<"link" | "x">("link");
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const sp = new URLSearchParams(window.location.search);
+    if (sp.get("mode") === "x") setGiftMode("x");
+  }, []);
   const [amount, setAmount] = useState("");
   const [holdings, setHoldings] = useState<WalletToken[]>([]);
   const [selected, setSelected] = useState<WalletToken | null>(null);
@@ -704,14 +711,43 @@ export default function GiftPage() {
           <div className="mx-auto w-full max-w-2xl px-4 sm:px-6 py-5 sm:py-8 space-y-8">
             <div className="text-center space-y-3">
               <AnimatedIcon icon={Gift} size={40} className="text-amber-400" />
-              <h1 className="text-3xl font-bold tracking-tight">Send crypto with a link</h1>
+              <h1 className="text-3xl font-bold tracking-tight">
+                {giftMode === "x" ? "Send crypto to any @X handle" : "Send crypto with a link"}
+              </h1>
               <p className="text-gray-500 dark:text-white/50">
-                They don&apos;t need a wallet — the link is the gift. Anyone who opens it can claim with
-                Face ID.
+                {giftMode === "x"
+                  ? "Lock SOL or any SPL token for an X account. They sign in with X and claim in one tap — no Privy."
+                  : "They don't need a wallet — the link is the gift. Anyone who opens it can claim with Face ID."}
               </p>
+              <div className="inline-flex rounded-2xl border border-gray-200 dark:border-white/10 bg-gray-100/80 dark:bg-white/[0.05] p-1">
+                <button
+                  type="button"
+                  onClick={() => setGiftMode("link")}
+                  className={`rounded-xl px-4 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                    giftMode === "link"
+                      ? "bg-white dark:bg-white text-gray-900 shadow-sm"
+                      : "text-gray-600 dark:text-white/60 hover:text-gray-900 dark:hover:text-white"
+                  }`}
+                >
+                  Gift link
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGiftMode("x")}
+                  className={`rounded-xl px-4 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                    giftMode === "x"
+                      ? "bg-white dark:bg-white text-gray-900 shadow-sm"
+                      : "text-gray-600 dark:text-white/60 hover:text-gray-900 dark:hover:text-white"
+                  }`}
+                >
+                  Gift to @X handle
+                </button>
+              </div>
             </div>
 
-            {giftUrl ? (
+            {giftMode === "x" ? (
+              <XGiftSender />
+            ) : giftUrl ? (
               <div className="space-y-4">
                 {/* Cancel window */}
                 {cancelLeft > 0 && giftEntry && (
