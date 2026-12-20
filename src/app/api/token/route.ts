@@ -46,6 +46,7 @@ export async function POST(req: NextRequest) {
           symbol: data.symbol,
           description: data.description,
           imageUrl: data.imageUrl,
+          metadataUri: data.metadataUri,
           mintAddress: data.mintAddress ?? "",
           network: data.network,
           launchType: parseLaunchType(data.launchType),

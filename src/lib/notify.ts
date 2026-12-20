@@ -1,4 +1,10 @@
 import { launchPageUrl, launchTypeEmoji, launchTypeLabel, type LaunchType } from "@/lib/launch-type";
+import {
+  fetchImageBytes,
+  resolveLaunchImageCandidates,
+  truncateCaption,
+  TG_CAPTION_LIMIT,
+} from "@/lib/telegram-photo";
 async function sendWebPush(payload: {
   title: string;
   body: string;
@@ -25,7 +31,6 @@ async function sendWebPush(payload: {
   }
 }
 
-const TG_BOT_TOKEN = process.env.TG_BOT_TOKEN;
 const TG_CHANNEL = "@soldotnew";
 
 const TG_LOG_BOT_TOKEN = process.env.TG_LOG_BOT_TOKEN;
@@ -278,6 +283,8 @@ export type TokenLaunchNotice = {
   symbol: string;
   description?: string | null;
   imageUrl?: string | null;
+  /** Token metadata JSON URI — used to resolve `image` when imageUrl is missing. */
+  metadataUri?: string | null;
   mintAddress: string;
   network?: string | null;
   /** Fair / Curve / Flat / Pump / Bags / Meteora / Genesis / Float */
@@ -318,8 +325,68 @@ export function formatTokenLaunchCaption(data: TokenLaunchNotice): string {
   return lines.join("\n");
 }
 
+type TgResult = { ok?: boolean; description?: string };
+
+async function tgJson(res: Response): Promise<TgResult> {
+  return (await res.json().catch(() => ({}))) as TgResult;
+}
+
+/** Upload image bytes to the channel via sendPhoto multipart/form-data. */
+async function sendChannelPhotoUpload(
+  token: string,
+  photo: { bytes: Uint8Array; contentType: string; ext: string },
+  caption: string,
+  replyMarkup: unknown,
+): Promise<TgResult> {
+  const form = new FormData();
+  form.append("chat_id", TG_CHANNEL);
+  form.append("caption", caption);
+  form.append("parse_mode", "HTML");
+  form.append("reply_markup", JSON.stringify(replyMarkup));
+  // Copy into a fresh ArrayBuffer-backed view so Blob gets a plain BlobPart.
+  const copy = new Uint8Array(photo.bytes.byteLength);
+  copy.set(photo.bytes);
+  form.append("photo", new Blob([copy], { type: photo.contentType }), "token." + photo.ext);
+  const res = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+    method: "POST",
+    body: form,
+  });
+  return tgJson(res);
+}
+
+/** Ask Telegram to fetch the image URL itself (second attempt per candidate). */
+async function sendChannelPhotoUrl(
+  token: string,
+  photoUrl: string,
+  caption: string,
+  replyMarkup: unknown,
+): Promise<TgResult> {
+  const res = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      chat_id: TG_CHANNEL,
+      photo: photoUrl,
+      caption,
+      parse_mode: "HTML",
+      reply_markup: replyMarkup,
+    }),
+  });
+  return tgJson(res);
+}
+
+/**
+ * Post a token launch to the public @soldotnew channel — always with an image.
+ *
+ * Image order: token image (normalized) → metadata JSON image → sol.new token
+ * card PNG (/token/<mint>/opengraph-image) → site OG image. Each candidate is
+ * downloaded and uploaded as multipart/form-data; if the upload is rejected,
+ * Telegram is asked to fetch the URL directly. Text-only sendMessage is used
+ * only if every image attempt fails.
+ */
 export async function notifyTokenLaunch(data: TokenLaunchNotice) {
-  if (!TG_BOT_TOKEN) {
+  const token = process.env.TG_BOT_TOKEN;
+  if (!token) {
     console.error(
       "[notify] TG_BOT_TOKEN not configured - skipping notification",
     );
@@ -332,7 +399,22 @@ export async function notifyTokenLaunch(data: TokenLaunchNotice) {
     mintAddress: data.mintAddress,
   });
 
-  const caption = formatTokenLaunchCaption(data);
+  const fullCaption = formatTokenLaunchCaption(data);
+  // sendPhoto captions are limited to 1,024 chars; keep the same text for the
+  // text-only fallback so the post reads identically either way.
+  let caption = fullCaption;
+  if (caption.length > TG_CAPTION_LIMIT && data.description) {
+    // Too long: shorten the description first so the mint + links at the end survive.
+    let desc = data.description;
+    while (caption.length > TG_CAPTION_LIMIT && desc.length > 0) {
+      const over = caption.length - TG_CAPTION_LIMIT;
+      desc = desc.slice(0, Math.max(0, desc.length - over - 1));
+      // Don't leave a dangling high surrogate.
+      if (/[\uD800-\uDBFF]$/.test(desc)) desc = desc.slice(0, -1);
+      caption = formatTokenLaunchCaption({ ...data, description: desc ? desc + "…" : null });
+    }
+  }
+  caption = truncateCaption(caption, TG_CAPTION_LIMIT);
   const t = data.launchType ?? null;
 
   const reply_markup = {
@@ -351,81 +433,77 @@ export async function notifyTokenLaunch(data: TokenLaunchNotice) {
     ],
   };
 
-  let photoUrl = data.imageUrl;
-  if (photoUrl?.startsWith("ipfs://")) {
-    photoUrl = photoUrl.replace("ipfs://", "https://nftstorage.link/ipfs/");
-  }
-
+  let posted = false;
   try {
-    if (photoUrl) {
-      console.log("[notify] Attempting to send with photo:", photoUrl);
-      const photoRes = await fetch(
-        `https://api.telegram.org/bot${TG_BOT_TOKEN}/sendPhoto`,
+    const candidates = await resolveLaunchImageCandidates({
+      imageUrl: data.imageUrl,
+      metadataUri: data.metadataUri,
+      mintAddress: data.mintAddress,
+    });
+    for (const candidate of candidates) {
+      const photo = await fetchImageBytes(candidate);
+      if (photo) {
+        const up = await sendChannelPhotoUpload(token, photo, caption, reply_markup).catch(
+          (err): TgResult => ({ ok: false, description: String(err) }),
+        );
+        if (up.ok) {
+          console.log("[notify] ✓ Token launch posted to", TG_CHANNEL, "(with photo upload)", photo.contentType);
+          posted = true;
+          break;
+        }
+        console.warn("[notify] Photo upload failed:", up.description || up, "for", candidate.slice(0, 120));
+      } else {
+        console.warn("[notify] Could not download launch image:", candidate.slice(0, 120));
+      }
+      if (!candidate.startsWith("data:")) {
+        const byUrl = await sendChannelPhotoUrl(token, candidate, caption, reply_markup).catch(
+          (err): TgResult => ({ ok: false, description: String(err) }),
+        );
+        if (byUrl.ok) {
+          console.log("[notify] ✓ Token launch posted to", TG_CHANNEL, "(with photo URL)");
+          posted = true;
+          break;
+        }
+        console.warn("[notify] Photo URL send failed:", byUrl.description || byUrl);
+      }
+    }
+
+    if (!posted) {
+      console.error("[notify] All photo attempts failed; sending text-only notification");
+      const textRes = await fetch(
+        `https://api.telegram.org/bot${token}/sendMessage`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             chat_id: TG_CHANNEL,
-            photo: photoUrl,
-            caption,
+            text: caption,
             parse_mode: "HTML",
+            disable_web_page_preview: false,
             reply_markup,
           }),
         },
       );
-      const photoJson = (await photoRes.json()) as {
-        ok?: boolean;
-        description?: string;
-      };
-      if (photoJson.ok) {
+      const textJson = await tgJson(textRes);
+      if (textJson.ok) {
         console.log(
           "[notify] ✓ Token launch posted to",
           TG_CHANNEL,
-          "(with photo)",
+          "(text-only)",
         );
-        return;
       } else {
-        console.warn(
-          "[notify] Photo send failed:",
-          photoJson.description || photoJson,
+        console.error(
+          "[notify] Text send also failed:",
+          textJson.description || textJson,
         );
       }
-    }
-
-    console.log("[notify] Sending text-only notification");
-    const textRes = await fetch(
-      `https://api.telegram.org/bot${TG_BOT_TOKEN}/sendMessage`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: TG_CHANNEL,
-          text: caption,
-          parse_mode: "HTML",
-          disable_web_page_preview: false,
-          reply_markup,
-        }),
-      },
-    );
-    const textJson = (await textRes.json()) as {
-      ok?: boolean;
-      description?: string;
-    };
-    if (textJson.ok) {
-      console.log(
-        "[notify] ✓ Token launch posted to",
-        TG_CHANNEL,
-        "(text-only)",
-      );
-    } else {
-      console.error(
-        "[notify] Text send also failed:",
-        textJson.description || textJson,
-      );
     }
   } catch (err) {
     console.error("[notify] Telegram notification failed:", err);
   }
+
+  // Unchanged behaviour: web push only follows posts that weren't sent as a photo.
+  if (posted) return;
 
   await sendWebPush({
     title: `${data.name} ($${data.symbol}) just launched · ${launchTypeLabel(data.launchType ?? null, data.quoteSymbol)}`,

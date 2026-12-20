@@ -262,6 +262,7 @@ export async function POST(req: NextRequest) {
             name,
             symbol,
             imageUrl,
+            metadataUri: uri,
             mintAddress: fairMint,
             network,
             launchType: "fair",
