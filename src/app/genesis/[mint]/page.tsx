@@ -33,6 +33,7 @@ import {
 import { FairActionCostLine, useHasBaseTokenAccount } from "@/components/fair-action-cost";
 import { FairTradeCard, FairTradeHeaderLink } from "@/components/fair-trade-link";
 import { fairPoolTradable } from "@/lib/fair-trade-link";
+import { canTriggerFairSettlement, fairSettlementBlockReason } from "@/lib/fair-settlement-tx";
 
 interface GenesisState {
   ok: boolean;
@@ -309,6 +310,8 @@ export default function GenesisDetailPage() {
     setTxMsg(null);
     try {
       const umi = await getUmi();
+      const blocked = fairSettlementBlockReason(state, Math.floor(Date.now() / 1000));
+      if (blocked) throw new Error(blocked);
       if (!state.raydiumBucket || !state.unlockedBucket) throw new Error("Settlement accounts unavailable");
       const { buildFairSettlementTx } = await import("@/lib/fair-settlement-tx");
 
@@ -722,14 +725,14 @@ export default function GenesisDetailPage() {
         {/* Trade (after graduation to Raydium) */}
         <FairTradeCard mint={mint} quoteSymbol={quoteSym} network={network} graduated={fairPoolTradable(state)} />
 
-        {/* Transitioning / Trigger settlement */}
-        {(state.phase === "transitioning" || state.phase === "claiming") && (
+        {/* Trigger settlement (only after the claim window ends, until graduated) */}
+        {canTriggerFairSettlement(state, nowSecs) && (
           <div className="bg-black/[0.03] dark:bg-white/[0.04] border border-black/10 dark:border-white/10 rounded-2xl p-4 space-y-2.5">
             <h2 className="font-semibold text-sm flex items-center gap-1.5">
               <Zap size={14} className="text-yellow-500" /> Settle Launch Pool
             </h2>
             <p className="text-xs text-gray-500 dark:text-white/40">
-              {`After the deposit window ends, anyone can trigger settlement to route 95% of raised ${quoteSym} to Raydium LP and 5% to the fee bucket.`}
+              {`After the claim window ends, anyone can trigger settlement to route 95% of raised ${quoteSym} to Raydium LP and 5% to the fee bucket.`}
             </p>
             <button
               type="button"
