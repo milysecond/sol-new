@@ -275,32 +275,80 @@ async function claimedByPool(): Promise<Map<string, number>> {
   return new Map(r.rows.map((x) => [String(x.pool), Number(x.n)]));
 }
 
-async function poolCount(p: Pool, claimed: Map<string, number>): Promise<number> {
-  if (p.db === "solnew") {
-    const r = await db.execute(`SELECT COUNT(*) AS n FROM ground_keys WHERE ${p.where} AND ${BLOCK_SQL("public_key")}`);
-    return Number(r.rows[0]?.n ?? 0);
-  }
-  const c = addressesDb();
-  if (!c) return 0;
-  const r = await c.execute(`SELECT COUNT(*) AS n FROM ${p.table} WHERE ${p.where} AND ${BLOCK_SQL(p.keyCol)}`);
-  return Math.max(0, Number(r.rows[0]?.n ?? 0) - (claimed.get(p.id) ?? 0));
+/** Pools offered in the picker (removed styles excluded). */
+function listedPools(): Pool[] {
+  return VANITY_POOLS.filter((p) => !isRemovedVanityStyle(p.id));
 }
 
-/** Categories with at least one available address (labels + counts only, never addresses). */
-export async function listCategories(): Promise<VanityCategory[]> {
+/**
+ * One UNION ALL statement counting every listed pool that lives in `which` DB.
+ * Table / column names come only from VANITY_POOLS, never from user input.
+ */
+export function vanityCountSql(which: "solnew" | "addresses"): string {
+  return listedPools()
+    .filter((p) => p.db === which)
+    .map(
+      (p) =>
+        `SELECT '${p.id.replace(/'/g, "''")}' AS pool, COUNT(*) AS n FROM ${p.table} WHERE ${p.where} AND ${BLOCK_SQL(p.keyCol)}`,
+    )
+    .join("\nUNION ALL\n");
+}
+
+const RECONCILE_MIN_INTERVAL_MS = 60_000;
+let lastReconcileAt = 0;
+
+/** Settle stale reservations (both pools). Safe to run in the background. */
+export async function reconcileAllVanity(): Promise<void> {
   await ensure();
   await reconcileVanity();
   await reconcileClaims().catch(() => {});
-  const claimed = await claimedByPool().catch(() => new Map<string, number>());
-  const out = await Promise.all(
-    VANITY_POOLS.filter((p) => !isRemovedVanityStyle(p.id)).map(async (p) => ({
-      id: p.id,
-      label: p.label,
-      kind: p.kind,
-      available: await poolCount(p, claimed).catch(() => 0),
-    })),
-  );
-  return out.filter((c) => c.available > 0);
+}
+
+/**
+ * Throttled background cleanup for the read path: runs at most once a minute per
+ * isolate and never blocks the response (uses ctx.waitUntil on Cloudflare).
+ */
+export function scheduleVanityReconcile(now = Date.now()): Promise<void> | null {
+  if (now - lastReconcileAt < RECONCILE_MIN_INTERVAL_MS) return null;
+  lastReconcileAt = now;
+  return reconcileAllVanity().catch(() => {});
+}
+
+/**
+ * Categories with at least one available address (labels + counts only, never addresses).
+ * Read-only: stale-reservation cleanup runs in the background, and each database is
+ * counted with a single UNION ALL query instead of one COUNT per pool.
+ */
+export async function listCategories(): Promise<VanityCategory[]> {
+  await ensure();
+  const claimedP = ensureClaims()
+    .then(() => claimedByPool())
+    .catch(() => new Map<string, number>());
+  const solnewPools = listedPools().filter((p) => p.db === "solnew");
+  const addrPools = listedPools().filter((p) => p.db === "addresses");
+  const solnewP: Promise<Map<string, number>> = solnewPools.length
+    ? db
+        .execute(vanityCountSql("solnew"))
+        .then((r) => new Map(r.rows.map((x) => [String(x.pool), Number(x.n ?? 0)])))
+        .catch(() => new Map<string, number>())
+    : Promise.resolve(new Map<string, number>());
+  const c = addressesDb();
+  const addrP: Promise<Map<string, number>> =
+    c && addrPools.length
+      ? c
+          .execute(vanityCountSql("addresses"))
+          .then((r) => new Map(r.rows.map((x) => [String(x.pool), Number(x.n ?? 0)])))
+          .catch(() => new Map<string, number>())
+      : Promise.resolve(new Map<string, number>());
+  const [claimed, solnewCounts, addrCounts] = await Promise.all([claimedP, solnewP, addrP]);
+  const out: VanityCategory[] = [];
+  for (const p of listedPools()) {
+    const raw = (p.db === "solnew" ? solnewCounts : addrCounts).get(p.id) ?? 0;
+    // Addresses-DB keys stay in their table when claimed; claims are tracked in create_vanity_claims.
+    const available = p.db === "solnew" ? raw : Math.max(0, raw - (claimed.get(p.id) ?? 0));
+    if (available > 0) out.push({ id: p.id, label: p.label, kind: p.kind, available });
+  }
+  return out;
 }
 
 /**

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { db } from "@/lib/db";
 import {
   PRESENCE_ACTIVE_MS,
+  PRESENCE_ARRIVAL_MIN_DWELL_MS,
   PRESENCE_ARRIVAL_MS,
   PRESENCE_MAX_ARRIVALS,
   PRESENCE_TOP_LOCATIONS,
@@ -14,7 +15,8 @@ export const LIVE_PRESENCE_TABLE_SQL = `CREATE TABLE IF NOT EXISTS live_presence
   country TEXT NOT NULL DEFAULT '',
   city TEXT NOT NULL DEFAULT '',
   first_seen_ms INTEGER NOT NULL,
-  last_seen_ms INTEGER NOT NULL
+  last_seen_ms INTEGER NOT NULL,
+  bot INTEGER NOT NULL DEFAULT 0
 )`;
 
 export const LIVE_PRESENCE_INDEX_SQL =
@@ -26,6 +28,12 @@ export function ensureLivePresenceTable(): Promise<void> {
   tableReady ??= (async () => {
     await db.execute(LIVE_PRESENCE_TABLE_SQL);
     await db.execute(LIVE_PRESENCE_INDEX_SQL);
+    const cols = await db.execute("PRAGMA table_info(live_presence)");
+    if (!cols.rows.some((r) => r.name === "bot")) {
+      await db.execute("ALTER TABLE live_presence ADD COLUMN bot INTEGER NOT NULL DEFAULT 0").catch((e) => {
+        if (!/duplicate column/i.test(String(e))) throw e;
+      });
+    }
   })().catch((e) => {
     tableReady = null;
     throw e;
@@ -43,16 +51,18 @@ export async function touchPresence(
   country: string,
   city: string,
   now = Date.now(),
+  bot = false,
 ): Promise<void> {
   await ensureLivePresenceTable();
   await db.execute({
-    sql: `INSERT INTO live_presence (session_id, country, city, first_seen_ms, last_seen_ms)
-          VALUES (?, ?, ?, ?, ?)
+    sql: `INSERT INTO live_presence (session_id, country, city, first_seen_ms, last_seen_ms, bot)
+          VALUES (?, ?, ?, ?, ?, ?)
           ON CONFLICT(session_id) DO UPDATE SET
             last_seen_ms = excluded.last_seen_ms,
+            bot = MAX(live_presence.bot, excluded.bot),
             country = CASE WHEN live_presence.country = '' THEN excluded.country ELSE live_presence.country END,
             city = CASE WHEN live_presence.city = '' THEN excluded.city ELSE live_presence.city END`,
-    args: [sessionId, country, city, now, now],
+    args: [sessionId, country, city, now, now, bot ? 1 : 0],
   });
 }
 
@@ -84,9 +94,11 @@ export async function presenceSnapshot(now = Date.now()): Promise<PresenceSnapsh
     db.execute({
       sql: `SELECT session_id, country, city, first_seen_ms FROM live_presence
             WHERE last_seen_ms >= ? AND first_seen_ms >= ?
+              AND bot = 0
+              AND last_seen_ms - first_seen_ms >= ?
             ORDER BY first_seen_ms DESC
             LIMIT ?`,
-      args: [activeSince, now - PRESENCE_ARRIVAL_MS, PRESENCE_MAX_ARRIVALS],
+      args: [activeSince, now - PRESENCE_ARRIVAL_MS, PRESENCE_ARRIVAL_MIN_DWELL_MS, PRESENCE_MAX_ARRIVALS],
     }),
   ]);
   return {

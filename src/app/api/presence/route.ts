@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { enforceRateLimits, ipRule } from "@/lib/rate-limit";
-import { isValidSessionId, normalizeCity, normalizeCountry } from "@/lib/presence";
+import { isLikelyBotUserAgent, isValidSessionId, normalizeCity, normalizeCountry } from "@/lib/presence";
 import {
   presencePublicId,
   presenceSnapshot,
@@ -109,7 +109,7 @@ export async function POST(req: Request) {
     }
     const now = Date.now();
     const { country, city } = await geoForRequest(req);
-    await touchPresence(sessionId, country, city, now);
+    await touchPresence(sessionId, country, city, now, isLikelyBotUserAgent(req.headers.get("user-agent")));
     await prunePresence(now).catch(() => {});
     const snap = await presenceSnapshot(now);
     // Persistent anonymous visitor id from localStorage; falls back to a daily IP+UA hash.
