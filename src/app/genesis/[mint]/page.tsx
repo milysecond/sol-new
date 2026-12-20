@@ -21,6 +21,8 @@ import {
   fairWithdrawEligibility,
 } from "@/lib/fair-claim-eligibility";
 import { FairActionCostLine, useHasBaseTokenAccount } from "@/components/fair-action-cost";
+import { FairTradeCard, FairTradeHeaderLink } from "@/components/fair-trade-link";
+import { fairPoolTradable } from "@/lib/fair-trade-link";
 
 interface GenesisState {
   ok: boolean;
@@ -403,14 +405,17 @@ export default function GenesisDetailPage() {
           >
             <ArrowLeft size={16} /> {state.isFairLaunch ? "Fair" : "Launch styles"}
           </Link>
-          <button
-            type="button"
-            onClick={copyLink}
-            className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-full border border-black/10 dark:border-white/10 hover:border-green-400/50 transition cursor-pointer"
-          >
-            {copied ? <Check size={13} className="text-green-500" /> : <Copy size={13} />}
-            {copied ? "Copied link" : "Share"}
-          </button>
+          <div className="flex items-center gap-2">
+            <FairTradeHeaderLink mint={mint} quoteSymbol={quoteSym} network={network} graduated={fairPoolTradable(state)} />
+            <button
+              type="button"
+              onClick={copyLink}
+              className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-full border border-black/10 dark:border-white/10 hover:border-green-400/50 transition cursor-pointer"
+            >
+              {copied ? <Check size={13} className="text-green-500" /> : <Copy size={13} />}
+              {copied ? "Copied link" : "Share"}
+            </button>
+          </div>
         </div>
 
         {/* Header */}
@@ -668,6 +673,9 @@ export default function GenesisDetailPage() {
             )}
           </div>
         )}
+
+        {/* Trade (after graduation to Raydium) */}
+        <FairTradeCard mint={mint} quoteSymbol={quoteSym} network={network} graduated={fairPoolTradable(state)} />
 
         {/* Transitioning / Trigger settlement */}
         {(state.phase === "transitioning" || state.phase === "claiming") && (

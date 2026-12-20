@@ -17,6 +17,8 @@ import {
   fairWithdrawEligibility,
 } from "@/lib/fair-claim-eligibility";
 import { FairActionCostLine, useHasBaseTokenAccount } from "@/components/fair-action-cost";
+import { FairTradeCard, FairTradeHeaderLink } from "@/components/fair-trade-link";
+import { fairPoolTradable } from "@/lib/fair-trade-link";
 import {
   fairQuoteInfoForMint,
   formatQuoteAmount,
@@ -474,6 +476,7 @@ export default function FairPoolPage() {
             >
               {network}
             </button>
+            <FairTradeHeaderLink mint={mint} quoteSymbol={quoteSym} network={network} graduated={fairPoolTradable(state)} />
             <button
               type="button"
               onClick={copyLink}
@@ -758,6 +761,9 @@ export default function FairPoolPage() {
             )}
           </div>
         )}
+
+        {/* Trade (after graduation to Raydium) */}
+        <FairTradeCard mint={mint} quoteSymbol={quoteSym} network={network} graduated={fairPoolTradable(state)} />
 
         {/* Transitioning / Trigger settlement */}
         {(state.phase === "transitioning" || state.phase === "claiming") && (
