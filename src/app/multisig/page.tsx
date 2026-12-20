@@ -18,6 +18,16 @@ import * as multisig from "@sqds/multisig";
 import { PromoInput } from "@/components/promo-input";
 import { friendlyError } from "@/lib/friendly-errors";
 
+// Squads v4 multisig account size: 429 bytes base + 33 bytes per member.
+const MULTISIG_ACCOUNT_BASE_BYTES = 429;
+const MULTISIG_BYTES_PER_MEMBER = 33;
+// sol.new platform fee per multisig created (Squads v4 itself charges 0 SOL creation fee).
+const PLATFORM_FEE_LAMPORTS = Math.round(0.01 * LAMPORTS_PER_SOL);
+// Buffer on top of rent + platform fee for tx fees and headroom.
+const BALANCE_BUFFER_LAMPORTS = Math.round(0.0005 * LAMPORTS_PER_SOL);
+// Used when the live rent lookup fails (~0.0026 SOL, covers large member counts).
+const MULTISIG_RENT_FALLBACK_LAMPORTS = Math.round(0.0026 * LAMPORTS_PER_SOL);
+
 export default function MultisigPage() {
   const [name, setName] = useState("");
   const [threshold, setThreshold] = useState(2);
@@ -74,12 +84,33 @@ export default function MultisigPage() {
         }
       }
 
-      // Check balance (0.05 total + small tx fee buffer)
+      // Check balance against the real cost:
+      // Squads v4 multisig rent (live, account size 429 + 33 x members) + 0.01 SOL platform fee
+      // + 0.0005 SOL buffer (tx fees + headroom). Falls back to 0.013 SOL if the rent lookup fails.
       if (!promoCode) {
         const balance = await connection.getBalance(new PublicKey(address));
-        const MIN_BALANCE = 0.051 * 1e9;
-        if (balance < MIN_BALANCE) {
-          throw new Error(`You need at least 0.051 SOL. Your balance is ${(balance / 1e9).toFixed(4)} SOL.`);
+        let rentLamports = MULTISIG_RENT_FALLBACK_LAMPORTS;
+        let rentIsLive = false;
+        try {
+          const liveRent = await connection.getMinimumBalanceForRentExemption(
+            MULTISIG_ACCOUNT_BASE_BYTES + allMembers.length * MULTISIG_BYTES_PER_MEMBER
+          );
+          if (typeof liveRent === "number" && liveRent > 0) {
+            rentLamports = liveRent;
+            rentIsLive = true;
+          }
+        } catch {
+          // use fallback
+        }
+        const minBalance =
+          !rentIsLive
+            ? Math.round(0.013 * LAMPORTS_PER_SOL)
+            : rentLamports + PLATFORM_FEE_LAMPORTS + BALANCE_BUFFER_LAMPORTS;
+        if (balance < minBalance) {
+          const need = (minBalance / LAMPORTS_PER_SOL).toFixed(4);
+          throw new Error(
+            `You need at least ${need} SOL (multisig rent ~${(rentLamports / LAMPORTS_PER_SOL).toFixed(4)} + 0.01 platform fee + buffer). Your balance is ${(balance / LAMPORTS_PER_SOL).toFixed(4)} SOL.`
+          );
         }
       }
 
@@ -119,14 +150,11 @@ export default function MultisigPage() {
 
       const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
 
-      // Dynamic platform fee calculation
-      // Total price: 0.05 SOL
-      // Estimated rent: ~0.04 SOL (multisig account)
-      // Platform fee: ~0.01 SOL
-      const TOTAL_PRICE = 0.05 * LAMPORTS_PER_SOL;
-      const ESTIMATED_RENT = 0.04 * LAMPORTS_PER_SOL;
+      // Platform fee: 0.01 SOL (waived with a promo code).
+      // Squads v4 creation fee is 0 SOL; multisig account rent is ~0.0016-0.0023 SOL
+      // depending on member count, so the user's total is ~0.012 SOL.
       const FEE_VAULT = new PublicKey("Deqi6CBfo2FR2XVZXxSwmcjELy1JdbAXWDNFPzDAbtxW");
-      const platformFee = TOTAL_PRICE - ESTIMATED_RENT;
+      const platformFee = PLATFORM_FEE_LAMPORTS;
       
       // Add platform fee transfer instruction
       const feeIx = SystemProgram.transfer({
@@ -397,7 +425,7 @@ export default function MultisigPage() {
                   </button>
                 )}
                 <p className="text-center text-xs text-gray-400 dark:text-white/30">
-                  {promoCode ? <span className="text-green-400">Free with promo code</span> : "~0.05 SOL"}
+                  {promoCode ? <span className="text-green-400">Free with promo code</span> : "~0.012 SOL (rent ~0.002 + 0.01 platform fee)"}
                 </p>
               </div>
             )}

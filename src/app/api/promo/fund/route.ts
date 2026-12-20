@@ -19,7 +19,8 @@ const FUND_AMOUNTS: Record<string, number> = {
   token_launch: 0.045,
   nft_standard: 0.025,
   nft_compressed: 0.003,
-  multisig: 0.055,
+  // Squads v4 rent (~0.0016-0.003 SOL) + tx fees; platform fee is waived with a promo code
+  multisig: 0.005,
 };
 
 // Per-isolate rate limit (defense in depth; promo redeem is the real control)
