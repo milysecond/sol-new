@@ -32,7 +32,7 @@ export const SPONSOR_LIMITS = {
   /** Fee payer + gift/owner key (+ one spare). Each signature costs the payer 5000 lamports. */
   maxSignatures: 3,
   /** Each ATA create costs the fee payer ~0.00204 SOL of rent. */
-  maxAtaCreates: 6,
+  maxAtaCreates: 2,
   maxComputeUnitLimit: 400_000,
   /** micro-lamports per CU */
   maxComputeUnitPrice: 100_000,

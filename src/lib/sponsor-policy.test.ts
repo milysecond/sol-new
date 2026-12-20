@@ -459,3 +459,71 @@ test("stake: rejects non-stake programs", () => {
   const r = checkClientInstructions([...stakeIxs(trader), jupSwap()], feePayer.publicKey, STAKE_ALLOWED_PROGRAMS, 4);
   assert.equal(r.ok, false);
 });
+
+// ── SNPM-84: paired ATA creates + tighter caps ─────────────────────────────
+
+test("SNPM-84: caps are maxAtaCreates = 2 and globalAtaCreatesDay = 25", async () => {
+  assert.equal(SPONSOR_LIMITS.maxAtaCreates, 2);
+  const { SPONSOR_RATE_RULES } = await import("./fee-payer");
+  assert.equal(SPONSOR_RATE_RULES.globalAtaCreatesDay, 25);
+});
+
+test("SNPM-84: rejects a standalone sponsored ATA create", () => {
+  reject(
+    [ataCreate(feePayer.publicKey, attacker), SystemProgram.transfer({ fromPubkey: gift.publicKey, toPubkey: attacker, lamports: 1 })],
+    /must receive a token transfer/,
+  );
+});
+
+test("SNPM-84: rejects a sponsored ATA create paired with a 0-amount transfer", () => {
+  reject(
+    [
+      ataCreate(feePayer.publicKey, user),
+      transferChecked(ata(gift.publicKey, mint), ata(user, mint), gift.publicKey, TOKEN_PROGRAM, mint, BigInt(0)),
+      closeAccount(ata(gift.publicKey, mint), user, gift.publicKey),
+    ],
+    /must receive a token transfer/,
+  );
+});
+
+test("SNPM-84: rejects a sponsored ATA create paired with a transfer to an unrelated destination", () => {
+  const other = Keypair.generate().publicKey;
+  reject(
+    [
+      ataCreate(feePayer.publicKey, user),
+      transferChecked(ata(gift.publicKey, mint), ata(other, mint), gift.publicKey),
+    ],
+    /must receive a token transfer/,
+  );
+});
+
+test("SNPM-84: rejects more than 2 sponsored ATA creates", () => {
+  const ixs: TransactionInstruction[] = [];
+  for (let i = 0; i < 3; i++) {
+    const m = Keypair.generate().publicKey;
+    ixs.push(
+      ataCreate(feePayer.publicKey, user, m),
+      transferChecked(ata(gift.publicKey, m), ata(user, m), gift.publicKey, TOKEN_PROGRAM, m),
+      closeAccount(ata(gift.publicKey, m), user, gift.publicKey),
+    );
+  }
+  reject(ixs, /Too many sponsored token accounts/);
+});
+
+test("SNPM-84: allows a valid gift sweep (sponsored ATA create + non-zero TransferChecked + source close)", () => {
+  allow([
+    ataCreate(feePayer.publicKey, user),
+    transferChecked(ata(gift.publicKey, mint), ata(user, mint), gift.publicKey),
+    closeAccount(ata(gift.publicKey, mint), user, gift.publicKey),
+    SystemProgram.transfer({ fromPubkey: gift.publicKey, toPubkey: user, lamports: 2_000_000 }),
+  ]);
+  const m2 = Keypair.generate().publicKey;
+  allow([
+    ataCreate(feePayer.publicKey, user),
+    transferChecked(ata(gift.publicKey, mint), ata(user, mint), gift.publicKey),
+    closeAccount(ata(gift.publicKey, mint), user, gift.publicKey),
+    ataCreate(feePayer.publicKey, user, m2, TOKEN_2022_PROGRAM),
+    transferChecked(ata(gift.publicKey, m2, TOKEN_2022_PROGRAM), ata(user, m2, TOKEN_2022_PROGRAM), gift.publicKey, TOKEN_2022_PROGRAM, m2),
+    closeAccount(ata(gift.publicKey, m2, TOKEN_2022_PROGRAM), user, gift.publicKey, TOKEN_2022_PROGRAM),
+  ]);
+});
