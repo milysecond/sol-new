@@ -7,7 +7,15 @@ import { Navbar } from "@/components/navbar";
 import { Spinner } from "@/components/spinner";
 import { PageTransition } from "@/components/page-transition";
 import { useNetwork } from "@/lib/network";
-import { formatSolUsd, useSolPrice } from "@/lib/sol-price";
+import { useSolPrice } from "@/lib/sol-price";
+import {
+  fairClearingPrice,
+  formatPriceExact,
+  formatPriceHuman,
+  formatUsdPrice,
+  formatUsdTotal,
+  quoteToUsd,
+} from "@/lib/fair-price";
 import { fairTradeLink } from "@/lib/fair-trade-link";
 
 type Status = "upcoming" | "live" | "ended" | "graduated" | "unknown";
@@ -28,6 +36,9 @@ interface Launch {
   depositCount: number | null;
   quoteSymbol?: "SOL" | "USDC";
   quoteRaised?: number | null;
+  quoteDecimals?: number;
+  raisedLamports?: string | null;
+  poolAllocationRaw?: string | null;
 }
 
 const STATUS_BADGE: Record<Status, { label: string; color: string }> = {
@@ -154,7 +165,7 @@ export default function FairLaunchesPage() {
             <header className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
               <div className="space-y-1.5">
                 <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-green-600 dark:text-green-400 bg-green-500/10 border border-green-500/20 rounded-full px-2.5 py-0.5">
-                  <ShieldCheck size={13} /> 69-minute fair launches · Same price for everyone
+                  <ShieldCheck size={13} /> Fair launches · Same price for everyone
                 </div>
                 <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Fair Launches</h1>
                 <p className="text-sm text-gray-500 dark:text-white/50">
@@ -283,8 +294,11 @@ export default function FairLaunchesPage() {
                               {(l.quoteRaised ?? l.solRaised) == null
                                 ? "—"
                                 : l.quoteSymbol === "USDC"
-                                  ? "≈ $" + (l.quoteRaised ?? l.solRaised ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-                                  : formatSolUsd(l.solRaised, price)}
+                                  ? (l.quoteRaised ?? l.solRaised ?? 0) === 0
+                                    ? "$0.00"
+                                    : "≈ " + formatUsdTotal(l.quoteRaised ?? l.solRaised ?? 0)
+                                  : formatUsdTotal(quoteToUsd(l.solRaised ?? 0, "SOL", price))}
+
                             </p>
                           </div>
                           <div className="rounded-xl border border-black/5 dark:border-white/5 px-2.5 py-2">
@@ -293,6 +307,32 @@ export default function FairLaunchesPage() {
                             </p>
                             <p className="text-sm font-bold font-mono mt-0.5">{l.depositCount ?? "—"}</p>
                           </div>
+                          {(() => {
+                            const qs = l.quoteSymbol === "USDC" ? "USDC" : "SOL";
+                            const c = fairClearingPrice({
+                              raisedRaw: l.raisedLamports ?? null,
+                              poolAllocationRaw: l.poolAllocationRaw ?? "840000000000000000",
+                              quoteDecimals: l.quoteDecimals ?? (qs === "USDC" ? 6 : 9),
+                            });
+                            const usd = quoteToUsd(c.price, qs, price);
+                            return (
+                              <div className="col-span-3 rounded-xl border border-black/5 dark:border-white/5 px-2.5 py-2 flex items-center justify-between gap-2">
+                                <p className="text-[10px] text-gray-500 dark:text-white/40">Clearing price / token</p>
+                                {c.hasPrice ? (
+                                  <p
+                                    className="text-xs font-bold font-mono text-right break-all"
+                                    data-testid="fair-launch-clearing-price"
+                                    title={formatPriceExact(c.price) + " " + qs + " per token"}
+                                  >
+                                    {formatPriceHuman(c.price)} {qs}
+                                    <span className="font-normal text-gray-400 dark:text-white/40">{" ≈ " + formatUsdPrice(usd)}</span>
+                                  </p>
+                                ) : (
+                                  <p className="text-xs font-mono text-gray-400 dark:text-white/40">No deposits yet</p>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </div>
                       </Link>
                       {status === "graduated" && (() => {

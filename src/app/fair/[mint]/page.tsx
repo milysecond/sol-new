@@ -12,6 +12,16 @@ import { useNetwork } from "@/lib/network";
 import { friendlyError } from "@/lib/friendly-errors";
 import { formatSolUsd, useSolPrice } from "@/lib/sol-price";
 import {
+  fairClearingPrice,
+  formatPriceExact,
+  formatPriceHuman,
+  formatQuoteTotal,
+  formatUsdPrice,
+  formatUsdTotal,
+  quoteToUsd,
+} from "@/lib/fair-price";
+import { formatClaimWindowLabel } from "@/lib/fair-launch";
+import {
   fairBuyerClaimEligibility,
   fairCreatorClaimEligibility,
   fairWithdrawEligibility,
@@ -408,9 +418,23 @@ export default function FairPoolPage() {
   const badge = PHASE_BADGE[state.phase] || PHASE_BADGE.unknown;
   const totalSol = state.quoteTokenDepositTotal ? Number(state.quoteTokenDepositTotal) / quoteDivisor : 0;
   const poolTokens = state.tokenAllocation ? Number(state.tokenAllocation) / 1e9 : 0;
-  const totalSupplyTokens = state.totalSupply ? Number(state.totalSupply) / 1e9 : 1_000_000_000;
-  const uniformPriceSol = poolTokens > 0 && totalSol > 0 ? totalSol / poolTokens : 0;
-  const impliedFdvSol = uniformPriceSol * totalSupplyTokens;
+  // Exact raw-unit math (quote decimals 9 for SOL / 6 for USDC, token 9 dp).
+  const clearing = fairClearingPrice({
+    raisedRaw: state.quoteTokenDepositTotal,
+    poolAllocationRaw: state.tokenAllocation,
+    quoteDecimals,
+    totalSupplyRaw: state.totalSupply,
+  });
+  const clearingPriceUsd = quoteToUsd(clearing.price, quoteSym, solUsdPrice);
+  const impliedFdvUsd = quoteToUsd(clearing.fdv, quoteSym, solUsdPrice);
+  const claimWindowSecs =
+    state.claimStartTs && state.claimEndTs && state.claimEndTs > state.claimStartTs
+      ? state.claimEndTs - state.claimStartTs
+      : null;
+  const depositWindowMins =
+    state.depositStartTs && state.depositEndTs && state.depositEndTs > state.depositStartTs
+      ? Math.round((state.depositEndTs - state.depositStartTs) / 60)
+      : null;
   const userSol = state.userDepositLamports ? Number(state.userDepositLamports) / quoteDivisor : 0;
   const userEstTokens = totalSol > 0 && userSol > 0 ? (userSol / totalSol) * poolTokens : 0;
   const minSol = state.minimumDepositLamports ? Number(state.minimumDepositLamports) / quoteDivisor : null;
@@ -560,18 +584,41 @@ export default function FairPoolPage() {
             <p className="text-xl font-bold font-mono mt-1">
               {countdownTarget ? fmtCountdown(countdown) : "Closed"}
             </p>
-            <p className="text-[11px] text-gray-400 dark:text-white/40 mt-0.5">Same price for everyone</p>
+            <p className="text-[11px] text-gray-400 dark:text-white/40 mt-0.5" data-testid="fair-window-summary">
+              {depositWindowMins ? depositWindowMins + " min deposits" : "Same price for everyone"}
+              {claimWindowSecs ? " · " + formatClaimWindowLabel(claimWindowSecs) + " to claim" : ""}
+            </p>
           </div>
 
           <div className="bg-black/[0.03] dark:bg-white/[0.04] border border-black/10 dark:border-white/10 rounded-2xl p-4">
-            <p className="text-xs text-gray-500 dark:text-white/40">Implied clearing price</p>
-            <p className="text-sm font-bold font-mono mt-1">
-              {uniformPriceSol > 0 ? uniformPriceSol.toExponential(3) + " " + quoteSym : "Pending deposits"}
-            </p>
-            {impliedFdvSol > 0 && (
-              <p className="text-[11px] text-gray-400 dark:text-white/40 mt-0.5">
-                Implied FDV: {fmtQ(impliedFdvSol)} {quoteSym}
-              </p>
+            <p className="text-xs text-gray-500 dark:text-white/40">Clearing price per token</p>
+            {clearing.hasPrice ? (
+              <>
+                <p
+                  className="text-sm font-bold font-mono mt-1 break-all"
+                  data-testid="fair-clearing-price"
+                  title={formatPriceExact(clearing.price) + " " + quoteSym + " per token"}
+                >
+                  {formatPriceHuman(clearing.price)} {quoteSym}
+                </p>
+                <p
+                  className="text-[11px] font-mono text-gray-400 dark:text-white/40 mt-0.5"
+                  data-testid="fair-clearing-price-usd"
+                  title={
+                    clearingPriceUsd != null
+                      ? "$" + formatPriceExact(clearingPriceUsd) + " per token"
+                      : "USD price unavailable"
+                  }
+                >
+                  ≈ {formatUsdPrice(clearingPriceUsd)}
+                </p>
+                <p className="text-[11px] text-gray-400 dark:text-white/40 mt-0.5" data-testid="fair-implied-fdv">
+                  Implied FDV: {formatQuoteTotal(clearing.fdv, quoteSym)} {quoteSym}
+                  {impliedFdvUsd != null ? " (" + formatUsdTotal(impliedFdvUsd) + ")" : ""}
+                </p>
+              </>
+            ) : (
+              <p className="text-sm font-bold font-mono mt-1">No deposits yet</p>
             )}
           </div>
 

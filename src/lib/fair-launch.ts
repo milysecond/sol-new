@@ -41,8 +41,91 @@ export const FAIR_SOL_TO_LP_BPS = 9500; // 95% of raised SOL → Raydium CPMM LP
 export const FAIR_SOL_FEE_BPS = 500; // 5% of raised SOL → Fee bucket
 export const FAIR_WINDOW_MINUTES = 69;
 export const FAIR_WINDOW_SECS = FAIR_WINDOW_MINUTES * 60; // 4,140 seconds
+/** Deposit window is creator-selectable from 10 to 69 minutes (default 69). */
+export const FAIR_DEPOSIT_WINDOW_MIN_MINUTES = 10;
+export const FAIR_DEPOSIT_WINDOW_MAX_MINUTES = 69;
+export const FAIR_DEPOSIT_WINDOW_DEFAULT_MINUTES = 69;
 export const FAIR_CLAIM_DELAY_SECS = 60;
-export const FAIR_CLAIM_WINDOW_SECS = 7 * 86_400; // 7 days
+export const FAIR_CLAIM_WINDOW_SECS = 7 * 86_400; // 7 days (default)
+/** Claim window is creator-selectable from 1 hour to 7 days (default 7 days). */
+export const FAIR_CLAIM_WINDOW_MIN_SECS = 3_600;
+export const FAIR_CLAIM_WINDOW_MAX_SECS = 7 * 86_400;
+export const FAIR_CLAIM_WINDOW_DEFAULT_SECS = FAIR_CLAIM_WINDOW_SECS;
+
+export type FairWindowParse = { ok: true; secs: number } | { ok: false; error: string };
+
+function finiteNum(v: unknown): number | null {
+  if (v === undefined || v === null || v === "") return null;
+  if (typeof v !== "number" && typeof v !== "string") return NaN;
+  const n = typeof v === "number" ? v : Number(v.trim());
+  return Number.isFinite(n) ? n : NaN;
+}
+
+/**
+ * Parse the deposit window from API input. Accepts `depositWindowMins` and/or
+ * `depositWindowSecs`; omitted -> default 69 minutes. Must be a whole number of
+ * minutes between 10 and 69 (600s..4140s).
+ */
+export function parseFairDepositWindow(input: {
+  depositWindowMins?: unknown;
+  depositWindowSecs?: unknown;
+}): FairWindowParse {
+  const mins = finiteNum(input.depositWindowMins);
+  const secs = finiteNum(input.depositWindowSecs);
+  const err = `Deposit window must be a whole number of minutes between ${FAIR_DEPOSIT_WINDOW_MIN_MINUTES} and ${FAIR_DEPOSIT_WINDOW_MAX_MINUTES}.`;
+  if (Number.isNaN(mins) || Number.isNaN(secs)) return { ok: false, error: err };
+  if (mins === null && secs === null) return { ok: true, secs: FAIR_DEPOSIT_WINDOW_DEFAULT_MINUTES * 60 };
+  let total: number;
+  if (mins !== null) {
+    if (!Number.isInteger(mins)) return { ok: false, error: err };
+    total = mins * 60;
+    if (secs !== null && secs !== total) return { ok: false, error: err };
+  } else {
+    total = secs as number;
+  }
+  if (!Number.isInteger(total) || total % 60 !== 0) return { ok: false, error: err };
+  if (total < FAIR_DEPOSIT_WINDOW_MIN_MINUTES * 60 || total > FAIR_DEPOSIT_WINDOW_MAX_MINUTES * 60) {
+    return { ok: false, error: err };
+  }
+  return { ok: true, secs: total };
+}
+
+/**
+ * Parse the claim window from API input. Accepts `claimWindowSecs` and/or
+ * `claimWindowHours`; omitted -> default 7 days. Must be between 1 hour (3600s)
+ * and 7 days (604800s).
+ */
+export function parseFairClaimWindow(input: {
+  claimWindowSecs?: unknown;
+  claimWindowHours?: unknown;
+}): FairWindowParse {
+  const secs = finiteNum(input.claimWindowSecs);
+  const hours = finiteNum(input.claimWindowHours);
+  const err = "Claim window must be between 1 hour and 7 days.";
+  if (Number.isNaN(secs) || Number.isNaN(hours)) return { ok: false, error: err };
+  if (secs === null && hours === null) return { ok: true, secs: FAIR_CLAIM_WINDOW_DEFAULT_SECS };
+  let total: number;
+  if (secs !== null) {
+    total = secs;
+    if (hours !== null && Math.round(hours * 3600) !== total) return { ok: false, error: err };
+  } else {
+    total = Math.round((hours as number) * 3600);
+  }
+  if (!Number.isInteger(total) || total < FAIR_CLAIM_WINDOW_MIN_SECS || total > FAIR_CLAIM_WINDOW_MAX_SECS) {
+    return { ok: false, error: err };
+  }
+  return { ok: true, secs: total };
+}
+
+/** Human label for a claim window in seconds: "1 hour", "12 hours", "3 days", "1 day 6 hours". */
+export function formatClaimWindowLabel(secs: number): string {
+  const hours = Math.round(secs / 3600);
+  if (hours < 24) return hours + (hours === 1 ? " hour" : " hours");
+  const d = Math.floor(hours / 24);
+  const h = hours % 24;
+  const dl = d + (d === 1 ? " day" : " days");
+  return h ? dl + " " + h + (h === 1 ? " hour" : " hours") : dl;
+}
 export const FAIR_CREATOR_CLAIM_WINDOW_SECS = 365 * 86_400; // 365 days
 
 /** Total priority fee per v1 transaction in lamports (NOT microLamports/CU). */
@@ -169,6 +252,10 @@ export interface FairLaunchParams {
   quoteMint?: string | null;
   /** Network used to pick the USDC mint (defaults to mainnet). */
   network?: "mainnet" | "devnet";
+  /** Deposit window in seconds, 600..4140 (defaults to 69 minutes). */
+  depositWindowSecs?: number | null;
+  /** Claim window in seconds, 3600..604800 (defaults to 7 days). */
+  claimWindowSecs?: number | null;
 }
 
 export interface BuildFairV1Opts {
@@ -202,6 +289,19 @@ export interface FairLaunchBuildResult {
   buildSetupV1Tx: (opts: BuildFairV1Opts) => BuiltV1Transaction;
   /** Compile & sign the best-effort creator 1% claim Solana v1 transaction. */
   buildClaimCreatorV1Tx: (opts: BuildFairV1Opts) => BuiltV1Transaction;
+}
+
+/** Defence in depth: the builder itself refuses windows outside the allowed range. */
+function resolveWindowSecs(
+  value: number | null | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+  message: string,
+): number {
+  if (value === null || value === undefined) return fallback;
+  if (!Number.isInteger(value) || value < min || value > max) throw new Error(message);
+  return value;
 }
 
 export function timeCondition(unixSecs: bigint) {
@@ -269,9 +369,23 @@ export async function buildFairLaunchTransactions(
 
   const nowSecs = params.startTimeSecs ?? Math.floor(Date.now() / 1000);
   const depositStartTs = nowSecs;
-  const depositEndTs = depositStartTs + FAIR_WINDOW_SECS;
+  const depositWindowSecs = resolveWindowSecs(
+    params.depositWindowSecs,
+    FAIR_DEPOSIT_WINDOW_DEFAULT_MINUTES * 60,
+    FAIR_DEPOSIT_WINDOW_MIN_MINUTES * 60,
+    FAIR_DEPOSIT_WINDOW_MAX_MINUTES * 60,
+    "Deposit window must be between 10 and 69 minutes.",
+  );
+  const claimWindowSecs = resolveWindowSecs(
+    params.claimWindowSecs,
+    FAIR_CLAIM_WINDOW_DEFAULT_SECS,
+    FAIR_CLAIM_WINDOW_MIN_SECS,
+    FAIR_CLAIM_WINDOW_MAX_SECS,
+    "Claim window must be between 1 hour and 7 days.",
+  );
+  const depositEndTs = depositStartTs + depositWindowSecs;
   const claimStartTs = depositEndTs + FAIR_CLAIM_DELAY_SECS;
-  const claimEndTs = claimStartTs + FAIR_CLAIM_WINDOW_SECS;
+  const claimEndTs = claimStartTs + claimWindowSecs;
   const creatorClaimEndTs = depositStartTs + FAIR_CREATOR_CLAIM_WINDOW_SECS;
 
   const wsolWeb3 = new Web3PublicKey(quoteMintStr);

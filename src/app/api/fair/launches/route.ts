@@ -19,6 +19,10 @@ export type FairLaunchListItem = FairLaunchRecord & {
   /** Amount raised in the pool's quote currency (SOL or USDC). */
   quoteRaised: number | null;
   quoteDecimals: number;
+  /** Launch pool token allocation, raw base units (9 dp). */
+  poolAllocationRaw?: string | null;
+  claimStartTs?: number | null;
+  claimEndTs?: number | null;
 };
 
 /**
@@ -165,6 +169,9 @@ async function enrich(
       solRaised: Number(raised) / 10 ** quote.decimals,
       quoteRaised: Number(raised) / 10 ** quote.decimals,
       depositCount: Number(pool.depositCount),
+      poolAllocationRaw: pool.bucket.baseTokenAllocation.toString(),
+      claimStartTs: timeOf(pool.claimStartCondition) || null,
+      claimEndTs: timeOf(pool.claimEndCondition) || null,
       graduated,
       status,
     };
