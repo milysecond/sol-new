@@ -11,6 +11,7 @@ import { AnimatedIcon } from "@/components/animated-icon";
 import { Spinner } from "@/components/spinner";
 import { ImageDropZone } from "@/components/image-drop";
 import { LaunchTypeChoice } from "@/components/launch-type-choice";
+import { VanityStylePicker, useVanityCategories } from "@/components/vanity-style-picker";
 import { useWallet } from "@/lib/wallet-context";
 import { useNetwork } from "@/lib/network";
 import { getPasskeyKeypair } from "@/lib/passkey-wallet";
@@ -76,6 +77,7 @@ export default function CurveLaunchPage() {
   const [name, setName] = useState("");
   const [symbol, setSymbol] = useState("");
   const [description, setDescription] = useState("");
+  const vanity = useVanityCategories();
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [website, setWebsite] = useState("");
@@ -161,6 +163,7 @@ export default function CurveLaunchPage() {
           website,
           twitter,
           telegram,
+          vanityCategory: vanity.category || undefined,
         }),
       });
       const built = (await res.json().catch(() => ({}))) as {
@@ -224,6 +227,7 @@ export default function CurveLaunchPage() {
           metadataUri: built.metadataUri,
           mintAddress: built.mint,
           network: "mainnet",
+          launchType: "curve",
         }),
       }).catch(() => {});
 
@@ -406,6 +410,15 @@ export default function CurveLaunchPage() {
               onChange={(e) => setDescription(e.target.value)}
               disabled={busy}
               aria-label="Description"
+            />
+
+            <VanityStylePicker
+              categories={vanity.categories}
+              loading={vanity.loading}
+              value={vanity.category}
+              onChange={vanity.setCategory}
+              disabled={busy}
+              testIdPrefix="curve-vanity"
             />
 
             <SocialLinksInput

@@ -1,5 +1,15 @@
 "use client";
 import { SocialLinksInput } from "@/components/social-links-input";
+import { VanityStylePicker, useVanityCategories } from "@/components/vanity-style-picker";
+import {
+  reserveVanityMint,
+  signLegacyWithVanityMint,
+  finishVanityReservation,
+  releaseVanityReservation,
+  createRemoteVanityMintSigner,
+  type VanityReservation,
+} from "@/lib/create-token/vanity-client";
+import type { Signer as UmiSigner } from "@metaplex-foundation/umi";
 import { AddressInput } from "@/components/address-input";
 import { cleanSolanaAddress } from "@/lib/solana-address";
 import { Coins, Rocket, Info, X, ArrowLeft, Users, Vote, Dog, Sparkles, TrendingUp, ShieldCheck } from "lucide-react";
@@ -588,6 +598,7 @@ function PumpForm({ style, onBack }: { style: "pump" | "bags"; onBack: () => voi
   const [name, setName] = useState("");
   const [ticker, setTicker] = useState("");
   const [description, setDescription] = useState("");
+  const vanity = useVanityCategories();
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [twitter, setTwitter] = useState("");
@@ -626,7 +637,7 @@ function PumpForm({ style, onBack }: { style: "pump" | "bags"; onBack: () => voi
       const res = await fetch("/api/launch/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, symbol: ticker, metadataUri: metadata.uri, creatorWallet: publicKey }),
+        body: JSON.stringify({ name, symbol: ticker, metadataUri: metadata.uri, creatorWallet: publicKey, vanityCategory: vanity.category || undefined }),
       });
       const data = await res.json() as { ok?: boolean; tx?: string; mint?: string; blockhash?: string; lastValidBlockHeight?: number; error?: string };
       if (!data.ok || !data.tx || !data.mint) throw new Error(data.error ?? "Failed to build transaction");
@@ -646,7 +657,7 @@ function PumpForm({ style, onBack }: { style: "pump" | "bags"; onBack: () => voi
       await fetch("/api/token", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ wallet: publicKey, name, symbol: ticker, description, imageUrl, metadataUri: metadata.uri, mintAddress: data.mint, network: "mainnet" }),
+        body: JSON.stringify({ wallet: publicKey, name, symbol: ticker, description, imageUrl, metadataUri: metadata.uri, mintAddress: data.mint, network: "mainnet", launchType: style }),
       }).catch(() => {});
 
       // For Bags: also set up creator profile
@@ -693,6 +704,15 @@ function PumpForm({ style, onBack }: { style: "pump" | "bags"; onBack: () => voi
           <input type="text" placeholder="Token name" value={name} onChange={(e) => setName(e.target.value)} disabled={busy} className="w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-4 py-3.5 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:border-purple-400/50 focus:ring-1 focus:ring-purple-400/25 transition disabled:opacity-50" />
           <input type="text" placeholder="Ticker (e.g. PEPE)" value={ticker} onChange={(e) => setTicker(e.target.value.toUpperCase())} maxLength={8} disabled={busy} className="w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-4 py-3.5 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:border-purple-400/50 focus:ring-1 focus:ring-purple-400/25 transition font-mono disabled:opacity-50" />
           <textarea placeholder="Description (optional)" value={description} onChange={(e) => setDescription(e.target.value)} rows={2} disabled={busy} className="w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-4 py-3.5 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:border-purple-400/50 focus:ring-1 focus:ring-purple-400/25 transition resize-none disabled:opacity-50" />
+
+          <VanityStylePicker
+            categories={vanity.categories}
+            loading={vanity.loading}
+            value={vanity.category}
+            onChange={vanity.setCategory}
+            disabled={busy}
+            testIdPrefix="pump-vanity"
+          />
 
           <ImageDropZone onImage={acceptImage} enabled={!busy}>
           <label htmlFor="pump-image" className="flex items-center justify-center w-full bg-black/5 dark:bg-white/5 border border-dashed border-black/10 dark:border-white/10 rounded-xl px-4 py-4 cursor-pointer hover:border-black/20 dark:hover:border-white/20 transition overflow-hidden">
@@ -766,6 +786,7 @@ function MeteorForm({ onBack }: { onBack: () => void }) {
   const [ticker, setTicker] = useState("");
   const [supply] = useState("1000000000");
   const [description, setDescription] = useState("");
+  const vanity = useVanityCategories();
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [website, setWebsite] = useState("https://");
@@ -797,6 +818,7 @@ function MeteorForm({ onBack }: { onBack: () => void }) {
     if (!name || !ticker || !imageFile) return;
     setError(null);
     analytics.launchInitiated(ticker, "meteora-dbc");
+    let mintReservation: VanityReservation | null = null;
     try {
       setStatus("auth");
       const { address, keypair: userKeypair } = await getPasskeyKeypair();
@@ -847,12 +869,22 @@ function MeteorForm({ onBack }: { onBack: () => void }) {
 
       // Mint keypair is generated client-side. Vanity (NEW…) keys are only
       // assigned server-side during launch build routes — never over public HTTP.
-      const mintKeypair = Keypair.generate();
+      // Random mint unless a vanity style is picked: then the server reserves it
+      // and adds the mint signature (the secret never reaches the browser).
+      mintReservation = null;
+      let mintKeypair: Keypair | null = null;
+      if (vanity.category) {
+        mintReservation = await reserveVanityMint(vanity.category, network === "devnet" ? "devnet" : "mainnet");
+      } else {
+        mintKeypair = Keypair.generate();
+      }
+      const reservation = mintReservation;
+      const mintPubkey = reservation ? reservation.mint : mintKeypair!.publicKey;
       const userPubkey = new PublicKey(address);
 
-      const tx: Transaction = await client.pool.createPool({
+      let tx: Transaction = await client.pool.createPool({
         config: dbcPartnerConfig(network),
-        baseMint: mintKeypair.publicKey,
+        baseMint: mintPubkey,
         name,
         symbol: ticker,
         uri: metadata.uri,
@@ -873,20 +905,25 @@ function MeteorForm({ onBack }: { onBack: () => void }) {
         }));
       }
 
-      tx.partialSign(mintKeypair, userKeypair);
+      if (reservation) {
+        tx.partialSign(userKeypair);
+        tx = await signLegacyWithVanityMint(reservation, tx, true);
+      } else {
+        tx.partialSign(mintKeypair!, userKeypair);
+      }
 
       const txId = await connection.sendRawTransaction(tx.serialize(), { skipPreflight: false, maxRetries: 3 });
 
       setStatus("confirming");
       await connection.confirmTransaction({ signature: txId, blockhash, lastValidBlockHeight }, "confirmed");
 
-      const mintAddress = mintKeypair.publicKey.toBase58();
+      const mintAddress = mintPubkey.toBase58();
 
       try {
         await fetch("/api/token", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ wallet: address, name, symbol: ticker, supply, description, imageUrl, metadataUri: metadata.uri, mintAddress, network }),
+          body: JSON.stringify({ wallet: address, name, symbol: ticker, supply, description, imageUrl, metadataUri: metadata.uri, mintAddress, network, launchType: "meteora" }),
         });
       } catch {
         // best-effort
@@ -906,6 +943,8 @@ function MeteorForm({ onBack }: { onBack: () => void }) {
       analytics.launchCompleted(mintAddress, ticker, "meteora-dbc");
       router.push(`/token/${mintAddress}`);
     } catch (e: unknown) {
+      void releaseVanityReservation(mintReservation);
+      mintReservation = null;
       analytics.launchFailed(ticker, String(e).slice(0, 120));
       setError(friendlyError(e, "We couldn't launch your token. Please try again."));
       setStatus("error");
@@ -936,6 +975,15 @@ function MeteorForm({ onBack }: { onBack: () => void }) {
             <input type="text" placeholder="Token name" value={name} onChange={(e) => setName(e.target.value)} className="w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-4 py-3.5 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:border-orange-400/50 focus:ring-1 focus:ring-orange-400/25 transition" />
             <input type="text" placeholder="Ticker (e.g. SOL)" value={ticker} onChange={(e) => setTicker(e.target.value.toUpperCase())} maxLength={8} className="w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-4 py-3.5 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:border-orange-400/50 focus:ring-1 focus:ring-orange-400/25 transition font-mono" />
             <textarea placeholder="Description (optional)" value={description} onChange={(e) => setDescription(e.target.value)} rows={2} className="w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-4 py-3.5 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:border-orange-400/50 focus:ring-1 focus:ring-orange-400/25 transition resize-none" />
+
+            <VanityStylePicker
+              categories={vanity.categories}
+              loading={vanity.loading}
+              value={vanity.category}
+              onChange={vanity.setCategory}
+              disabled={busy}
+              testIdPrefix="meteora-vanity"
+            />
 
             <ImageDropZone onImage={acceptImage}>
             <label htmlFor="token-image-upload" className="flex items-center justify-center w-full bg-black/5 dark:bg-white/5 border border-dashed border-black/10 dark:border-white/10 rounded-xl px-4 py-4 cursor-pointer hover:border-black/20 dark:hover:border-white/20 transition overflow-hidden">
@@ -1040,6 +1088,7 @@ function GenesisForm({ onBack }: { onBack: () => void }) {
   const [name, setName] = useState("");
   const [ticker, setTicker] = useState("");
   const [description, setDescription] = useState("");
+  const vanity = useVanityCategories();
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [durationIdx, setDurationIdx] = useState(0);
@@ -1058,6 +1107,7 @@ function GenesisForm({ onBack }: { onBack: () => void }) {
   const handleLaunch = async () => {
     if (!name || !ticker || !imageFile) return;
     setError(null);
+    let genesisReservation: VanityReservation | null = null;
     try {
       setStatus("auth");
       const { getPasskeyKeypair } = await import("@/lib/passkey-wallet");
@@ -1081,9 +1131,15 @@ function GenesisForm({ onBack }: { onBack: () => void }) {
 
       const umi = await createUmiWithKeypair(rpc, userKeypair);
 
-      // Random mint signer client-side. Server launch routes may still attach
-      // vanity ground keys without exposing secrets to browsers.
-      const baseMint = generateSigner(umi);
+      // Random mint unless a vanity style is picked: then the server reserves it
+      // and adds the mint signature through a remote Umi signer (secret stays server-side).
+      let baseMint: UmiSigner;
+      if (vanity.category) {
+        genesisReservation = await reserveVanityMint(vanity.category, "mainnet");
+        baseMint = createRemoteVanityMintSigner(umi, genesisReservation);
+      } else {
+        baseMint = generateSigner(umi);
+      }
       const TOTAL_SUPPLY = BigInt(1_000_000_000) * BigInt(1_000_000_000); // 1B tokens, 9 decimals
       const WSOL = publicKey("So11111111111111111111111111111111111111112");
 
@@ -1161,13 +1217,17 @@ function GenesisForm({ onBack }: { onBack: () => void }) {
         await fetch("/api/token", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name, symbol: ticker, description, imageUrl: uploaded.url, metadataUri: metadata.uri, mintAddress, network: "mainnet" }),
+          body: JSON.stringify({ name, symbol: ticker, description, imageUrl: uploaded.url, metadataUri: metadata.uri, mintAddress, network: "mainnet", launchType: "genesis" }),
         });
       } catch { /* best-effort */ }
 
+      void finishVanityReservation(genesisReservation);
+      genesisReservation = null;
       setStatus("done");
       router.push(`/genesis/${mintAddress}`);
     } catch (e: unknown) {
+      void releaseVanityReservation(genesisReservation);
+      genesisReservation = null;
       setError(e instanceof Error ? e.message : String(e));
       setStatus("error");
     }
@@ -1192,6 +1252,15 @@ function GenesisForm({ onBack }: { onBack: () => void }) {
           <input type="text" placeholder="Token name" value={name} onChange={(e) => setName(e.target.value)} className="w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-4 py-3.5 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:border-orange-400/50 transition" />
           <input type="text" placeholder="Ticker (e.g. GEN)" value={ticker} onChange={(e) => setTicker(e.target.value.toUpperCase())} maxLength={8} className="w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-4 py-3.5 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:border-orange-400/50 transition font-mono" />
           <textarea placeholder="Description (optional)" value={description} onChange={(e) => setDescription(e.target.value)} rows={2} className="w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-4 py-3.5 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:border-orange-400/50 transition resize-none" />
+
+          <VanityStylePicker
+            categories={vanity.categories}
+            loading={vanity.loading}
+            value={vanity.category}
+            onChange={vanity.setCategory}
+            disabled={busy}
+            testIdPrefix="genesis-vanity"
+          />
 
           <ImageDropZone onImage={acceptImage}>
           <label htmlFor="genesis-image" className="flex items-center justify-center w-full bg-black/5 dark:bg-white/5 border border-dashed border-black/10 dark:border-white/10 rounded-xl px-4 py-4 cursor-pointer hover:border-black/20 dark:hover:border-white/20 transition overflow-hidden">

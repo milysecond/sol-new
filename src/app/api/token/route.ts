@@ -4,6 +4,7 @@ import { initDb, saveToken, getWalletTokens } from "@/lib/db";
 import { notifyTokenLaunch, notifyEvent } from "@/lib/notify";
 import { clientIpFrom, hitRateLimits } from "@/lib/rate-limit";
 import { validateTokenPost, type TokenPostInput } from "@/lib/token-input";
+import { launchTypeLabel, parseLaunchType } from "@/lib/launch-type";
 import { redactRpcError } from "@/lib/redact-error";
 
 // Per-IP limit shared across Worker isolates (Turso-backed). Keyed on
@@ -47,6 +48,7 @@ export async function POST(req: NextRequest) {
           imageUrl: data.imageUrl,
           mintAddress: data.mintAddress ?? "",
           network: data.network,
+          launchType: parseLaunchType(data.launchType),
         });
       } catch (err) {
         console.error('[api/token] Notification failed:', err);
@@ -60,13 +62,14 @@ export async function POST(req: NextRequest) {
       await notifyEvent({
         kind: 'token_launch',
         emoji: data.network === 'devnet' ? '🟡' : '🟢',
-        title: `Token launched (${data.network === 'devnet' ? 'test' : 'live'})`,
+        title: `Token launched · ${launchTypeLabel(parseLaunchType(data.launchType))} (${data.network === 'devnet' ? 'test' : 'live'})`,
         fields: {
           name: data.name,
           symbol: data.symbol,
           mint: data.mintAddress,
           wallet: data.wallet,
           network: data.network,
+          type: launchTypeLabel(parseLaunchType(data.launchType)),
           ip,
         },
       }, { req });

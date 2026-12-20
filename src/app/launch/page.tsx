@@ -1,5 +1,6 @@
 "use client";
 import { SocialLinksInput } from "@/components/social-links-input";
+import { VanityStylePicker, useVanityCategories } from "@/components/vanity-style-picker";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -83,6 +84,7 @@ function CreateModal({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState("");
   const [ticker, setTicker] = useState("");
   const [description, setDescription] = useState("");
+  const vanity = useVanityCategories();
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [twitter, setTwitter] = useState("");
@@ -120,7 +122,7 @@ function CreateModal({ onClose }: { onClose: () => void }) {
       const res = await fetch("/api/launch/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, symbol: ticker, metadataUri: metadata.uri, creatorWallet: publicKey }),
+        body: JSON.stringify({ name, symbol: ticker, metadataUri: metadata.uri, creatorWallet: publicKey, vanityCategory: vanity.category || undefined }),
       });
       const data = await res.json() as { ok?: boolean; tx?: string; mint?: string; blockhash?: string; lastValidBlockHeight?: number; error?: string };
       if (!data.ok || !data.tx || !data.mint) throw new Error(data.error ?? "Failed to build transaction");
@@ -152,7 +154,7 @@ function CreateModal({ onClose }: { onClose: () => void }) {
       await fetch("/api/token", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ wallet: publicKey, name, symbol: ticker, description, imageUrl, metadataUri: metadata.uri, mintAddress: data.mint, network: "mainnet" }),
+        body: JSON.stringify({ wallet: publicKey, name, symbol: ticker, description, imageUrl, metadataUri: metadata.uri, mintAddress: data.mint, network: "mainnet", launchType: "pump" }),
       }).catch(() => {});
 
       await refreshBalance();
@@ -207,6 +209,15 @@ function CreateModal({ onClose }: { onClose: () => void }) {
             rows={2}
             disabled={busy}
             className="w-full bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-4 py-3 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/30 focus:outline-none focus:border-purple-400/50 transition resize-none disabled:opacity-50"
+          />
+
+          <VanityStylePicker
+            categories={vanity.categories}
+            loading={vanity.loading}
+            value={vanity.category}
+            onChange={vanity.setCategory}
+            disabled={busy}
+            testIdPrefix="launch-vanity"
           />
 
           <ImageDropZone onImage={acceptImage} enabled={!busy}>

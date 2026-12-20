@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Volume2, VolumeX } from "lucide-react";
 import {
   ARRIVAL_VISIBLE_MS,
   PRESENCE_HEARTBEAT_MS,
@@ -9,6 +10,13 @@ import {
   type ArrivalNotice,
   type PresenceSnapshot,
 } from "@/lib/presence";
+import {
+  installPresenceAudioUnlock,
+  isPresenceSoundOn,
+  playArrivalChime,
+  setPresenceSoundOn,
+  unlockPresenceAudio,
+} from "@/lib/presence-sound";
 
 const STORAGE_KEY = "solnew:presence-session";
 
@@ -43,6 +51,21 @@ export function LivePresence() {
   const ownIds = useRef<Set<string>>(new Set());
   const firstBeat = useRef(true);
   const wrapRef = useRef<HTMLDivElement>(null);
+  // Arrival sound: default ON; persisted in localStorage.
+  const [soundOn, setSoundOn] = useState(true);
+
+  useEffect(() => {
+    setSoundOn(isPresenceSoundOn());
+    return installPresenceAudioUnlock();
+  }, []);
+
+  const toggleSound = () => {
+    unlockPresenceAudio();
+    const next = !soundOn;
+    setSoundOn(next);
+    setPresenceSoundOn(next);
+    if (next) playArrivalChime({ force: true, ignoreCooldown: true });
+  };
 
   const applySnapshot = useCallback((data: PresenceSnapshot) => {
     if (!data || typeof data.count !== "number") return;
@@ -141,6 +164,7 @@ export function LivePresence() {
     setQueue(rest);
     setCurrent(next ?? null);
     setFading(false);
+    if (next) playArrivalChime();
   }, [current, queue]);
 
   useEffect(() => {
@@ -214,7 +238,20 @@ export function LivePresence() {
           aria-label="Who is on sol.new now"
           className="absolute right-0 top-full mt-2 z-[95] w-[min(240px,calc(100vw-1rem))] rounded-xl border border-black/10 dark:border-white/10 bg-white dark:bg-black shadow-xl p-3 text-xs"
         >
-          <div className="font-semibold text-gray-900 dark:text-white mb-2">{label}</div>
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <div className="font-semibold text-gray-900 dark:text-white">{label}</div>
+            <button
+              type="button"
+              onClick={toggleSound}
+              aria-pressed={soundOn}
+              aria-label={soundOn ? "Mute arrival sound" : "Unmute arrival sound"}
+              title={soundOn ? "Arrival sound on" : "Arrival sound off"}
+              data-testid="presence-sound-toggle"
+              className="cursor-pointer inline-flex h-6 w-6 items-center justify-center rounded-md text-gray-500 dark:text-white/50 hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
+            >
+              {soundOn ? <Volume2 size={14} aria-hidden /> : <VolumeX size={14} aria-hidden />}
+            </button>
+          </div>
           {snap && snap.locations.length > 0 ? (
             <ul className="flex flex-col gap-1">
               {snap.locations.map((l) => (

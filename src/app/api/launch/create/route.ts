@@ -4,7 +4,12 @@ import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import { AnchorProvider } from "@coral-xyz/anchor";
 import { PumpFunSDK } from "pumpdotfun-sdk";
 import { notifyEvent } from "@/lib/notify";
-import { initDb, claimGroundKey } from "@/lib/db";
+import {
+  VanityUnavailableError,
+  markAnyVanityUsed,
+  releaseAnyVanity,
+  reserveCategoryVanity,
+} from "@/lib/create-token/vanity";
 
 import { mainnetRpcUrl } from "@/lib/rpc-server";
 import { redactRpcError } from "@/lib/redact-error";
@@ -15,7 +20,7 @@ function heliusRpc() {
 
 export async function POST(req: NextRequest) {
   try {
-    const { name, symbol, metadataUri, creatorWallet } = await req.json();
+    const { name, symbol, metadataUri, creatorWallet, vanityCategory } = await req.json();
     if (!name || !symbol || !metadataUri || !creatorWallet) {
       return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
     }
@@ -32,13 +37,26 @@ export async function POST(req: NextRequest) {
     const provider = new AnchorProvider(connection, dummyWallet as any, { commitment: "confirmed" });
     const sdk = new PumpFunSDK(provider);
 
-    // Use a pre-ground NEW... vanity keypair; fall back to random if pool is empty
-    await initDb().catch(() => {});
-    const groundKey = await claimGroundKey("NEW").catch(() => null);
+    // Optional pre-ground vanity style (same picker + pools as /create, /curve, /fair).
+    // Users choose a category only, never a specific address. Random = fresh keypair.
+    const vanityReservation = "pump-" + crypto.randomUUID();
+    const vanityCat = typeof vanityCategory === "string" ? vanityCategory.trim() : "";
     let mintKeypair: Keypair;
-    if (groundKey) {
-      const bs58 = (await import("bs58")).default;
-      mintKeypair = Keypair.fromSecretKey(bs58.decode(groundKey.secretKey));
+    if (vanityCat) {
+      try {
+        mintKeypair = await reserveCategoryVanity(vanityCat, vanityReservation, async (pk) => {
+          const info = await connection.getAccountInfo(new PublicKey(pk), "confirmed");
+          return info !== null;
+        });
+        // The partially signed tx leaves this server, so treat the key as used.
+        await markAnyVanityUsed(vanityReservation, creator.toBase58()).catch(() => {});
+      } catch (e) {
+        await releaseAnyVanity(vanityReservation).catch(() => {});
+        if (e instanceof VanityUnavailableError) {
+          return NextResponse.json({ error: e.message }, { status: 409 });
+        }
+        throw e;
+      }
     } else {
       mintKeypair = Keypair.generate();
     }
@@ -58,7 +76,7 @@ export async function POST(req: NextRequest) {
     notifyEvent({
       kind: "pump_launch_tx_built",
       emoji: "🚀",
-      title: "Pump.fun create tx built",
+      title: "Pump.fun create tx built · Type: Pump / Bags",
       fields: { name, symbol, mint: mintKeypair.publicKey.toBase58(), creator: creatorWallet },
     }, { req });
 

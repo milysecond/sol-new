@@ -432,3 +432,37 @@ export async function markAnyVanityUsed(reservationId: string, wallet: string): 
     })
     .catch(() => {});
 }
+
+/**
+ * Server-only: load the keypair reserved under reservationId by
+ * reserveCategoryVanity (either pool). Returns null if not reserved.
+ */
+export async function loadReservedVanityKeypair(reservationId: string): Promise<Keypair | null> {
+  if (!/^[A-Za-z0-9-]{8,80}$/.test(reservationId)) return null;
+  await ensure();
+  const g = await db.execute({
+    sql: "SELECT public_key, secret_key FROM ground_keys WHERE consumed = 1 AND consumed_by = ? LIMIT 1",
+    args: [RESERVED + reservationId],
+  });
+  if (g.rows.length) {
+    const kp = Keypair.fromSecretKey(decodeSecret(String(g.rows[0]!.secret_key)));
+    return kp.publicKey.toBase58() === String(g.rows[0]!.public_key) ? kp : null;
+  }
+  await ensureClaims();
+  const c = await db.execute({
+    sql: "SELECT public_key, pool FROM create_vanity_claims WHERE reservation_id = ? AND status = 'reserved' LIMIT 1",
+    args: [reservationId],
+  });
+  if (!c.rows.length) return null;
+  const pk = String(c.rows[0]!.public_key);
+  const pool = VANITY_POOLS.find((x) => x.id === String(c.rows[0]!.pool));
+  const adb = addressesDb();
+  if (!pool || pool.db !== "addresses" || !adb) return null;
+  const r = await adb.execute({
+    sql: "SELECT " + pool.secretCol + " AS s FROM " + pool.table + " WHERE " + pool.keyCol + " = ? LIMIT 1",
+    args: [pk],
+  });
+  if (!r.rows.length) return null;
+  const kp = Keypair.fromSecretKey(decodeSecret(String(r.rows[0]!.s)));
+  return kp.publicKey.toBase58() === pk ? kp : null;
+}
