@@ -291,3 +291,5 @@ describe("Solana v1 funding, claim, and refund transactions + SPL Memo", () => {
     );
   });
 });
+
+import "@/lib/x-handle-lookup.test";

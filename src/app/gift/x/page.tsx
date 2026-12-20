@@ -214,7 +214,7 @@ export default function XGiftsHubPage() {
             <div>
               <h2 className="text-base font-semibold">Gifts for your X account</h2>
               <p className="text-xs text-gray-500 dark:text-white/50">
-                Sign in with X (read-only profile check, no Privy) to see pending gifts.
+                Sign in with X (read-only profile check) to see pending gifts.
               </p>
             </div>
             {xUser && (

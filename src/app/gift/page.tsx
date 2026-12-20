@@ -716,7 +716,7 @@ export default function GiftPage() {
               </h1>
               <p className="text-gray-500 dark:text-white/50">
                 {giftMode === "x"
-                  ? "Lock SOL or any SPL token for an X account. They sign in with X and claim in one tap — no Privy."
+                  ? "Lock SOL or any SPL token for an X account. They sign in with X and claim in one tap."
                   : "They don't need a wallet — the link is the gift. Anyone who opens it can claim with Face ID."}
               </p>
               <div className="inline-flex rounded-2xl border border-gray-200 dark:border-white/10 bg-gray-100/80 dark:bg-white/[0.05] p-1">

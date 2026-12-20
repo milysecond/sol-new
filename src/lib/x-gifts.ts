@@ -1,6 +1,6 @@
 /**
  * Pure domain logic, validation, authorization, and Solana v1 transaction
- * builders for @handle X (Twitter) gifts on sol.new (no Privy).
+ * builders for @handle X (Twitter) gifts on sol.new.
  */
 import {
   Keypair,

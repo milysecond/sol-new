@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { Check, Copy, ExternalLink, Clock, AlertCircle, Send, ChevronDown } from "lucide-react";
 import { Spinner } from "@/components/spinner";
@@ -32,6 +32,7 @@ import {
 } from "@/lib/x-gifts";
 import { SHEET_BACKDROP, SHEET_BODY, SHEET_PANEL } from "@/lib/sheet";
 import { Connection, LAMPORTS_PER_SOL, PublicKey, Transaction } from "@solana/web3.js";
+import { XHandleLookupStatus, XProfileSummary, type XLookupState } from "@/components/x-profile-card";
 
 const EXPIRY_OPTIONS = [
   { label: "1 hour", value: 3_600 },
@@ -140,6 +141,48 @@ export function XGiftSender() {
   }, [publicKey, rpc, balance, defaultToken]);
 
   const normalizedHandle = normalizeXHandle(handleInput);
+
+  const [lookup, setLookup] = useState<XLookupState>({ kind: "idle" });
+  const lookupSeq = useRef(0);
+
+  // Debounced live X handle lookup (~350ms) while typing/pasting.
+  useEffect(() => {
+    const seq = ++lookupSeq.current;
+    if (!normalizedHandle) {
+      setLookup({ kind: "idle" });
+      return;
+    }
+    setLookup({ kind: "loading", handle: normalizedHandle });
+    const t = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/gift/x/lookup?handle=${encodeURIComponent(normalizedHandle)}`, {
+          cache: "no-store",
+        });
+        const data = (await res.json()) as {
+          status?: "found" | "not_found" | "unavailable" | "invalid";
+          profile?: import("@/components/x-profile-card").XProfilePreview;
+        };
+        if (seq !== lookupSeq.current) return;
+        if (res.ok && data.status === "found" && data.profile) {
+          setLookup({ kind: "found", handle: normalizedHandle, profile: data.profile });
+          // Normalize to the exact casing X uses (only if the user hasn't kept typing).
+          const exact = data.profile.screenName;
+          if (exact && exact !== normalizedHandle) {
+            setHandleInput((prev) =>
+              prev.replace(/^@+/, "").trim().toLowerCase() === normalizedHandle ? exact : prev,
+            );
+          }
+        } else if (res.ok && data.status === "not_found") {
+          setLookup({ kind: "not_found", handle: normalizedHandle });
+        } else {
+          setLookup({ kind: "unavailable", handle: normalizedHandle });
+        }
+      } catch {
+        if (seq === lookupSeq.current) setLookup({ kind: "unavailable", handle: normalizedHandle });
+      }
+    }, 350);
+    return () => clearTimeout(t);
+  }, [normalizedHandle]);
   const parsedAmount = Number(amount);
   const busy = status === "auth" || status === "sending" || status === "confirming";
 
@@ -350,9 +393,15 @@ export function XGiftSender() {
             <h2 className="text-lg font-semibold">
               {createdGift.amountLabel} locked for @{createdGift.recipientHandle}
             </h2>
-            <p className="text-sm text-gray-500 dark:text-white/50">
-              Only @{createdGift.recipientHandle} can claim this gift after signing in with X.
-            </p>
+            {lookup.kind === "found" ? (
+              <div className="mt-1">
+                <XProfileSummary profile={lookup.profile} size={28} />
+              </div>
+            ) : (
+              <p className="text-sm text-gray-500 dark:text-white/50">
+                Only @{createdGift.recipientHandle} can claim this gift after signing in with X.
+              </p>
+            )}
           </div>
         </div>
 
@@ -437,7 +486,7 @@ export function XGiftSender() {
               type="text"
               value={handleInput.replace(/^@+/, "")}
               onChange={(e) => setHandleInput(e.target.value)}
-              placeholder="metasal_"
+              placeholder="elonmusk"
               autoCapitalize="none"
               autoCorrect="off"
               spellCheck={false}
@@ -446,6 +495,7 @@ export function XGiftSender() {
               className="w-full rounded-2xl border border-gray-200 dark:border-white/10 bg-white dark:bg-black/50 pl-8 pr-4 py-3 text-base font-medium outline-none focus:border-purple-500"
             />
           </div>
+          <XHandleLookupStatus state={lookup} />
           {handleInput.trim() && !normalizedHandle && (
             <p className="text-xs text-red-500">
               Use 1–15 letters, numbers, or underscores.
@@ -586,13 +636,18 @@ export function XGiftSender() {
                 ? `Slide to gift @${normalizedHandle}`
                 : "Slide to send @X gift"
             }
-            disabled={!normalizedHandle || !Number.isFinite(parsedAmount) || parsedAmount <= 0}
+            disabled={
+              !normalizedHandle ||
+              !Number.isFinite(parsedAmount) ||
+              parsedAmount <= 0 ||
+              (lookup.kind === "not_found" && lookup.handle === normalizedHandle)
+            }
             onConfirm={handleSend} tone="amber"
           />
         )}
 
         <div className="flex items-center justify-between text-xs text-gray-500 dark:text-white/50 pt-1">
-          <span>No Privy · Verified with X OAuth 2.0</span>
+          <span>Verified with X sign-in</span>
           <Link href="/gift/x" className="underline hover:text-gray-900 dark:hover:text-white">
             Your X gifts &amp; refunds →
           </Link>
