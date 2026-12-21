@@ -5,9 +5,9 @@ import { pageMeta } from "@/lib/seo";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = pageMeta({
-  title: "Create a Solana token — sol.new",
+  title: "Launch a token on a bonding curve — sol.new",
   description:
-    "Make an SPL token with name, ticker, logo, supply, decimals and socials. No bonding curve, no LP. Free: sol.new pays the network costs.",
+    "Launch a Solana token on a Meteora bonding curve for free. Tradable instantly on Jupiter, Photon, Axiom and GMGN, graduates to Meteora at 42.069 SOL. Flat and Fair launches one tap away.",
   path: "/create",
 });
 

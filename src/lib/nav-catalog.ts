@@ -148,7 +148,7 @@ export const NAV_ITEMS: NavItem[] = [
     href: "/create",
     label: "Token creator",
     title: "Token creator",
-    desc: "Just a token, no curve",
+    desc: "Curve launch, tradable instantly",
     icon: Sparkles,
     color: "text-orange-500 dark:text-orange-400",
     category: "create",

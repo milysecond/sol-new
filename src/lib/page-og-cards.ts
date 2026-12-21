@@ -41,7 +41,7 @@ export const PAGE_OG_CARDS: Record<string, PageOgCard> = {
   "/gallery": { eyebrow: "Gallery", title: "Orbit launched tokens", subtitle: "A spherical gallery of tokens launched on sol.new. Drag to orbit, click to open.", cta: "Open gallery", accent: "purple" },
 
   // Create
-  "/create": { eyebrow: "Just a token", title: "Create a Solana token", subtitle: "Name, ticker, logo, supply, and socials. No bonding curve. Free to create.", cta: "Create token", accent: "orange" },
+  "/create": { eyebrow: "Curve launch", title: "Launch on a bonding curve", subtitle: "Free launch. Tradable instantly, graduates to Meteora at 42.069 SOL.", cta: "Launch now", accent: "orange" },
   "/curve": { eyebrow: "Curve launch", title: "Launch on a bonding curve", subtitle: "Tradable instantly on a Meteora bonding curve. Passkey wallet, no seed phrase.", cta: "Launch now", accent: "orange" },
   "/pool": { eyebrow: "Create pool", title: "Liquidity pool on Meteora", subtitle: "Launch a Meteora DAMM v2 pool for your token. Pick the quote and starting price.", cta: "Create pool", accent: "cyan" },
   "/manage": { eyebrow: "Manage token", title: "Manage your token", subtitle: "Edit name, logo and socials, mint more, or revoke authorities. Free.", cta: "Manage", accent: "orange" },

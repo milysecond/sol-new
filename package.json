@@ -13,6 +13,7 @@
     "test:xss": "node scripts/test-xss.mjs",
     "test:rpc-errors": "node scripts/test-rpc-errors.mjs",
     "test:create": "node scripts/test-create-token.mjs",
+    "test:create-choice": "node scripts/test-create-launch-choice.mjs",
     "test:fair": "node scripts/test-fair.mjs",
     "test:ramp": "node scripts/test-ramp.mjs",
     "test:cosign": "node scripts/test-cosign.mjs",

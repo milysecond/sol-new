@@ -560,7 +560,7 @@ function StylePicker({ onSelect }: { onSelect: (s: Exclude<Style, "pick">) => vo
         </div>
 
         <Link
-          href="/create"
+          href="/create?type=flat"
           className="flex items-center gap-3 p-4 rounded-2xl border border-orange-400/30 bg-orange-500/5 hover:border-orange-400/60 transition"
         >
           <Sparkles size={22} className="text-orange-500 shrink-0" />
