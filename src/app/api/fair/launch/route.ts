@@ -19,6 +19,19 @@ import {
   parseFairQuote,
 } from "@/lib/fair-launch";
 import { sendAndConfirmV1Transaction } from "@/lib/solana-v1-tx";
+import {
+  FAIR_LAUNCH_FEE_MEMO,
+  FAIR_LAUNCH_FEE_RECIPIENT,
+  FAIR_LAUNCH_FEE_USD,
+  fairLaunchFeeLamports,
+  fetchFairFeeSolUsd,
+} from "@/lib/fair-launch-fee";
+import {
+  consumeFairFeePayment,
+  FairFeeError,
+  releaseFairFeePayment,
+  verifyAndReserveFairFeePayment,
+} from "@/lib/fair-launch-fee-server";
 
 export const runtime = "nodejs";
 
@@ -42,6 +55,71 @@ async function extractSimulationLogs(e: unknown, connection: Connection): Promis
 
 function fail(error: string, status = 400) {
   return NextResponse.json({ ok: false, error }, { status });
+}
+
+/**
+ * GET /api/fair/launch?creator=<pubkey>&network=mainnet|devnet
+ * Quote the $1 Fair launch fee and return an unsigned legacy payment transaction
+ * (creator -> Fair fee treasury) for the creator's wallet to sign and send.
+ */
+export async function GET(req: NextRequest) {
+  const url = new URL(req.url);
+  const network: "mainnet" | "devnet" = url.searchParams.get("network") === "devnet" ? "devnet" : "mainnet";
+  const price = await fetchFairFeeSolUsd();
+  const lamports = fairLaunchFeeLamports(price.solUsd);
+  const base = {
+    ok: true,
+    feeUsd: FAIR_LAUNCH_FEE_USD,
+    lamports,
+    sol: lamports / 1e9,
+    recipient: FAIR_LAUNCH_FEE_RECIPIENT,
+    solUsd: price.solUsd,
+    priceSource: price.source,
+    network,
+  };
+  const creatorParam = url.searchParams.get("creator");
+  if (!creatorParam) return NextResponse.json(base, { headers: { "Cache-Control": "no-store" } });
+
+  let creator: PublicKey;
+  try {
+    creator = new PublicKey(creatorParam.trim());
+    if (!PublicKey.isOnCurve(creator.toBytes())) throw new Error("off-curve");
+  } catch {
+    return fail("Invalid creator wallet.");
+  }
+  try {
+    const { Transaction, TransactionInstruction, SystemProgram } = await import("@solana/web3.js");
+    const connection = new Connection(rpcUrlFor(network), "confirmed");
+    const [{ blockhash, lastValidBlockHeight }, balance] = await Promise.all([
+      connection.getLatestBlockhash("confirmed"),
+      connection.getBalance(creator, "confirmed"),
+    ]);
+    const tx = new Transaction({ feePayer: creator, recentBlockhash: blockhash }).add(
+      SystemProgram.transfer({
+        fromPubkey: creator,
+        toPubkey: new PublicKey(FAIR_LAUNCH_FEE_RECIPIENT),
+        lamports,
+      }),
+      new TransactionInstruction({
+        keys: [{ pubkey: creator, isSigner: true, isWritable: false }],
+        programId: new PublicKey("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr"),
+        data: Buffer.from(FAIR_LAUNCH_FEE_MEMO, "utf8"),
+      }),
+    );
+    return NextResponse.json(
+      {
+        ...base,
+        transaction: tx.serialize({ requireAllSignatures: false, verifySignatures: false }).toString("base64"),
+        blockhash,
+        lastValidBlockHeight,
+        balanceLamports: balance,
+        sufficientBalance: balance >= lamports + 10_000,
+      },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  } catch (e) {
+    return fail(redactRpcError(e, "Could not prepare the $1 fee payment."), 503);
+  }
 }
 
 export async function POST(req: NextRequest) {
@@ -119,6 +197,22 @@ export async function POST(req: NextRequest) {
     return fail("Fair launch sponsorship is not configured yet.", 503);
   }
 
+  // $1 Fair launch fee: required on every network. Reject unpaid requests before
+  // touching the sponsor wallet, vanity keys, or rate-limit buckets.
+  const feeSignatureRaw = body.feeSignature;
+  if (typeof feeSignatureRaw !== "string" || !feeSignatureRaw.trim()) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: "Fair launch costs $1. Pay the $1 fee from your wallet to launch.",
+        code: "fee_required",
+        feeUsd: FAIR_LAUNCH_FEE_USD,
+        feeRecipient: FAIR_LAUNCH_FEE_RECIPIENT,
+      },
+      { status: 402 },
+    );
+  }
+
   // Abuse protection — fail closed so dev wallet cannot be drained.
   const ip = clientIpFrom(req.headers);
   const walletKey = creatorPk.toBase58();
@@ -136,7 +230,7 @@ export async function POST(req: NextRequest) {
           ],
     );
     if (over) {
-      return fail("Daily free Fair launch limit reached. Try again later.", 429);
+      return fail("Daily Fair launch limit reached. Try again later.", 429);
     }
   } catch {
     return fail("Launch rate limiter unavailable. Try again shortly.", 503);
@@ -152,10 +246,31 @@ export async function POST(req: NextRequest) {
 
   const connection = new Connection(rpcUrl, "confirmed");
 
+  // Verify the $1 payment on-chain (creator -> fee treasury, >= $1, recent) and
+  // reserve its signature so one payment can never fund two launches.
+  const feePrice = await fetchFairFeeSolUsd();
+  let feeSignature: string;
+  try {
+    const reserved = await verifyAndReserveFairFeePayment({
+      connection,
+      signature: feeSignatureRaw,
+      creator: walletKey,
+      network,
+      solUsd: feePrice.solUsd,
+    });
+    feeSignature = reserved.signature;
+  } catch (e) {
+    if (e instanceof FairFeeError) {
+      return NextResponse.json({ ok: false, error: e.message, code: e.code }, { status: e.status });
+    }
+    return fail("Could not verify the $1 fee payment.", 503);
+  }
+
   // Check dev wallet balance before reserving vanity keys or building txs
   try {
     const bal = await connection.getBalance(devWallet.publicKey, "confirmed");
     if (bal < FAIR_DEV_MIN_LAMPORTS) {
+      await releaseFairFeePayment(feeSignature);
       return fail(
         network === "devnet"
           ? "Sponsor wallet needs devnet SOL before sponsoring a launch."
@@ -164,6 +279,7 @@ export async function POST(req: NextRequest) {
       );
     }
   } catch (e) {
+    await releaseFairFeePayment(feeSignature);
     return fail(redactRpcError(e, "Could not reach Solana RPC."), 503);
   }
 
@@ -321,6 +437,8 @@ export async function POST(req: NextRequest) {
       console.error("fair/launch record error", redactRpcError(e));
     }
 
+    await consumeFairFeePayment(feeSignature, built.baseMint.publicKey.toString());
+
     return NextResponse.json({
       ok: true,
       network,
@@ -340,6 +458,10 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     if (vanityKeypair && !setupLanded) {
       await releaseAnyVanity(reservationId);
+    }
+    if (!setupLanded) {
+      // Nothing landed: let the creator retry with the same $1 payment.
+      await releaseFairFeePayment(feeSignature);
     }
     if (e instanceof VanityUnavailableError) {
       return fail(e.message, 409);

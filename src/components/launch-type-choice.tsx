@@ -75,10 +75,10 @@ export function LaunchTypeChoice({ active }: { active: CreateLaunchChoice }) {
             aria-current={active === "fair" ? "page" : undefined}
             data-testid="launch-type-fair"
             className={pill + " " + (active === "fair" ? pillOn : pillIdle)}
-            title="69-minute fair launch · same price for everyone · free, sol.new pays"
+            title="69-minute fair launch · same price for everyone · $1 launch fee"
           >
             <Scale size={12} className="text-green-500" aria-hidden /> Fair
-            <span className="font-normal text-gray-400 dark:text-white/40">· same price for all</span>
+            <span className="font-normal text-gray-400 dark:text-white/40">· $1</span>
           </Link>
         </div>
       </details>

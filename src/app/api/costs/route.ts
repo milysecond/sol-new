@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { mainnetRpcCall } from "@/lib/rpc-server";
+import { FAIR_LAUNCH_FEE_RECIPIENT, FAIR_LAUNCH_FEE_USD, fairLaunchFeeLamports } from "@/lib/fair-launch-fee";
 import { CURVE_ANTI_SNIPER_DURATION_SEC, CURVE_ANTI_SNIPER_START_FEE_PCT, CURVE_GRADUATION_SOL, CURVE_LAUNCH_SOL, CURVE_MIGRATION_FEE_PCT, CURVE_SPONSOR_COST_SOL, CURVE_TRADING_FEE_PCT } from "@/lib/curve-launch";
 
 const SOL_MINT = "So11111111111111111111111111111111111111112";
@@ -12,6 +13,7 @@ const ACTIONS = [
   { id: "nft_standard",     label: "NFT — Standard",             sol: 0.02,    note: "rent ≈ 0.015 + platform 0.005" },
   { id: "nft_compressed",   label: "NFT — Compressed",           sol: 0.001,   note: "platform fee only; Helius covers mint" },
   { id: "multisig_create",  label: "Multisig create (Squads)",   sol: 0.012,   note: "rent ≈ 0.002 (Squads v4 creation fee 0) + platform 0.01" },
+  { id: "fair_launch",      label: "Token launch — Fair",         sol: 0,       note: "$1 USD paid in SOL by the creator (live SOL/USD price, rounded up) to the sol.new Fair fee wallet; sol.new pays the ~0.03 SOL on-chain rent" },
   { id: "tx_fee",           label: "Solana base tx fee",         sol: 5000 * LAMPORT, note: "5000 lamports per signature" },
   { id: "metadata_upload",  label: "Metadata upload",            sol: 0,       note: "Turso — free, $0 onchain" },
   { id: "image_upload",     label: "Image upload",               sol: 0,       note: "Vercel Blob — free, $0 onchain" },
@@ -62,10 +64,12 @@ export async function GET() {
   } catch {}
 
   const flat = await flatTokenRow();
-  const actions = [flat, ...ACTIONS].map((a) => ({
-    ...a,
-    usd: solUsd != null ? +(a.sol * solUsd).toFixed(6) : null,
-  }));
+  const fairFeeLamports = fairLaunchFeeLamports(solUsd);
+  const actions = [flat, ...ACTIONS].map((a) =>
+    a.id === "fair_launch"
+      ? { ...a, sol: fairFeeLamports / 1e9, lamports: fairFeeLamports, usd: FAIR_LAUNCH_FEE_USD, recipient: FAIR_LAUNCH_FEE_RECIPIENT }
+      : { ...a, usd: solUsd != null ? +(a.sol * solUsd).toFixed(6) : null },
+  );
 
   return NextResponse.json(
     { solUsd, priceSource, updatedAt: new Date().toISOString(), actions },

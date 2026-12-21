@@ -24,6 +24,13 @@ import { SocialLinksInput } from "@/components/social-links-input";
 import { AddressSkeleton } from "@/components/address-skeleton";
 import { useWallet } from "@/lib/wallet-context";
 import { useNetwork } from "@/lib/network";
+import { broadcastSignedTx } from "@/lib/broadcast-tx";
+import {
+  FAIR_LAUNCH_FEE_FALLBACK_SOL_USD,
+  FAIR_LAUNCH_FEE_USD,
+  fairLaunchFeeLamports,
+  formatFeeSol,
+} from "@/lib/fair-launch-fee";
 import { uploadImage, uploadMetadata } from "@/lib/api";
 import { friendlyError } from "@/lib/friendly-errors";
 import {
@@ -99,7 +106,7 @@ function PresetPills<T extends number>({
   );
 }
 
-type LaunchStage = "idle" | "uploading" | "launching" | "done" | "error";
+type LaunchStage = "idle" | "uploading" | "paying" | "launching" | "done" | "error";
 
 interface VanityCategory {
   id: string;
@@ -118,8 +125,42 @@ interface LaunchResult {
 }
 
 export function FairLaunchPage() {
-  const { publicKey, connect, connectExternal } = useWallet();
-  const { network, explorerUrl, toggle } = useNetwork();
+  const { publicKey, connect, connectExternal, walletKind } = useWallet();
+  const { network, explorerUrl, toggle, rpc, rotateMainnetRpc } = useNetwork();
+  const [feeQuote, setFeeQuote] = useState<{ lamports: number; solUsd: number } | null>(null);
+  const [walletLamports, setWalletLamports] = useState<number | null>(null);
+  /** Paid $1 fee signature kept so a failed launch can be retried without paying twice. */
+  const paidFeeRef = useRef<{ signature: string; creator: string; network: string } | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/fair/launch?network=" + network, { cache: "no-store" })
+      .then((r) => r.json() as Promise<{ ok?: boolean; lamports?: number; solUsd?: number }>)
+      .then((d) => {
+        if (alive && d.ok && typeof d.lamports === "number") {
+          setFeeQuote({ lamports: d.lamports, solUsd: d.solUsd ?? FAIR_LAUNCH_FEE_FALLBACK_SOL_USD });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [network]);
+
+  useEffect(() => {
+    let alive = true;
+    setWalletLamports(null);
+    if (!publicKey) return;
+    fetch("/api/fair/launch?network=" + network + "&creator=" + encodeURIComponent(publicKey), { cache: "no-store" })
+      .then((r) => r.json() as Promise<{ ok?: boolean; balanceLamports?: number }>)
+      .then((d) => {
+        if (alive && d.ok && typeof d.balanceLamports === "number") setWalletLamports(d.balanceLamports);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [publicKey, network]);
 
   const [name, setName] = useState("");
   const [symbol, setSymbol] = useState("");
@@ -186,7 +227,11 @@ export function FairLaunchPage() {
     reader.readAsDataURL(file);
   };
 
-  const busy = stage === "uploading" || stage === "launching";
+  const busy = stage === "uploading" || stage === "paying" || stage === "launching";
+  const feeLamports = feeQuote?.lamports ?? fairLaunchFeeLamports(null);
+  const feeLabel = "$" + FAIR_LAUNCH_FEE_USD + " (~" + formatFeeSol(feeLamports) + " SOL)";
+  const insufficientFee =
+    Boolean(publicKey) && walletLamports !== null && walletLamports < feeLamports + 10_000 && !paidFeeRef.current;
   const canSubmit = name.trim().length > 0 && symbol.trim().length > 0 && !busy;
 
   const handleLaunch = async (e: React.FormEvent) => {
@@ -237,8 +282,79 @@ export function FairLaunchPage() {
         telegram: telegram.trim() || undefined,
       });
 
+      // $1 Fair launch fee: creator pays SOL to the sol.new Fair fee treasury.
+      let feeSignature =
+        paidFeeRef.current && paidFeeRef.current.creator === activePubkey && paidFeeRef.current.network === network
+          ? paidFeeRef.current.signature
+          : null;
+      if (!feeSignature) {
+        setStage("paying");
+        setStepLabel("Preparing the $1 launch fee payment…");
+        const qRes = await fetch(
+          "/api/fair/launch?network=" + network + "&creator=" + encodeURIComponent(activePubkey),
+          { cache: "no-store" },
+        );
+        const q = (await qRes.json().catch(() => ({}))) as {
+          ok?: boolean;
+          error?: string;
+          lamports?: number;
+          transaction?: string;
+          sufficientBalance?: boolean;
+          balanceLamports?: number;
+        };
+        if (!qRes.ok || !q.ok || !q.transaction || typeof q.lamports !== "number") {
+          throw new Error(q.error || "Could not prepare the $1 fee payment.");
+        }
+        if (q.sufficientBalance === false) {
+          throw new Error(
+            "Not enough SOL for the $1 Fair launch fee. You need about " +
+              formatFeeSol(q.lamports + 10_000) +
+              " SOL, and your wallet has " +
+              formatFeeSol(q.balanceLamports ?? 0) +
+              " SOL.",
+          );
+        }
+        const { Transaction } = await import("@solana/web3.js");
+        const feeTx = Transaction.from(Buffer.from(q.transaction, "base64"));
+        setStepLabel("Approve the $1 (~" + formatFeeSol(q.lamports) + " SOL) Fair launch fee in your wallet…");
+        if (walletKind !== "external") {
+          const { getPasskeyKeypair } = await import("@/lib/passkey-wallet");
+          const { keypair } = await getPasskeyKeypair(activePubkey);
+          if (keypair.publicKey.toBase58() !== activePubkey) {
+            throw new Error("That passkey belongs to a different wallet.");
+          }
+          feeTx.partialSign(keypair);
+        } else {
+          const { signTransactionWithInjected } = await import("@/lib/external-wallet");
+          const signed = await signTransactionWithInjected(feeTx);
+          feeTx.signatures = signed.signatures;
+        }
+        setStepLabel("Confirming the $1 launch fee payment…");
+        feeSignature = await broadcastSignedTx(feeTx, { rpc, rotateMainnetRpc, skipPreflight: false });
+        const { Connection } = await import("@solana/web3.js");
+        const conn = new Connection(rpc, "confirmed");
+        const start = Date.now();
+        let confirmed = false;
+        while (Date.now() - start < 60_000) {
+          const st = await conn.getSignatureStatuses([feeSignature]).catch(() => null);
+          const v = st?.value?.[0];
+          if (v?.err) throw new Error("The $1 fee payment failed on-chain. Nothing was launched.");
+          if (v && (v.confirmationStatus === "confirmed" || v.confirmationStatus === "finalized")) {
+            confirmed = true;
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 1500));
+        }
+        if (!confirmed) {
+          // Payment may still land; remember it so a retry does not pay twice.
+          paidFeeRef.current = { signature: feeSignature, creator: activePubkey, network };
+          throw new Error("The $1 fee payment is taking longer than usual to confirm. Tap launch again to retry.");
+        }
+        paidFeeRef.current = { signature: feeSignature, creator: activePubkey, network };
+      }
+
       setStage("launching");
-      setStepLabel("Deploying Fair pool (sol.new pays all fees)…");
+      setStepLabel("Deploying Fair pool (sol.new pays the on-chain rent)…");
 
       const controller = new AbortController();
       const timeoutId = window.setTimeout(() => controller.abort(), 120_000);
@@ -253,6 +369,7 @@ export function FairLaunchPage() {
             symbol: symbol.trim().toUpperCase(),
             uri: meta.uri,
             creatorWallet: activePubkey,
+            feeSignature,
             minDepositSol: minVal,
             maxDepositSol: maxVal,
             network,
@@ -281,6 +398,7 @@ export function FairLaunchPage() {
         throw new Error(data.error || "Launch failed");
       }
 
+      paidFeeRef.current = null;
       setResult({
         mint: data.mint,
         network: data.network || network,
@@ -374,12 +492,12 @@ export function FairLaunchPage() {
             {/* Hero */}
             <div className="space-y-1.5">
               <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-green-600 dark:text-green-400 bg-green-500/10 border border-green-500/20 rounded-full px-2.5 py-0.5">
-                <ShieldCheck size={13} /> Free to launch · No snipers · Same price for everyone
+                <ShieldCheck size={13} /> $1 to launch · No snipers · Same price for everyone
               </div>
               <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Launch a token, fairly</h1>
               <p className="text-sm text-gray-500 dark:text-white/50 leading-relaxed">
                 Everyone who joins pays the same price, no matter when they deposit. You pick how long deposits stay open
-                and how long buyers have to claim. sol.new pays the launch fees, and you get {FAIR_CREATOR_PCT}% of supply.
+                and how long buyers have to claim. Launching costs $1 (paid in SOL), sol.new pays the on-chain rent, and you get {FAIR_CREATOR_PCT}% of supply.
               </p>
             </div>
 
@@ -429,8 +547,8 @@ export function FairLaunchPage() {
                 <p className="text-[11px] text-gray-500 dark:text-white/40 flex items-center gap-1">
                   <Gift size={11} /> Cost
                 </p>
-                <p className="text-sm font-bold font-mono mt-0.5 text-green-600 dark:text-green-400">Free</p>
-                <p className="text-[10px] text-gray-400 dark:text-white/40">sol.new pays</p>
+                <p className="text-sm font-bold font-mono mt-0.5 text-green-600 dark:text-green-400" data-testid="fair-cost">$1</p>
+                <p className="text-[10px] text-gray-400 dark:text-white/40">~{formatFeeSol(feeLamports)} SOL</p>
               </div>
             </div>
 
@@ -885,7 +1003,7 @@ export function FairLaunchPage() {
                       {FAIR_POOL_PCT}% buyers · {FAIR_LP_PCT}% liquidity · {FAIR_CREATOR_PCT}% you
                     </dd>
                     <dt className="text-gray-500 dark:text-white/50">Cost to launch</dt>
-                    <dd className="text-right font-semibold font-mono text-green-600 dark:text-green-400">Free</dd>
+                    <dd className="text-right font-semibold font-mono text-green-600 dark:text-green-400" data-testid="fair-summary-cost">{feeLabel}</dd>
                   </dl>
                 </div>
 
@@ -895,6 +1013,13 @@ export function FairLaunchPage() {
                     <Spinner size={14} />
                     <span>{stepLabel || "Deploying your Fair launch…"}</span>
                   </div>
+                )}
+
+                {insufficientFee && (
+                  <p className="text-amber-600 dark:text-amber-400 text-xs" data-testid="fair-fee-insufficient">
+                    Not enough SOL for the $1 Fair launch fee. You need about {formatFeeSol(feeLamports + 10_000)} SOL, and
+                    your wallet has {formatFeeSol(walletLamports ?? 0)} SOL.
+                  </p>
                 )}
 
                 {error && <p className="text-red-500 text-xs break-words">{error}</p>}
@@ -911,7 +1036,7 @@ export function FairLaunchPage() {
                     </>
                   ) : (
                     <>
-                      <ShieldCheck size={16} /> Launch Fair — Free
+                      <ShieldCheck size={16} /> Launch Fair — {feeLabel}
                     </>
                   )}
                 </button>
