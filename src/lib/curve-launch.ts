@@ -25,18 +25,22 @@ export const DBC_PROGRAM_ID = new PublicKey("dbcij3LWUppWqq96dh6gJWwBifmcGfLSB5D
 /**
  * sol.new's DBC partner configs. Fee claimer + leftover receiver: sol.new fee vault Deqi6C…btxW
  * (Squads v4 vault 0 of multisig 5D11hk…QjrZ).
- * v2 (Dec 2026, tx 3jwWfK…25aJ): 1% trading fee, 50% of it to the creator. Same curve, supply,
- * 69-day creator vest and DAMM v2 migration as v1. New launches use v2 only.
+ * v3 (Dec 2026, tx 3NF6jb…afYs): 10%→1% exponential anti-sniper curve fee over 60s (100% to sol.new,
+ * 0% creator), 42.069 SOL graduation to Meteora DAMM v2 (100 bps, SOL-only), 2% migration fee (100%
+ * to sol.new), 69M / 69-day creator vest with 7-day cliff, 100% permanently locked LP to sol.new.
+ * New launches use v3 only.
  */
-export const DBC_PARTNER_CONFIG_MAINNET = new PublicKey("7GtJJT6zAo3XP5uFLNWvGXnbMhUHizMTNbaWtavTU3FV");
-/** v1 (May 2026): 1% trading fee, 0% to creators. Reference only — existing pools; never used for new launches. */
+export const DBC_PARTNER_CONFIG_MAINNET = new PublicKey("7p11CRFdqEWodJxkG9AJguy9fFPpoWYpcnL1jRG2Qpoz");
+/** v2 (Dec 2026, tx 3jwWfK…25aJ): 1% trading fee, 50% to creators, 69.73 SOL graduation. Legacy only. */
+export const DBC_PARTNER_CONFIG_MAINNET_V2 = new PublicKey("7GtJJT6zAo3XP5uFLNWvGXnbMhUHizMTNbaWtavTU3FV");
+/** v1 (May 2026): 1% trading fee, 0% to creators, 69.73 SOL graduation. Legacy only. */
 export const DBC_PARTNER_CONFIG_MAINNET_V1 = new PublicKey("8G4yr6Q7wHvpRBGj1u9ZisY9Q95HNAxBQknaqUNanpvA");
 export const DBC_PARTNER_CONFIG_DEVNET = new PublicKey("QfakkckSG6L7hkuxiDQRWF7AW26MmrxBqgvMMmMzc3H");
 export const dbcPartnerConfig = (network: string): PublicKey =>
   network === "devnet" ? DBC_PARTNER_CONFIG_DEVNET : DBC_PARTNER_CONFIG_MAINNET;
 
-/** Config migrationQuoteThreshold is 69.73 SOL. */
-export const CURVE_GRADUATION_SOL = 69;
+/** Config v3 migrationQuoteThreshold is 42.069 SOL. */
+export const CURVE_GRADUATION_SOL = 42.069;
 /** sol.new's sponsor (dev wallet, MINT_DEV_KEYPAIR): fee payer + rent payer for every curve launch. */
 export const CURVE_SPONSOR = new PublicKey("devWkQkd657QJzCw9HFGDEwjvU8ufV96QruYZNYKjDg");
 /** What the creator pays to launch: nothing, sol.new sponsors it. */
@@ -45,9 +49,13 @@ export const CURVE_LAUNCH_SOL = 0;
 export const CURVE_SPONSOR_COST_SOL = 0.016;
 /** Refuse to sign a launch whose simulated cost to the sponsor exceeds this. */
 export const CURVE_MAX_SPEND_LAMPORTS = 30_000_000;
-/** Trading fee on the curve (config v2) and the creator's share of it. */
+/** Trading fee on the curve (config v3): 10%→1% anti-sniper over 60s, 100% to sol.new (0% creator). */
 export const CURVE_TRADING_FEE_PCT = 1;
-export const CURVE_CREATOR_FEE_SHARE_PCT = 50;
+export const CURVE_ANTI_SNIPER_START_FEE_PCT = 10;
+export const CURVE_ANTI_SNIPER_DURATION_SEC = 60;
+export const CURVE_CREATOR_FEE_SHARE_PCT = 0;
+export const CURVE_MIGRATION_FEE_PCT = 2;
+export const CURVE_CREATOR_VEST_CLIFF_DAYS = 7;
 
 /** initialize_virtual_pool_with_spl_token */
 export const DBC_INIT_SPL_POOL_DISC = "8c55d7b06636684f";

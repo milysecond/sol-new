@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { PublicKey, TransactionInstruction } from "@solana/web3.js";
 import {
   ATA_PROGRAM,
+  CLAIM_CONFIGS,
   CLAIM_VAULT,
   TOKEN_PROGRAM,
   WSOL_MINT,
@@ -34,7 +35,16 @@ import {
 const pk = (s: string) => new PublicKey(s);
 const V1 = "8G4yr6Q7wHvpRBGj1u9ZisY9Q95HNAxBQknaqUNanpvA";
 const V2 = "7GtJJT6zAo3XP5uFLNWvGXnbMhUHizMTNbaWtavTU3FV";
+const V3 = "7p11CRFdqEWodJxkG9AJguy9fFPpoWYpcnL1jRG2Qpoz";
 const MINT_A = "EU5rmLBt9Pgiy73RR4oeHJVPpG3VhcpzMdJQQnroCMqB";
+
+test("CLAIM_CONFIGS includes v1, v2 and active v3 configs", () => {
+  assert.deepEqual(CLAIM_CONFIGS, [
+    { key: V1, label: "v1" },
+    { key: V2, label: "v2" },
+    { key: V3, label: "v3" },
+  ]);
+});
 
 test("parsePoolAccount normalises fees and graduation", () => {
   const p = parsePoolAccount(

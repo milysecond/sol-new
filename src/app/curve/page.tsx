@@ -23,8 +23,11 @@ import { shareOrCopy, tokenLaunchSharePayload } from "@/lib/share-copy";
 import { IMAGE_TYPES, uploadTokenImage } from "@/lib/create-token/image";
 import { NAME_MAX_BYTES, SYMBOL_MAX_BYTES } from "@/lib/create-token/token";
 import {
-  CURVE_CREATOR_FEE_SHARE_PCT,
+  CURVE_ANTI_SNIPER_DURATION_SEC,
+  CURVE_ANTI_SNIPER_START_FEE_PCT,
+  CURVE_CREATOR_VEST_CLIFF_DAYS,
   CURVE_GRADUATION_SOL,
+  CURVE_MIGRATION_FEE_PCT,
   CURVE_SPONSOR_COST_SOL,
   CURVE_TRADING_FEE_PCT,
   DBC_PARTNER_CONFIG_MAINNET,
@@ -267,7 +270,7 @@ export default function CurveLaunchPage() {
                 </div>
                 <h1 className="text-2xl font-bold tracking-tight">${done.symbol} is trading</h1>
                 <p className="text-sm text-gray-500 dark:text-white/50">
-                  Live on its bonding curve. Graduates to a Meteora pool at ~{CURVE_GRADUATION_SOL} SOL.
+                  Live on its bonding curve. Graduates to a Meteora pool at {CURVE_GRADUATION_SOL} SOL.
                 </p>
               </div>
               {[
@@ -342,7 +345,7 @@ export default function CurveLaunchPage() {
               <AnimatedIcon icon={TrendingUp} size={26} className="text-orange-500" />
               <h1 className="text-2xl font-bold tracking-tight">Launch on a curve</h1>
               <p className="text-xs sm:text-sm text-gray-500 dark:text-white/50" data-testid="curve-explainer">
-                Tradable instantly · graduates at ~{CURVE_GRADUATION_SOL} SOL · free, sol.new pays
+                Tradable instantly · graduates at {CURVE_GRADUATION_SOL} SOL · free, sol.new pays
               </p>
             </div>
 
@@ -432,10 +435,13 @@ export default function CurveLaunchPage() {
 
             <ul className="text-xs text-gray-500 dark:text-white/50 space-y-1 rounded-2xl border border-black/10 dark:border-white/10 p-3">
               <li>1B fixed supply on a Meteora bonding curve. Buyers set the price.</li>
-              <li>At ~{CURVE_GRADUATION_SOL} SOL it graduates to a Meteora pool with locked liquidity.</li>
+              <li>At {CURVE_GRADUATION_SOL} SOL it graduates to a Meteora DAMM v2 pool with locked liquidity ({CURVE_MIGRATION_FEE_PCT}% migration fee).</li>
               <li>Free to launch: sol.new pays the on-chain rent (~{CURVE_SPONSOR_COST_SOL} SOL). You just sign.</li>
               <li>
-                {CURVE_TRADING_FEE_PCT}% trading fee on the curve. You earn {CURVE_CREATOR_FEE_SHARE_PCT}% of it as the creator.
+                Anti-sniper fee: {CURVE_ANTI_SNIPER_START_FEE_PCT}% → {CURVE_TRADING_FEE_PCT}% over {CURVE_ANTI_SNIPER_DURATION_SEC}s, then {CURVE_TRADING_FEE_PCT}% trading fee (100% to sol.new).
+              </li>
+              <li>
+                Creator allocation: 69M tokens (6.9%) with a {CURVE_CREATOR_VEST_CLIFF_DAYS}-day cliff, then 69-day linear vest.
               </li>
             </ul>
 

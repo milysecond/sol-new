@@ -34,7 +34,7 @@ const MODES: Mode[] = [
     tagline: "Bonding curve launch. Tradable instantly.",
     sponsoredSol: 0.0154,
     sponsoredNote: "On-chain rent, DBC pool init, network fee",
-    ongoing: "1% swap fee · 50% to creator, 50% to sol.new · graduates at ~69 SOL",
+    ongoing: "10%→1% anti-sniper fee (60s), then 1% swap fee (100% to sol.new) · graduates at 42.069 SOL · 2% migration fee · 69M creator vest (7d cliff + 69d linear)",
     cta: "Launch Curve",
     accent: "text-purple-600 dark:text-purple-400",
   },
