@@ -16,12 +16,15 @@ import {
 } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import {
+  CURVE_CREATOR_FEE_SHARE_PCT,
+  CURVE_GRADUATION_SOL,
   CURVE_LAUNCH_SOL,
   CURVE_MAX_SPEND_LAMPORTS,
   CURVE_SPONSOR,
   DBC_INIT_SPL_POOL_DISC,
   DBC_PARTNER_CONFIG_MAINNET,
   DBC_PARTNER_CONFIG_MAINNET_V1,
+  DBC_PARTNER_CONFIG_MAINNET_V2,
   DBC_PROGRAM_ID,
   verifyCurveTx,
 } from "./curve-launch";
@@ -60,9 +63,16 @@ test("accepts the launch tx the server builds", () => {
   verifyCurveTx(txWith(dbcIx()), expect);
 });
 
-test("blocks a different partner config, including the retired v1 config", () => {
+test("active mainnet config is v3 with locked-in constants", () => {
+  assert.equal(DBC_PARTNER_CONFIG_MAINNET.toBase58(), "7p11CRFdqEWodJxkG9AJguy9fFPpoWYpcnL1jRG2Qpoz");
+  assert.equal(CURVE_GRADUATION_SOL, 42.069);
+  assert.equal(CURVE_CREATOR_FEE_SHARE_PCT, 0);
+});
+
+test("blocks a different partner config, including retired v1 and v2 configs", () => {
   assert.throws(() => verifyCurveTx(txWith(dbcIx({ config: rnd() })), expect), /different launch config/);
   assert.throws(() => verifyCurveTx(txWith(dbcIx({ config: DBC_PARTNER_CONFIG_MAINNET_V1 })), expect), /different launch config/);
+  assert.throws(() => verifyCurveTx(txWith(dbcIx({ config: DBC_PARTNER_CONFIG_MAINNET_V2 })), expect), /different launch config/);
 });
 
 test("sponsored: creator pays nothing", () => {
@@ -119,7 +129,7 @@ test("blocks an extreme priority fee", () => {
   assert.throws(() => verifyCurveTx(tx, expect), /priority fee/);
 });
 
-test("mainnet: sponsored launch tx on config v2 verifies and simulates", { skip: process.env.CURVE_SIM !== "1" }, async () => {
+test("mainnet: sponsored launch tx on config v3 verifies and simulates", { skip: process.env.CURVE_SIM !== "1" }, async () => {
   const { buildCurveLaunchTx } = await import("./curve-launch-server");
   const conn = new Connection(process.env.CURVE_SIM_RPC || "https://solana.publicnode.com", "confirmed");
   // Creator: a fresh empty wallet — it pays nothing (sigVerify off, nothing sent).

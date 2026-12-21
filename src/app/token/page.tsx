@@ -578,7 +578,7 @@ function StylePicker({ onSelect }: { onSelect: (s: Exclude<Style, "pick">) => vo
           <TrendingUp size={22} className="text-orange-500 shrink-0" />
           <span className="flex-1 min-w-0">
             <span className="block font-bold text-gray-900 dark:text-white">Launch on a bonding curve</span>
-            <span className="block text-xs text-gray-500 dark:text-white/40 mt-0.5">Tradable instantly. Graduates at ~69 SOL.</span>
+            <span className="block text-xs text-gray-500 dark:text-white/40 mt-0.5">Tradable instantly. Graduates at 42.069 SOL.</span>
           </span>
           <span className="text-xs font-mono text-orange-500">Free</span>
         </Link>
@@ -968,7 +968,7 @@ function MeteorForm({ onBack }: { onBack: () => void }) {
                 <Info className="w-4 h-4" />
               </button>
             </h1>
-            <p className="text-gray-500 dark:text-white/50 text-sm">Custom bonding curve on Meteora DAMM v2. Graduates at ~69 SOL.</p>
+            <p className="text-gray-500 dark:text-white/50 text-sm">Custom bonding curve on Meteora DAMM v2. Graduates at 42.069 SOL.</p>
           </div>
 
           <div className="space-y-3">
@@ -1064,9 +1064,9 @@ function MeteorForm({ onBack }: { onBack: () => void }) {
             <div className="px-5 py-5 space-y-5 text-sm text-gray-700 dark:text-white/70">
               <div><h3 className="font-semibold text-gray-900 dark:text-white mb-1">What you&apos;re creating</h3><p>A Solana token (1 billion supply, fixed). Anyone can buy or sell it from minute one — no listing process, no waiting.</p></div>
               <div><h3 className="font-semibold text-gray-900 dark:text-white mb-1">How people buy and sell it</h3><p>Your token starts in a <b>bonding curve</b> — price goes up automatically as people buy, and down when they sell.</p></div>
-              <div><h3 className="font-semibold text-gray-900 dark:text-white mb-1">What it costs you</h3><ul className="space-y-1.5 list-disc pl-5"><li><b>~0.045 SOL</b> from your wallet — on-chain rent (~0.04 SOL) + 0.005 SOL platform fee (waived with a promo code).</li><li>Buyers pay a <b>1% trading fee</b> on every swap.</li></ul></div>
-              <div><h3 className="font-semibold text-gray-900 dark:text-white mb-1">Your creator allocation</h3><p>You get <b>69 million tokens (6.9%)</b> unlocking linearly over 69 days.</p></div>
-              <div><h3 className="font-semibold text-gray-900 dark:text-white mb-1">Graduation</h3><p>When the curve collects about <b>69 SOL</b>, liquidity moves to DAMM v2 automatically.</p></div>
+              <div><h3 className="font-semibold text-gray-900 dark:text-white mb-1">What it costs you</h3><ul className="space-y-1.5 list-disc pl-5"><li><b>~0.045 SOL</b> from your wallet — on-chain rent (~0.04 SOL) + 0.005 SOL platform fee (waived with a promo code).</li><li>Buyers pay an anti-sniper <b>10%→1% trading fee</b> over the first 60s, then <b>1%</b> on every swap (100% to sol.new).</li></ul></div>
+              <div><h3 className="font-semibold text-gray-900 dark:text-white mb-1">Your creator allocation</h3><p>You get <b>69 million tokens (6.9%)</b> with a <b>7-day cliff</b>, then unlocking linearly over 69 days.</p></div>
+              <div><h3 className="font-semibold text-gray-900 dark:text-white mb-1">Graduation</h3><p>When the curve collects <b>42.069 SOL</b>, liquidity moves to DAMM v2 automatically (2% migration fee).</p></div>
               <div><h3 className="font-semibold text-gray-900 dark:text-white mb-1">Live vs Test mode</h3><p>The pill in the header switches between <b className="text-green-500">live</b> (mainnet) and <b className="text-yellow-500">test</b> (devnet — free SOL to practice).</p></div>
             </div>
           </div>

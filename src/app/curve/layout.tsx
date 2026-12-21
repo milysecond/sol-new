@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = pageMeta({
   title: "Launch a token on a bonding curve — sol.new",
   description:
-    "Launch a Solana token on a Meteora bonding curve in one tap. Tradable instantly, graduates to a Meteora pool at ~69 SOL. Passkey wallet, no seed phrase.",
+    "Launch a Solana token on a Meteora bonding curve in one tap. Tradable instantly, graduates to a Meteora pool at 42.069 SOL, with 60s anti-sniper protection. Passkey wallet, no seed phrase.",
   path: "/curve",
 });
 

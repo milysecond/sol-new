@@ -8,10 +8,11 @@ import { PublicKey } from "@solana/web3.js";
 export const CLAIM_MULTISIG = "5D11hk2mBtbuabhL6EGPsTyBe2kCqt56XSdhTbc4QjrZ";
 export const CLAIM_VAULT = "Deqi6CBfo2FR2XVZXxSwmcjELy1JdbAXWDNFPzDAbtxW";
 export const CLAIM_VAULT_INDEX = 0;
-/** Old (v1) and current (v2) sol.new DBC partner configs; both use the vault as fee claimer. */
+/** All sol.new DBC partner configs (v1, v2 legacy + v3 active); all use the vault as fee claimer. */
 export const CLAIM_CONFIGS: { key: string; label: string }[] = [
   { key: "8G4yr6Q7wHvpRBGj1u9ZisY9Q95HNAxBQknaqUNanpvA", label: "v1" },
   { key: "7GtJJT6zAo3XP5uFLNWvGXnbMhUHizMTNbaWtavTU3FV", label: "v2" },
+  { key: "7p11CRFdqEWodJxkG9AJguy9fFPpoWYpcnL1jRG2Qpoz", label: "v3" },
 ];
 export const DBC_PROGRAM_ID = "dbcij3LWUppWqq96dh6gJWwBifmcGfLSB5D4DuSMaqN";
 export const WSOL_MINT = "So11111111111111111111111111111111111111112";
