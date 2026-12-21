@@ -182,7 +182,7 @@ export default function FairLaunchesPage() {
                 href="/fair"
                 className="inline-flex items-center justify-center gap-1.5 bg-green-600 hover:bg-green-500 text-white font-semibold text-sm rounded-xl py-3 px-4 transition shrink-0"
               >
-                <Rocket size={16} /> Launch Fair — Free
+                <Rocket size={16} /> Launch Fair — $1
               </Link>
             </header>
 

@@ -16,7 +16,7 @@ export type PageOgCard = {
 export const PAGE_OG_CARDS: Record<string, PageOgCard> = {
   // Fair launch
   "/fair/launches": { eyebrow: "Fair Launches", title: "Live fair launches. Same price for everyone.", subtitle: "Browse live and ended 69-minute Fair launches: countdowns, SOL raised in live USD, and one tap to join.", cta: "Browse launches", accent: "green" },
-  "/fair": { eyebrow: "Fair", title: "69-minute fair launch. Same price for everyone.", subtitle: "Zero snipers. 50% pro-rata to buyers, 47.5% Meteora LP, 2.5% to creator. Free to launch.", cta: "Launch Fair", accent: "green" },
+  "/fair": { eyebrow: "Fair", title: "69-minute fair launch. Same price for everyone.", subtitle: "Zero snipers. 50% pro-rata to buyers, 47.5% Meteora LP, 2.5% to creator. $1 to launch.", cta: "Launch Fair", accent: "green" },
 
   // Discover / info
   "/fees": { eyebrow: "Fees", title: "Launch for free. sol.new pays the costs.", subtitle: "Flat, Curve and Fair launch costs in SOL and live USD. Ongoing fees explained.", cta: "See fees", accent: "green" },
