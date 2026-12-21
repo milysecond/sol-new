@@ -153,6 +153,86 @@ export function isPendingStatus(status: string): boolean {
   return status === "Active" || status === "Approved" || status === "Draft";
 }
 
+
+/** Add thousands separators to the whole-number part of a formatted amount. */
+export function withThousands(formatted: string): string {
+  const neg = formatted.startsWith("-");
+  const body = neg ? formatted.slice(1) : formatted;
+  const [whole, frac] = body.split(".");
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${neg ? "-" : ""}${grouped}${frac !== undefined ? "." + frac : ""}`;
+}
+
+/** SOL amount with thousands separators once the whole part is >= 1,000. */
+export function formatSolGrouped(lamports: bigint | string | number, digits = 4): string {
+  return withThousands(formatSol(lamports, digits));
+}
+
+export class ClaimSelectionError extends Error {}
+
+const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
+function isAddress(value: unknown): value is string {
+  if (typeof value !== "string" || !BASE58_RE.test(value)) return false;
+  try {
+    return new PublicKey(value).toBase58() === value;
+  } catch {
+    return false;
+  }
+}
+
+function parseAddressList(value: unknown, label: string): string[] | null {
+  if (value === undefined || value === null) return null;
+  if (!Array.isArray(value)) throw new ClaimSelectionError(`${label} must be a list of addresses`);
+  if (value.length > 200) throw new ClaimSelectionError(`Too many ${label} selected`);
+  const out: string[] = [];
+  for (const item of value) {
+    const v = typeof item === "string" ? item.trim() : item;
+    if (!isAddress(v)) throw new ClaimSelectionError(`Invalid ${label === "pools" ? "pool" : "mint"} address`);
+    if (!out.includes(v)) out.push(v);
+  }
+  return out;
+}
+
+export type ClaimSelection = {
+  /** True when the caller passed a pools and/or mints filter. */
+  filtered: boolean;
+  pools: string[];
+  mints: string[];
+};
+
+/**
+ * Validate an optional per-token claim filter from the request body.
+ * Neither field present => claim every claimable pool (backward compatible).
+ */
+export function parseClaimSelection(input: { pools?: unknown; mints?: unknown } | null | undefined): ClaimSelection {
+  const pools = parseAddressList(input?.pools, "pools");
+  const mints = parseAddressList(input?.mints, "mints");
+  return { filtered: pools !== null || mints !== null, pools: pools ?? [], mints: mints ?? [] };
+}
+
+/**
+ * Apply a validated selection to the known pools.
+ * A pool matches when its pool address is in `pools` or its base mint is in `mints`.
+ * Returns only pools that currently have claimable fees.
+ */
+export function applyClaimSelection(pools: ClaimPool[], selection: ClaimSelection): ClaimPool[] {
+  if (!selection.filtered) return pools.filter(isClaimable);
+  if (selection.pools.length === 0 && selection.mints.length === 0) {
+    throw new ClaimSelectionError("Select at least one token to claim.");
+  }
+  const poolSet = new Set(selection.pools);
+  const mintSet = new Set(selection.mints);
+  return pools.filter((p) => (poolSet.has(p.pool) || mintSet.has(p.baseMint)) && isClaimable(p));
+}
+
+/** Case-insensitive match on token name, symbol, mint or pool address. */
+export function poolMatchesQuery(p: ClaimPool, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return [p.name, p.symbol, p.baseMint, p.pool].some((v) => (v || "").toLowerCase().includes(q));
+}
+
 /** Host check for the claim.sol.new subdomain (port ignored). */
 export function isClaimHost(host: string | null | undefined): boolean {
   const h = (host || "").toLowerCase().split(":")[0];

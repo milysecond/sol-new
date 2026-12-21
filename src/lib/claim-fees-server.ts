@@ -26,10 +26,12 @@ import {
   PERM_INITIATE,
   TOKEN_PROGRAM,
   WSOL_MINT,
+  ClaimSelectionError,
+  applyClaimSelection,
   chunk,
   filterOwnedPools,
+  parseClaimSelection,
   hasPerm,
-  isClaimable,
   isPendingStatus,
   parsePoolAccount,
   sortPools,
@@ -352,7 +354,10 @@ export class ClaimBuildError extends Error {
  * are already in a pending claim proposal, so the client calls this again after the
  * previous proposal confirms.
  */
-export async function buildClaimProposals(creatorStr: string): Promise<{
+export async function buildClaimProposals(
+  creatorStr: string,
+  selection?: { pools?: unknown; mints?: unknown } | null,
+): Promise<{
   creator: string;
   blockhash: string;
   lastValidBlockHeight: number;
@@ -383,13 +388,26 @@ export async function buildClaimProposals(creatorStr: string): Promise<{
       409,
     );
   }
-  const targets = pools.filter(isClaimable).filter((p) => !covered.has(p.pool));
+  let chosen: ClaimPool[];
+  let filtered = false;
+  try {
+    const sel = parseClaimSelection(selection);
+    filtered = sel.filtered;
+    chosen = applyClaimSelection(pools, sel);
+  } catch (e) {
+    if (e instanceof ClaimSelectionError) throw new ClaimBuildError(e.message, 400);
+    throw e;
+  }
+  if (filtered && chosen.length === 0) {
+    throw new ClaimBuildError("None of the selected tokens have claimable fees.", 400);
+  }
+  const targets = chosen.filter((p) => !covered.has(p.pool));
   const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
   if (targets.length === 0) {
     if (pending.length > 0) {
       return { creator: creator.toBase58(), blockhash, lastValidBlockHeight, proposal: null, remainingPools: 0, remainingBatches: 0 };
     }
-    throw new ClaimBuildError("Nothing to claim right now.");
+    throw new ClaimBuildError(filtered ? "The selected tokens are already in a pending claim proposal." : "Nothing to claim right now.");
   }
   const batches = chunk(targets, MAX_POOLS_PER_PROPOSAL);
   const group = batches[0];
