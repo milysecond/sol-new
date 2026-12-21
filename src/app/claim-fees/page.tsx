@@ -9,18 +9,21 @@ import {
 } from "@solana/wallet-adapter-react";
 import { WalletModalProvider, WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import { VersionedTransaction } from "@solana/web3.js";
-import { ExternalLink, RefreshCw } from "lucide-react";
+import { ExternalLink, RefreshCw, Search } from "lucide-react";
 import "@solana/wallet-adapter-react-ui/styles.css";
 import {
   PERM_EXECUTE,
   PERM_INITIATE,
   PERM_VOTE,
-  formatSol,
+  formatSolGrouped,
   hasPerm,
   isClaimable,
   memberOf,
+  poolMatchesQuery,
   shortKey,
+  totalClaimableLamports,
   type ClaimOverview,
+  type ClaimPool,
   type ClaimProposal,
 } from "@/lib/claim-fees";
 import { btnPrimary, btnSecondary } from "@/lib/ui-buttons";
@@ -78,6 +81,9 @@ function ClaimApp() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<Note>(null);
+  /** Pool addresses the user has ticked. null until the first load, then defaults to every claimable pool. */
+  const [selected, setSelected] = useState<Set<string> | null>(null);
+  const [query, setQuery] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -102,9 +108,37 @@ function ClaimApp() {
   const claimable = useMemo(() => (data ? data.pools.filter(isClaimable) : []), [data]);
   const pendingClaims = data ? data.proposals.filter((p) => p.isClaim && !p.stale) : [];
   const coveredPools = new Set(pendingClaims.flatMap((p) => p.pools));
-  const uncovered =
-    pendingClaims.some((p) => p.pools.length === 0) ? [] : claimable.filter((p) => !coveredPools.has(p.pool));
+  const unknownPending = pendingClaims.some((p) => p.pools.length === 0);
+  const coveredKey = [...coveredPools].sort().join(",");
+  const uncovered = useMemo(
+    () => (unknownPending ? [] : claimable.filter((p) => !coveredKey.split(",").includes(p.pool))),
+    [claimable, unknownPending, coveredKey],
+  );
   const nothingToPropose = uncovered.length === 0;
+  const uncoveredIds = useMemo(() => new Set(uncovered.map((p) => p.pool)), [uncovered]);
+  // Drop pools that are no longer claimable (or are now in a pending proposal) from the selection.
+  useEffect(() => {
+    if (!data) return;
+    setSelected((prev) => {
+      if (prev === null) return new Set(uncoveredIds);
+      const next = new Set([...prev].filter((id) => uncoveredIds.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [data, uncoveredIds]);
+  const selectedPools = useMemo(
+    () => (selected ? uncovered.filter((p) => selected.has(p.pool)) : uncovered),
+    [selected, uncovered],
+  );
+  const selectedLamports = totalClaimableLamports(selectedPools);
+  const allSelected = uncovered.length > 0 && selectedPools.length === uncovered.length;
+  const visiblePools = useMemo(() => (data ? data.pools.filter((p) => poolMatchesQuery(p, query)) : []), [data, query]);
+  const togglePool = (id: string) =>
+    setSelected((prev) => {
+      const next = new Set(prev ?? uncoveredIds);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   const signAndSend = async (b64: string): Promise<string> => {
     if (!signTransaction) throw new Error("This wallet can't sign transactions");
@@ -114,8 +148,15 @@ function ClaimApp() {
     return sig;
   };
 
-  const createProposals = async () => {
+  const createProposals = async (only?: ClaimPool[]) => {
     if (!me) return;
+    const chosen = only ?? selectedPools;
+    if (chosen.length === 0) {
+      setNote({ kind: "err", text: "Select at least one token to claim." });
+      return;
+    }
+    // Only send a filter when the user picked a subset, so "all" keeps the original behaviour.
+    const filter = only || chosen.length !== uncovered.length ? { pools: chosen.map((p) => p.pool) } : {};
     setBusy("create");
     setNote({ kind: "info", text: "Building proposal…" });
     let last = "";
@@ -127,7 +168,7 @@ function ClaimApp() {
         const built = await postJson<{
           proposal: { transactionIndex: number; transaction: string } | null;
           remainingBatches: number;
-        }>("/api/claim-fees/build", { action: "create", creator: me });
+        }>("/api/claim-fees/build", { action: "create", creator: me, ...filter });
         if (!built.proposal) break;
         setNote({
           kind: "info",
@@ -200,13 +241,13 @@ function ClaimApp() {
           <div>
             <div className="text-xs text-gray-500 dark:text-white/50">Total claimable</div>
             <div className="text-2xl font-bold" data-testid="total-claimable">
-              {data ? `${formatSol(data.totalClaimableLamports)} SOL` : loading ? "…" : "—"}
+              {data ? `${formatSolGrouped(data.totalClaimableLamports)} SOL` : loading ? "…" : "—"}
             </div>
           </div>
           <div>
             <div className="text-xs text-gray-500 dark:text-white/50">Vault balance</div>
             <div className="text-2xl font-bold" data-testid="vault-balance">
-              {data ? `${formatSol(data.vaultLamports)} SOL` : loading ? "…" : "—"}
+              {data ? `${formatSolGrouped(data.vaultLamports)} SOL` : loading ? "…" : "—"}
             </div>
             {data && (
               <a
@@ -223,15 +264,74 @@ function ClaimApp() {
 
         <section className="space-y-2">
           <div className="flex items-center justify-between">
-            <h2 className="font-semibold">Pools</h2>
+            <h2 className="font-semibold">Tokens</h2>
             <button className="text-xs text-gray-500 dark:text-white/50 inline-flex items-center gap-1" onClick={() => void load()}>
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} /> Refresh
             </button>
           </div>
           {data && data.pools.length === 0 && <div className={`${card} text-sm`}>No pools found.</div>}
+          {data && data.pools.length > 3 && (
+            <label className="relative block">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search by name, symbol or mint"
+                aria-label="Search tokens"
+                data-testid="token-search"
+                className="w-full rounded-xl border border-black/10 dark:border-white/15 bg-transparent py-2 pl-9 pr-3 text-sm outline-none focus:border-black/30 dark:focus:border-white/40"
+              />
+            </label>
+          )}
+          {uncovered.length > 0 && (
+            <div className="flex items-center justify-between text-xs text-gray-500 dark:text-white/50">
+              <span data-testid="selection-count">
+                {selectedPools.length} of {uncovered.length} claimable selected
+              </span>
+              <div className="flex gap-3">
+                <button
+                  className="underline disabled:no-underline disabled:opacity-40"
+                  disabled={allSelected}
+                  onClick={() => setSelected(new Set(uncoveredIds))}
+                  data-testid="select-all"
+                >
+                  Select all
+                </button>
+                <button
+                  className="underline disabled:no-underline disabled:opacity-40"
+                  disabled={selectedPools.length === 0}
+                  onClick={() => setSelected(new Set())}
+                  data-testid="clear-selection"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+          )}
+          {data && data.pools.length > 0 && visiblePools.length === 0 && (
+            <div className={`${card} text-sm text-gray-500 dark:text-white/50`}>No tokens match “{query}”.</div>
+          )}
           <ul className="space-y-2" data-testid="pool-list">
-            {data?.pools.map((p) => (
-              <li key={p.pool} className={`${card} flex items-center gap-3`}>
+            {visiblePools.map((p) => {
+              const selectable = uncoveredIds.has(p.pool);
+              const checked = selectable && (selected ? selected.has(p.pool) : true);
+              const pendingHere = coveredPools.has(p.pool);
+              return (
+              <li
+                key={p.pool}
+                className={`${card} flex items-center gap-3 ${checked ? "border-black/40 dark:border-white/40" : ""}`}
+                data-selected={checked ? "true" : "false"}
+              >
+                <input
+                  type="checkbox"
+                  className="h-5 w-5 shrink-0 accent-black dark:accent-white disabled:opacity-30"
+                  checked={checked}
+                  disabled={!selectable}
+                  onChange={() => togglePool(p.pool)}
+                  aria-label={`Select ${p.name || p.symbol || shortKey(p.baseMint)}`}
+                  data-testid="pool-checkbox"
+                />
                 {p.icon ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={p.icon} alt="" className="h-10 w-10 rounded-full object-cover" />
@@ -243,7 +343,9 @@ function ClaimApp() {
                     {p.name || shortKey(p.baseMint)} {p.symbol && <span className="text-gray-500 dark:text-white/50">{p.symbol}</span>}
                   </div>
                   <div className="flex flex-wrap gap-x-3 text-xs text-gray-500 dark:text-white/50">
-                    <span>config {p.configLabel}</span>
+                    <span>Partner fee · config {p.configLabel}</span>
+                    <span>{shortKey(p.baseMint)}</span>
+                    {pendingHere && <span className="text-amber-600">In pending proposal</span>}
                     <span>{p.graduated ? "Graduated" : "On curve"}</span>
                     <a className="inline-flex items-center gap-0.5 underline" href={`${SOLSCAN}/token/${p.baseMint}`} target="_blank" rel="noreferrer">
                       Solscan <ExternalLink className="h-3 w-3" />
@@ -253,9 +355,24 @@ function ClaimApp() {
                     </a>
                   </div>
                 </div>
-                <div className="text-right font-semibold whitespace-nowrap">{formatSol(p.partnerQuoteFee)} SOL</div>
+                <div className="flex flex-col items-end gap-1">
+                  <div className="text-right font-semibold whitespace-nowrap">{formatSolGrouped(p.partnerQuoteFee)} SOL</div>
+                  {selectable && (
+                    <button
+                      className="rounded-full border border-black/15 dark:border-white/20 px-3 py-1 text-xs font-semibold disabled:opacity-40"
+                      disabled={
+                        !member || !hasPerm(member.mask, PERM_INITIATE) || busy !== null
+                      }
+                      onClick={() => void createProposals([p])}
+                      data-testid="claim-one"
+                    >
+                      Claim
+                    </button>
+                  )}
+                </div>
               </li>
-            ))}
+              );
+            })}
           </ul>
         </section>
 
@@ -278,24 +395,28 @@ function ClaimApp() {
               !member ||
               !hasPerm(member.mask, PERM_INITIATE) ||
               nothingToPropose ||
+              selectedPools.length === 0 ||
               busy !== null
             }
             onClick={() => void createProposals()}
+            data-testid="claim-selected"
           >
             {busy === "create"
               ? "Working…"
               : nothingToPropose && pendingClaims.length > 0
                 ? "Claim proposal pending"
-                : pendingClaims.length > 0
-                  ? "Create next claim proposal"
-                  : `Create claim proposal${uncovered.length > 2 ? "s" : ""}`}
+                : nothingToPropose
+                  ? "Nothing to claim"
+                  : selectedPools.length === 0
+                    ? "Select a token to claim"
+                    : `Claim ${allSelected ? "all" : "selected"} (${selectedPools.length} token${selectedPools.length === 1 ? "" : "s"} — ${formatSolGrouped(selectedLamports)} SOL)`}
           </button>
           <p className="text-xs text-gray-500 dark:text-white/50">
             The wallet creating proposals pays the proposal rent and fees: keep about 0.01 SOL in it.
           </p>
-          {uncovered.length > 2 && (
+          {selectedPools.length > 2 && (
             <p className="text-xs text-gray-500 dark:text-white/50">
-              {uncovered.length} pools need {Math.ceil(uncovered.length / 2)} proposals (max 2 pools per transaction). You&apos;ll sign each one.
+              {selectedPools.length} tokens need {Math.ceil(selectedPools.length / 2)} proposals (max 2 tokens per transaction). You&apos;ll sign each one.
             </p>
           )}
           {connected && (

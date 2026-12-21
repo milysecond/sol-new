@@ -6,8 +6,13 @@ import {
   CLAIM_VAULT,
   TOKEN_PROGRAM,
   WSOL_MINT,
+  ClaimSelectionError,
+  applyClaimSelection,
   chunk,
   claimHostRewrite,
+  formatSolGrouped,
+  parseClaimSelection,
+  poolMatchesQuery,
   filterOwnedPools,
   formatSol,
   hasPerm,
@@ -129,4 +134,72 @@ test("proposal instructions: create vault tx + proposal + creator approval", () 
   const tx = compileOuter(creator, ixs, "11111111111111111111111111111111");
   assert.equal(tx.message.staticAccountKeys[0].toBase58(), creator.toBase58());
   assert.ok(versionedTxSize(tx) > 200 && versionedTxSize(tx) < 1232);
+});
+
+const POOL_A = "4nMr6cTfXqUYtPeTkKqKZtU7F2MKYzBrU2MGRe8y9dUL";
+const POOL_B = "G9pKhpZiz86ogMytb83bX4F6Vv9DbdgcXJi2TTr3kp4d";
+const POOL_C = "5XQcCrVy57V4iP2u8PateCGk3a1DHfEKMSPagPJMYniG";
+const MINT_B = "Hevvn81e8TEAagdJY5fzGJAZVqQs3BtQkRJGCaGLcUoS";
+const MINT_C = "Deqi6CBfo2FR2XVZXxSwmcjELy1JdbAXWDNFPzDAbtxW";
+const named = (id: string, mint: string, fee: string, name = "", symbol = ""): ClaimPool => ({
+  ...pool(id, V1, fee), baseMint: mint, name, symbol,
+});
+const three = () => [
+  named(POOL_A, MINT_A, "3497836322", "Alpha", "ALPHA"),
+  named(POOL_B, MINT_B, "2167200046", "Beta", "BETA"),
+  named(POOL_C, MINT_C, "0", "Gamma", "GAMMA"),
+];
+const pick = (input: { pools?: unknown; mints?: unknown } | null) =>
+  applyClaimSelection(three(), parseClaimSelection(input)).map((p) => p.pool);
+
+test("selection: no filter keeps every claimable pool (backward compatible)", () => {
+  assert.deepEqual(parseClaimSelection(undefined), { filtered: false, pools: [], mints: [] });
+  assert.deepEqual(parseClaimSelection({}), { filtered: false, pools: [], mints: [] });
+  assert.deepEqual(parseClaimSelection({ pools: null, mints: null }).filtered, false);
+  assert.deepEqual(pick(null), [POOL_A, POOL_B]);
+  assert.deepEqual(pick({}), [POOL_A, POOL_B]);
+});
+
+test("selection: single token by pool or by mint", () => {
+  assert.deepEqual(pick({ pools: [POOL_B] }), [POOL_B]);
+  assert.deepEqual(pick({ mints: [MINT_A] }), [POOL_A]);
+  assert.deepEqual(pick({ pools: [POOL_A, POOL_A] }), [POOL_A]);
+});
+
+test("selection: multi-token subset", () => {
+  assert.deepEqual(pick({ pools: [POOL_A, POOL_B] }), [POOL_A, POOL_B]);
+  assert.deepEqual(pick({ pools: [POOL_B], mints: [MINT_A] }), [POOL_A, POOL_B]);
+  // a pool with no claimable fees is not returned even if selected
+  assert.deepEqual(pick({ pools: [POOL_A, POOL_C] }), [POOL_A]);
+});
+
+test("selection: empty or unmatched selection yields nothing claimable", () => {
+  assert.throws(() => pick({ pools: [] }), ClaimSelectionError);
+  assert.throws(() => pick({ pools: [], mints: [] }), /Select at least one token/);
+  assert.deepEqual(pick({ pools: [POOL_C] }), []);
+  assert.deepEqual(pick({ pools: ["5D11hk2mBtbuabhL6EGPsTyBe2kCqt56XSdhTbc4QjrZ"] }), []);
+});
+
+test("selection: invalid addresses and shapes are rejected", () => {
+  assert.throws(() => parseClaimSelection({ pools: "abc" }), /pools must be a list/);
+  assert.throws(() => parseClaimSelection({ pools: ["not-a-key"] }), /Invalid pool address/);
+  assert.throws(() => parseClaimSelection({ pools: [123] }), /Invalid pool address/);
+  assert.throws(() => parseClaimSelection({ mints: ["0OIl"] }), /Invalid mint address/);
+  assert.throws(() => parseClaimSelection({ pools: Array(201).fill(POOL_A) }), /Too many/);
+});
+
+test("search matches name, symbol, mint or pool", () => {
+  const [a, b] = three();
+  assert.equal(poolMatchesQuery(a, ""), true);
+  assert.equal(poolMatchesQuery(a, "alph"), true);
+  assert.equal(poolMatchesQuery(b, "beta"), true);
+  assert.equal(poolMatchesQuery(b, MINT_B.slice(0, 6)), true);
+  assert.equal(poolMatchesQuery(b, POOL_B.slice(-5)), true);
+  assert.equal(poolMatchesQuery(a, "gamma"), false);
+});
+
+test("formatSolGrouped adds thousands commas at >= 1,000 SOL", () => {
+  assert.equal(formatSolGrouped("6442836223"), "6.4428");
+  assert.equal(formatSolGrouped("1234567890000"), "1,234.5678");
+  assert.equal(formatSolGrouped("1234567890000000", 2), "1,234,567.89");
 });
