@@ -20,7 +20,7 @@ type Mode = {
 const MODES: Mode[] = [
   {
     name: "Flat",
-    href: "/create",
+    href: "/create?type=flat",
     tagline: "Just a token. No bonding curve.",
     sponsoredSol: 0.0133,
     sponsoredNote: "On-chain rent, Metaplex metadata, network fee",

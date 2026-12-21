@@ -1,48 +1,87 @@
 "use client";
 
 import Link from "next/link";
-import { Sparkles, TrendingUp } from "lucide-react";
-import { btnSecondary } from "@/lib/ui-buttons";
+import { ChevronDown, Scale, Sparkles, TrendingUp } from "lucide-react";
 import { CURVE_GRADUATION_SOL } from "@/lib/curve-launch";
+import { createLaunchHref, type CreateLaunchChoice } from "@/lib/create-launch-choice";
 
 /**
- * Flat vs Curve picker shown at the top of /create and /curve.
- * Flat (/create): plain SPL token, LP added later on /pool, sol.new pays rent.
- * Curve (/curve): token + Meteora bonding curve in one tx, tradable instantly.
+ * Curve-first launch picker shown at the top of /create, /curve and /fair.
+ * Curve is the hero: free launch, tradable instantly, graduates at 42.069 SOL.
+ * Flat and Fair are tucked under a compact "More launch types" disclosure so
+ * first-time creators land on Curve, while power users can switch in one tap.
+ * The disclosure opens automatically when Flat or Fair is the active flow.
  */
-export function LaunchTypeChoice({ active }: { active: "flat" | "curve" }) {
-  const card = `${btnSecondary} !whitespace-normal !rounded-2xl !justify-start !items-start flex-col text-left !gap-0.5 py-2.5 w-full`;
-  const on = "!border-orange-400 !bg-orange-500/10 ring-1 ring-orange-400/40";
+export function LaunchTypeChoice({ active }: { active: CreateLaunchChoice }) {
+  const secondaryActive = active !== "curve";
+  const pill =
+    "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition min-h-[32px]";
+  const pillIdle =
+    "border-black/10 dark:border-white/10 text-gray-600 dark:text-white/60 hover:border-orange-400/50 hover:text-gray-900 dark:hover:text-white";
+  const pillOn = "border-orange-400 bg-orange-500/10 text-gray-900 dark:text-white ring-1 ring-orange-400/40";
+
   return (
-    <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Launch type" data-testid="launch-type">
+    <div className="space-y-2" data-testid="launch-type">
       <Link
-        href="/create"
-        role="radio"
-        aria-checked={active === "flat"}
-        data-testid="launch-type-flat"
-        className={`${card} ${active === "flat" ? on : ""}`}
-      >
-        <span className="inline-flex items-center gap-1.5 text-sm font-bold">
-          <Sparkles size={14} className="text-orange-500" aria-hidden /> Flat
-        </span>
-        <span className="text-[11px] font-normal leading-snug text-gray-500 dark:text-white/50">
-          Just the token · add liquidity later · free, sol.new pays
-        </span>
-      </Link>
-      <Link
-        href="/curve"
-        role="radio"
-        aria-checked={active === "curve"}
+        href={createLaunchHref("curve")}
+        aria-current={active === "curve" ? "page" : undefined}
         data-testid="launch-type-curve"
-        className={`${card} ${active === "curve" ? on : ""}`}
+        data-active={active === "curve" ? "true" : "false"}
+        className={
+          "flex items-start gap-3 rounded-2xl border p-3 transition " +
+          (active === "curve"
+            ? "border-orange-400 bg-orange-500/10 ring-1 ring-orange-400/40"
+            : "border-black/10 dark:border-white/10 hover:border-orange-400/50")
+        }
       >
-        <span className="inline-flex items-center gap-1.5 text-sm font-bold">
-          <TrendingUp size={14} className="text-orange-500" aria-hidden /> Curve
+        <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-500 text-white">
+          <TrendingUp size={18} aria-hidden />
         </span>
-        <span className="text-[11px] font-normal leading-snug text-gray-500 dark:text-white/50">
-          Tradable instantly · graduates at {CURVE_GRADUATION_SOL} SOL · free, sol.new pays
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-2">
+            <span className="text-sm font-bold text-gray-900 dark:text-white">Curve launch</span>
+            <span className="rounded-full bg-orange-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-orange-600 dark:text-orange-400">
+              Recommended
+            </span>
+          </span>
+          <span className="mt-0.5 block text-[11px] leading-snug text-gray-500 dark:text-white/50">
+            Free launch · tradable instantly on Jupiter, Photon, Axiom &amp; GMGN · graduates at{" "}
+            {CURVE_GRADUATION_SOL} SOL to Meteora
+          </span>
         </span>
       </Link>
+
+      <details className="group" open={secondaryActive} data-testid="launch-type-more">
+        <summary
+          className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-full px-1 py-0.5 text-[11px] font-medium text-gray-500 hover:text-gray-900 dark:text-white/45 dark:hover:text-white [&::-webkit-details-marker]:hidden"
+          data-testid="launch-type-more-toggle"
+        >
+          <ChevronDown size={12} className="transition-transform group-open:rotate-180" aria-hidden />
+          {secondaryActive ? "Other launch types" : "More launch types (Flat / Fair)"}
+        </summary>
+        <div className="mt-1.5 flex flex-wrap gap-1.5" role="group" aria-label="Other launch types">
+          <Link
+            href={createLaunchHref("flat")}
+            aria-current={active === "flat" ? "page" : undefined}
+            data-testid="launch-type-flat"
+            className={pill + " " + (active === "flat" ? pillOn : pillIdle)}
+            title="Just the token · add liquidity later · free, sol.new pays"
+          >
+            <Sparkles size={12} className="text-orange-500" aria-hidden /> Flat
+            <span className="font-normal text-gray-400 dark:text-white/40">· just the token</span>
+          </Link>
+          <Link
+            href={createLaunchHref("fair")}
+            aria-current={active === "fair" ? "page" : undefined}
+            data-testid="launch-type-fair"
+            className={pill + " " + (active === "fair" ? pillOn : pillIdle)}
+            title="69-minute fair launch · same price for everyone · free, sol.new pays"
+          >
+            <Scale size={12} className="text-green-500" aria-hidden /> Fair
+            <span className="font-normal text-gray-400 dark:text-white/40">· same price for all</span>
+          </Link>
+        </div>
+      </details>
     </div>
   );
 }

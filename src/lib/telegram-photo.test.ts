@@ -349,8 +349,8 @@ test("every launch route passes the image and metadata URI to the notifier", () 
   assert.match(fairCall.slice(0, 600), /metadataUri: uri/);
   // Flat, Curve, Genesis, Pump, Bags, Meteora and Float all save through POST /api/token.
   for (const [file, type] of [
-    ["src/app/create/page.tsx", "flat"],
-    ["src/app/curve/page.tsx", "curve"],
+    ["src/app/create/flat-create.tsx", "flat"],
+    ["src/app/curve/curve-launch.tsx", "curve"],
     ["src/app/token/page.tsx", "genesis"],
     ["src/app/float/page.tsx", "float"],
     ["src/app/launch/page.tsx", "pump"],
