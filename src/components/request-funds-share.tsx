@@ -116,7 +116,7 @@ export function RequestFundsShare({ publicKey, variant = "full", className = "" 
   };
 
   const btn =
-    "flex flex-col items-center justify-center gap-1 rounded-xl border border-black/10 dark:border-white/10 bg-black/[0.03] dark:bg-white/[0.04] hover:bg-violet-500/10 hover:border-violet-500/30 px-2 py-2.5 transition text-[10px] font-medium text-gray-600 dark:text-white/70 min-h-[64px]";
+    "group flex flex-col items-center justify-center gap-1.5 rounded-xl border border-zinc-900/10 dark:border-white/[0.10] bg-zinc-900/[0.025] dark:bg-[#151221]/90 hover:bg-violet-500/10 hover:border-violet-500/40 px-2 py-2.5 transition text-[10px] font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white min-h-[64px]";
 
   const row = (
     <div className={`grid grid-cols-5 gap-2 ${className}`}>
@@ -126,7 +126,7 @@ export function RequestFundsShare({ publicKey, variant = "full", className = "" 
         className={btn}
         aria-label="Request via SMS"
       >
-        <MessageCircle className="w-5 h-5 text-emerald-500" />
+        <MessageCircle className="w-5 h-5 text-zinc-700 dark:text-zinc-200 group-hover:text-violet-600 dark:group-hover:text-violet-300 transition-colors" />
         SMS
       </a>
       <a
@@ -137,7 +137,7 @@ export function RequestFundsShare({ publicKey, variant = "full", className = "" 
         className={btn}
         aria-label="Request via WhatsApp"
       >
-        <WhatsAppIcon className="w-5 h-5 text-[#25D366]" />
+        <WhatsAppIcon className="w-5 h-5 text-zinc-700 dark:text-zinc-200 group-hover:text-violet-600 dark:group-hover:text-violet-300 transition-colors" />
         WhatsApp
       </a>
       <a
@@ -148,7 +148,7 @@ export function RequestFundsShare({ publicKey, variant = "full", className = "" 
         className={btn}
         aria-label="Request via Telegram"
       >
-        <TelegramIcon className="w-5 h-5 text-[#2AABEE]" />
+        <TelegramIcon className="w-5 h-5 text-zinc-700 dark:text-zinc-200 group-hover:text-violet-600 dark:group-hover:text-violet-300 transition-colors" />
         Telegram
       </a>
       <button
@@ -157,7 +157,7 @@ export function RequestFundsShare({ publicKey, variant = "full", className = "" 
         className={btn}
         aria-label="Share request on X"
       >
-        <XIcon className="w-5 h-5" />
+        <XIcon className="w-5 h-5 text-zinc-900 dark:text-white group-hover:text-violet-600 dark:group-hover:text-violet-300 transition-colors" />
         X
       </button>
       <button
@@ -167,9 +167,9 @@ export function RequestFundsShare({ publicKey, variant = "full", className = "" 
         aria-label="Share"
       >
         {copied ? (
-          <Check className="w-5 h-5 text-green-500" />
+          <Check className="w-5 h-5 text-violet-500 dark:text-violet-300" />
         ) : (
-          <Share2 className="w-5 h-5 text-violet-500" />
+          <Share2 className="w-5 h-5 text-violet-600 dark:text-violet-400 group-hover:text-violet-500 dark:group-hover:text-violet-300 transition-colors" />
         )}
         {copied ? "Copied" : "More"}
       </button>
@@ -179,17 +179,17 @@ export function RequestFundsShare({ publicKey, variant = "full", className = "" 
   if (variant === "compact") return row;
 
   return (
-    <div className="rounded-xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] p-3 space-y-3">
+    <div className="rounded-2xl border border-zinc-900/10 dark:border-white/[0.10] bg-white/95 dark:bg-[#0f0d17] p-3.5 space-y-3 shadow-sm dark:shadow-none">
       <div className="flex items-start justify-between gap-2">
         <div>
-          <p className="text-sm font-semibold">Ask for funds</p>
-          <p className="text-[11px] text-gray-500 dark:text-white/45">
+          <p className="text-sm font-semibold text-zinc-950 dark:text-zinc-50">Ask for funds</p>
+          <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
             SMS · WhatsApp · Telegram · X — your address + pay link
           </p>
         </div>
       </div>
       <label className="block space-y-1">
-        <span className="text-[10px] uppercase tracking-wide text-gray-400">
+        <span className="text-[10px] uppercase tracking-wide text-zinc-400 dark:text-zinc-500">
           Amount (optional)
         </span>
         <input
@@ -197,7 +197,7 @@ export function RequestFundsShare({ publicKey, variant = "full", className = "" 
           onChange={(e) => setAmountHint(e.target.value)}
           placeholder="e.g. 0.5 SOL or $20"
           maxLength={40}
-          className="w-full rounded-lg border border-black/10 dark:border-white/10 bg-black/5 dark:bg-white/5 px-3 py-2 text-sm"
+          className="w-full rounded-xl border border-zinc-900/10 dark:border-white/[0.10] bg-zinc-900/[0.03] dark:bg-[#151221] px-3 py-2 text-sm text-zinc-950 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none focus:border-violet-500/50"
         />
       </label>
       {row}

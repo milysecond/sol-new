@@ -70,7 +70,7 @@ export function WalletShell({ children }: { children: React.ReactNode }) {
     : null;
 
   return (
-    <div className="min-h-screen bg-white dark:bg-black text-gray-900 dark:text-white flex flex-col pb-20 sm:pb-0">
+    <div className="min-h-screen bg-[#f7f7fa] dark:bg-[#07060b] text-zinc-950 dark:text-zinc-50 flex flex-col pb-20 sm:pb-0">
       <Navbar />
       <main className="flex-1 w-full min-w-0 pb-4 sm:pb-8">
         {pathname === "/wallet/get" && (
@@ -87,20 +87,25 @@ export function WalletShell({ children }: { children: React.ReactNode }) {
         )}
         <ConnectGate action="view your wallet">
           <div className="mx-auto w-full max-w-2xl px-3 sm:px-6 py-3 sm:py-6 space-y-2.5 sm:space-y-3">
-            <div className="sticky top-0 z-20 flex items-center justify-between gap-2 bg-white/95 dark:bg-black/95 backdrop-blur border border-black/10 dark:border-white/10 rounded-xl px-3 py-2.5 sm:px-4 sm:py-3">
+            <div className="sticky top-0 z-20 flex items-center justify-between gap-2 bg-white/95 dark:bg-[#0f0d17]/95 backdrop-blur-xl border border-zinc-900/10 dark:border-white/[0.10] rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3 shadow-sm dark:shadow-[0_8px_28px_rgba(0,0,0,0.45)]">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-fuchsia-500/20 flex items-center justify-center shrink-0">
-                  <Wallet size={18} className="text-fuchsia-400 sm:hidden" />
-                  <Wallet size={20} className="text-fuchsia-400 hidden sm:block" />
+                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-violet-500/12 dark:bg-violet-500/18 ring-1 ring-inset ring-violet-500/25 flex items-center justify-center shrink-0">
+                  <Wallet size={18} className="text-violet-600 dark:text-violet-300 sm:hidden" />
+                  <Wallet size={20} className="text-violet-600 dark:text-violet-300 hidden sm:block" />
                 </div>
                 <div className="min-w-0">
                   {balLabel !== null ? (
-                    <p className="text-fuchsia-500 dark:text-fuchsia-400 font-mono font-bold text-base sm:text-lg leading-tight">
-                      <SolBalance sol={balance} solText={balLabel} hide={hideBalances} />
+                    <p className="text-zinc-950 dark:text-zinc-50 font-mono font-bold text-base sm:text-lg leading-tight">
+                      <SolBalance
+                        sol={balance}
+                        solText={balLabel}
+                        hide={hideBalances}
+                        usdClassName="text-zinc-500 dark:text-violet-300/75 font-normal"
+                      />
                     </p>
                   ) : (
-                    <p className="text-fuchsia-500 dark:text-fuchsia-400 font-mono font-bold text-base sm:text-lg leading-tight flex items-center gap-2">
-                      <Spinner size={16} className="text-fuchsia-400" />
+                    <p className="text-zinc-950 dark:text-zinc-50 font-mono font-bold text-base sm:text-lg leading-tight flex items-center gap-2">
+                      <Spinner size={16} className="text-violet-400" />
                       <span className="text-sm font-normal opacity-60">fetching…</span>
                     </p>
                   )}
@@ -111,7 +116,7 @@ export function WalletShell({ children }: { children: React.ReactNode }) {
                     className="text-left max-w-full group"
                     title={publicKey || undefined}
                   >
-                    <p className="text-gray-500 dark:text-white/50 text-[11px] sm:text-xs font-mono truncate select-none group-active:text-fuchsia-400">
+                    <p className="text-zinc-500 dark:text-zinc-400 text-[11px] sm:text-xs font-mono truncate select-none group-active:text-violet-400">
                       {idLabel}
                       {walletKind === "external" && (
                         <span className="ml-1.5 text-[10px] font-sans text-violet-500 dark:text-violet-400">
@@ -164,8 +169,8 @@ export function WalletShell({ children }: { children: React.ReactNode }) {
                   }}
                   className={`flex-1 min-w-[3.25rem] min-h-[48px] flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 rounded-full text-[10px] sm:text-[11px] font-semibold touch-manipulation select-none transition cursor-pointer active:scale-95 ${
                     activeTab === t.id
-                      ? "bg-black text-white dark:bg-white dark:text-black border border-transparent"
-                      : "bg-black/5 dark:bg-white/5 text-gray-500 dark:text-white/50 border border-black/10 dark:border-white/10"
+                      ? "bg-violet-600 text-white border border-violet-400/40 shadow-[0_0_16px_rgba(124,58,237,0.4)]"
+                      : "bg-white/85 dark:bg-[#13101e] text-zinc-600 dark:text-zinc-400 border border-zinc-900/10 dark:border-white/[0.10] hover:border-violet-500/35 hover:text-zinc-950 dark:hover:text-zinc-100"
                   }`}
                 >
                   <t.icon size={15} />

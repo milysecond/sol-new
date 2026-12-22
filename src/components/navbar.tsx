@@ -210,7 +210,7 @@ export function Navbar() {
 
   return (
     <nav className="sticky top-0 z-[80]">
-      <div ref={headerRef} className="sticky top-0 z-[80] border-b border-black/10 dark:border-white/10 bg-white/90 dark:bg-black/90 backdrop-blur-md safe-top">
+      <div ref={headerRef} className="sticky top-0 z-[80] border-b border-zinc-900/10 dark:border-white/[0.09] bg-[#f7f7fa]/90 dark:bg-[#07060b]/88 backdrop-blur-xl safe-top">
         <div className="flex items-center justify-between gap-1.5 sm:gap-2 px-2 sm:px-5 lg:px-6 py-2 sm:py-3 max-w-[1400px] mx-auto w-full">
           <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             {/* Logo first (leftmost) — menu activator in sidebar mode */}
@@ -226,9 +226,9 @@ export function Navbar() {
                 aria-label="Open app menu"
                 title="Menu · double-tap for directory"
               >
-                <img src="/icon-192.png" alt="sol.new" className="w-8 h-8 rounded-lg" />
+                <img src="/icon-192.png" alt="sol.new" className="w-8 h-8 rounded-xl sol-brand-mark" />
                 <span className="text-lg sm:text-xl font-bold tracking-tight hidden md:inline">
-                  sol<span className="text-purple-500 dark:text-purple-400">.new</span>
+                  sol<span className="text-violet-600 dark:text-violet-400">.new</span>
                 </span>
               </button>
             ) : (
@@ -237,9 +237,9 @@ export function Navbar() {
                 onDoubleClick={() => router.push("/dir")}
                 className="flex items-center gap-2 shrink-0 min-h-[40px] pl-0.5 pr-1 justify-center rounded-xl"
               >
-                <img src="/icon-192.png" alt="sol.new" className="w-8 h-8 rounded-lg" />
+                <img src="/icon-192.png" alt="sol.new" className="w-8 h-8 rounded-xl sol-brand-mark" />
                 <span className="text-lg sm:text-xl font-bold tracking-tight hidden md:inline">
-                  sol<span className="text-purple-500 dark:text-purple-400">.new</span>
+                  sol<span className="text-violet-600 dark:text-violet-400">.new</span>
                 </span>
               </Link>
             )}
@@ -326,11 +326,11 @@ export function Navbar() {
                   aria-expanded={showMenu}
                   aria-haspopup="menu"
                   data-header-wallet=""
-                  className="flex shrink-0 items-center gap-1.5 sm:gap-2 bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-2 sm:px-3 py-2 min-h-[40px] text-xs sm:text-sm hover:border-purple-400/30 transition cursor-pointer"
+                  className="flex shrink-0 items-center gap-1.5 sm:gap-2 bg-white/85 dark:bg-[#151221]/90 border border-zinc-900/12 dark:border-white/[0.11] rounded-full px-2.5 sm:px-3.5 py-1.5 min-h-[38px] sm:min-h-[40px] text-xs sm:text-sm hover:border-violet-500/45 transition cursor-pointer"
                 >
                   <Wallet size={14} className="hidden text-purple-500 dark:text-purple-400" />
                   {balance !== null ? (
-                    <span className="text-purple-600 dark:text-purple-400 font-mono">
+                    <span className="text-zinc-950 dark:text-zinc-50 font-mono font-semibold">
                       {hideBalances ? (
                         "••••"
                       ) : (
@@ -363,7 +363,7 @@ export function Navbar() {
                       />
                       <div
                         role="menu"
-                        className="fixed z-[210] bg-white dark:bg-black border border-black/10 dark:border-white/10 rounded-xl overflow-y-auto max-h-[min(70vh,520px)] min-w-[240px] w-[min(100vw-1rem,320px)] shadow-2xl"
+                        className="fixed z-[210] bg-white dark:bg-[#0f0d17] border border-zinc-900/12 dark:border-white/[0.11] rounded-2xl overflow-y-auto max-h-[min(70vh,520px)] min-w-[240px] w-[min(100vw-1rem,320px)] shadow-2xl"
                         style={{ top: menuPos.top, right: menuPos.right }}
                       >
                       <div className="px-4 py-3 border-b border-black/10 dark:border-white/10">
@@ -557,7 +557,7 @@ export function Navbar() {
                   type="button"
                   onClick={() => void connect()}
                   disabled={loading}
-                  className="bg-purple-600 hover:bg-purple-500 text-white text-sm font-medium rounded-xl px-3.5 py-2 min-h-[40px] transition cursor-pointer disabled:opacity-50"
+                  className="bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold rounded-full px-4 py-2 min-h-[38px] sm:min-h-[40px] shadow-[0_0_18px_rgba(124,58,237,0.35)] ring-1 ring-inset ring-white/15 transition cursor-pointer disabled:opacity-50"
                 >
                   {loading ? "..." : "Connect"}
                 </button>
@@ -583,7 +583,7 @@ export function Navbar() {
       <TestModeBanner />
 
       {/* Phone bottom nav */}
-      <div className="fixed bottom-0 left-0 right-0 z-[90] sm:hidden bg-white/95 dark:bg-black/95 backdrop-blur border-t border-black/10 dark:border-white/10 flex items-stretch justify-around px-1 pt-1 safe-bottom">
+      <div className="fixed bottom-0 left-0 right-0 z-[90] sm:hidden bg-[#f7f7fa]/95 dark:bg-[#07060b]/92 backdrop-blur-xl border-t border-zinc-900/10 dark:border-white/[0.09] flex items-stretch justify-around px-1 pt-1 safe-bottom">
         {resolveBottomNav(bottomHrefs).map((item) => (
           <Link
             key={item.href}

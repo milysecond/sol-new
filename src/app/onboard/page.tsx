@@ -221,9 +221,10 @@ export default function OnboardPage() {
   }, [step, publicKey]);
 
   return (
-    <div className="min-h-dvh bg-white dark:bg-black text-gray-900 dark:text-white flex flex-col">
+    <div className="relative min-h-dvh bg-[#f7f7fa] dark:bg-[#07060b] text-zinc-950 dark:text-zinc-50 flex flex-col overflow-x-clip">
+      <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-[440px] sol-spotlight" />
       <Navbar />
-      <main className="flex-1 w-full max-w-md mx-auto px-4 pt-8 pb-[calc(5.5rem+env(safe-area-inset-bottom))]">
+      <main className="relative z-10 flex-1 w-full max-w-md mx-auto px-4 pt-8 pb-[calc(5.5rem+env(safe-area-inset-bottom))]">
         <div className="flex gap-1.5 mb-8">
           {[0, 1, 2, 3].map((i) => (
             <div
@@ -240,14 +241,14 @@ export default function OnboardPage() {
             <div className="flex justify-center py-4">
               <Spinner size={64} state="breathing" label="sol.new" />
             </div>
-            <div className="space-y-2">
-              <p className="text-[11px] uppercase tracking-wider text-violet-500 font-semibold">
+            <div className="space-y-2.5">
+              <p className="inline-flex items-center gap-1.5 rounded-full border border-violet-500/25 bg-violet-500/10 px-3 py-1 text-[11px] uppercase tracking-[0.14em] text-violet-600 dark:text-violet-300 font-semibold">
                 Welcome to sol.new
               </p>
-              <h1 className="text-3xl font-bold tracking-tight leading-tight">
+              <h1 className="text-3xl sm:text-[2rem] font-bold tracking-tight leading-tight text-zinc-950 dark:text-white">
                 A Solana wallet in your Face&nbsp;ID
               </h1>
-              <p className="text-sm text-gray-500 dark:text-white/50 max-w-sm mx-auto">
+              <p className="text-sm text-zinc-600 dark:text-zinc-400 max-w-sm mx-auto">
                 No seed phrase. Send, swap, gift, stake — secured by the same
                 passkey that unlocks your phone.
               </p>

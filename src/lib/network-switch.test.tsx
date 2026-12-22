@@ -35,7 +35,7 @@ test("switch exposes pressed state; Live is active by default", () => {
   const buttons = sw.match(/<button[\s\S]*?<\/button>/g) ?? [];
   assert.match(buttons[0] ?? "", /aria-pressed="false"/);
   assert.match(buttons[1] ?? "", /aria-pressed="true"/);
-  assert.match(buttons[1] ?? "", /bg-emerald-500/);
+  assert.match(buttons[1] ?? "", /bg-violet-600/);
   assert.match(sw, /data-network-switch="mainnet"/);
 });
 
@@ -44,9 +44,9 @@ test("switch buttons select a network directly and use amber for Test", () => {
   assert.match(src, /onClick=\{\(\) => setNetwork\(target\)\}/);
   assert.match(src, /"devnet",\s*"Test"/);
   assert.match(src, /"mainnet",\s*"Live"/);
-  assert.match(src, /bg-amber-400 text-amber-950/);
-  assert.match(src, /hover:bg-amber-500\/15/);
-  assert.match(src, /hover:bg-emerald-500\/15/);
+  assert.match(src, /bg-amber-400/);
+  assert.match(src, /ring-amber-400\/40/);
+  assert.match(src, /hover:bg-violet-500\/10/);
 });
 
 test("Test-mode banner is hidden on Live", () => {
@@ -61,7 +61,7 @@ test("Test-mode banner explains Devnet play money and has Switch to Live", () =>
   assert.match(banner, /Solana Devnet — play money/);
   assert.match(banner, /onClick=\{\(\) => setNetwork\("mainnet"\)\}/);
   assert.match(banner, /Switch to Live/);
-  assert.match(banner, /bg-emerald-600/);
+  assert.match(banner, /dark:bg-violet-600/);
   assert.match(banner, /role="status"/);
 });
 
@@ -114,6 +114,6 @@ test("header wallet pill is compact on phones: balance + SOL only, USD and addre
 
 test("Test-mode bar uses a slim Switch to Live pill and a hairline bottom border", () => {
   const banner = read("src/components/network-switch.tsx");
-  assert.match(banner, /border-b border-amber-500\/25/);
-  assert.match(banner, /bg-emerald-600 [^"]*h-7 /);
+  assert.match(banner, /border-b border-zinc-900\/10/);
+  assert.match(banner, /rounded-full bg-zinc-950 [^"]*h-7 /);
 });

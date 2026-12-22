@@ -2,9 +2,31 @@
 
 @variant dark (&:where(.dark, .dark *));
 
+:root {
+  --sol-bg: #f7f7fa;
+  --sol-surface: #ffffff;
+  --sol-surface-elevated: #f1f0f6;
+  --sol-border: rgba(15, 13, 23, 0.1);
+  --sol-text: #09090b;
+  --sol-muted: #52525b;
+  --sol-violet: #7c3aed;
+  --sol-violet-soft: rgba(124, 58, 237, 0.12);
+}
+
+html.dark {
+  --sol-bg: #07060b;
+  --sol-surface: #0f0d17;
+  --sol-surface-elevated: #151221;
+  --sol-border: rgba(255, 255, 255, 0.1);
+  --sol-text: #fafafa;
+  --sol-muted: rgba(250, 250, 250, 0.56);
+  --sol-violet: #8b5cf6;
+  --sol-violet-soft: rgba(139, 92, 246, 0.18);
+}
+
 body {
-  background: #fff;
-  color: #111;
+  background: var(--sol-bg);
+  color: var(--sol-text);
   font-family: var(--font-bricolage), "Bricolage Grotesque", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   -webkit-tap-highlight-color: transparent;
   /* Notch / Dynamic Island / home indicator */
@@ -13,8 +35,38 @@ body {
 }
 
 html.dark body {
-  background: #000;
-  color: #fff;
+  background: #07060b;
+  color: #fafafa;
+}
+
+/* @soldotnew signature radial violet spotlight */
+.sol-spotlight {
+  background: radial-gradient(
+    ellipse 72% 52% at 50% 0%,
+    rgba(124, 58, 237, 0.12) 0%,
+    rgba(139, 92, 246, 0.04) 44%,
+    transparent 74%
+  );
+}
+html.dark .sol-spotlight {
+  background: radial-gradient(
+    ellipse 72% 52% at 50% 0%,
+    rgba(124, 58, 237, 0.28) 0%,
+    rgba(139, 92, 246, 0.09) 42%,
+    transparent 74%
+  );
+}
+
+/* Glossy obsidian-violet brand mark sheen */
+.sol-brand-mark {
+  box-shadow:
+    0 0 0 1px rgba(139, 92, 246, 0.35),
+    0 4px 14px rgba(124, 58, 237, 0.28);
+}
+html.dark .sol-brand-mark {
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.14),
+    0 0 18px rgba(124, 58, 237, 0.42);
 }
 
 * {

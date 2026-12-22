@@ -19,7 +19,7 @@ export function FaucetFooter() {
   if (network !== "devnet" || !faucet) return null;
 
   return (
-    <div className="flex items-center justify-center gap-3 px-6 py-2 bg-yellow-500/5 border-t border-yellow-500/10 text-xs text-yellow-500/60">
+    <div className="flex items-center justify-center gap-3 px-6 py-2 bg-zinc-900/[0.02] dark:bg-[#0f0d17] border-t border-zinc-900/10 dark:border-white/[0.08] text-xs text-zinc-500 dark:text-zinc-400">
       <span>🚰 Faucet</span>
       <span className="font-mono">{faucet.address.slice(0, 4)}...{faucet.address.slice(-4)}</span>
       {faucet.balance !== null && (

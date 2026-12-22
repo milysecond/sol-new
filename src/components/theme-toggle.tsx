@@ -8,9 +8,11 @@ export function ThemeToggle() {
 
   return (
     <button
+      type="button"
       onClick={toggleTheme}
-      className="p-2 rounded-lg text-gray-500 dark:text-gray-400 dark:text-white/30 hover:text-gray-900 dark:hover:text-gray-500 dark:text-white/50 transition cursor-pointer"
+      className="p-2 rounded-full text-zinc-500 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-900/5 dark:hover:bg-white/[0.08] transition cursor-pointer"
       title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+      aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
     >
       {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
     </button>
