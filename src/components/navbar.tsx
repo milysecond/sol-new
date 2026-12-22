@@ -211,8 +211,8 @@ export function Navbar() {
   return (
     <nav className="sticky top-0 z-[80]">
       <div ref={headerRef} className="sticky top-0 z-[80] border-b border-black/10 dark:border-white/10 bg-white/90 dark:bg-black/90 backdrop-blur-md safe-top">
-        <div className="flex items-center justify-between gap-2 px-2 sm:px-5 lg:px-6 py-2 sm:py-3 max-w-[1400px] mx-auto w-full">
-          <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
+        <div className="flex items-center justify-between gap-1.5 sm:gap-2 px-2 sm:px-5 lg:px-6 py-2 sm:py-3 max-w-[1400px] mx-auto w-full">
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             {/* Logo first (leftmost) — menu activator in sidebar mode */}
             {menuStyle === "sidebar" ? (
               <button
@@ -308,8 +308,12 @@ export function Navbar() {
           </div>
 
           <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
-            <LivePresence />
-            <div className="hidden sm:block">
+            {/* Visitor badge: header from md up only. On phones the row is too narrow
+                when a wallet is connected and it overlapped the Test | Live switch. */}
+            <div className="hidden md:block" data-presence-slot="header">
+              <LivePresence />
+            </div>
+            <div className="hidden md:block">
               <SocialLinks />
             </div>
             <ThemeToggle />
@@ -321,9 +325,10 @@ export function Navbar() {
                   onClick={() => setShowMenu(!showMenu)}
                   aria-expanded={showMenu}
                   aria-haspopup="menu"
-                  className="flex items-center gap-1.5 sm:gap-2 bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-2.5 sm:px-3 py-2 min-h-[40px] text-xs sm:text-sm hover:border-purple-400/30 transition cursor-pointer"
+                  data-header-wallet=""
+                  className="flex shrink-0 items-center gap-1.5 sm:gap-2 bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl px-2 sm:px-3 py-2 min-h-[40px] text-xs sm:text-sm hover:border-purple-400/30 transition cursor-pointer"
                 >
-                  <Wallet size={14} className="text-purple-500 dark:text-purple-400 sm:hidden" />
+                  <Wallet size={14} className="hidden text-purple-500 dark:text-purple-400" />
                   {balance !== null ? (
                     <span className="text-purple-600 dark:text-purple-400 font-mono">
                       {hideBalances ? (
@@ -331,8 +336,8 @@ export function Navbar() {
                       ) : (
                         <>
                           {balance.toFixed(balance < 1 ? 3 : 2)}
-                          <span className="hidden sm:inline"> SOL</span>
-                          <SolUsd sol={balance} className="text-[10px] sm:text-xs" />
+                          <span> SOL</span>
+                          <SolUsd sol={balance} className="hidden sm:inline text-[10px] sm:text-xs" />
                         </>
                       )}
                     </span>
@@ -341,7 +346,7 @@ export function Navbar() {
                       <Spinner size={12} className="text-purple-500" />
                     </span>
                   )}
-                  <span className="text-gray-700 dark:text-white/60 max-w-[90px] truncate font-mono">
+                  <span className="hidden sm:inline text-gray-700 dark:text-white/60 max-w-[90px] truncate font-mono">
                     {shortKey}
                   </span>
                 </button>
