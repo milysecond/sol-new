@@ -1,14 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Connection, PublicKey } from "@solana/web3.js";
+import { PublicKey } from "@solana/web3.js";
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@solana/spl-token";
-import { rpcUrlFor } from "@/lib/rpc-server";
-import { getAssetsByOwner, type NftCard } from "@/lib/helius-das";
+import { getAssetsByOwner } from "@/lib/helius-das";
 import { redactRpcError } from "@/lib/redact-error";
+import {
+  fetchParsedMints,
+  fetchRawAccounts,
+  listOwnerTokenNftsWithFallback,
+  type OwnerTokenNftHolding,
+} from "@/lib/gift-nft-server";
 import {
   classifyGiftNftKind,
   findMetadataPda,
+  looksLikeImageUrl,
   parseMetaplexMetadataAccount,
+  parseToken2022EmbeddedMetadata,
   sanitizeNftImageUrl,
+  unionRpcAndDasGiftNfts,
+  type DasGiftCandidate,
   type GiftNftItem,
 } from "@/lib/nft-gift";
 import type { Network } from "@/lib/network";
@@ -18,20 +27,32 @@ export const dynamic = "force-dynamic";
 const noStore = { "Cache-Control": "no-store" };
 
 function shortMint(mint: string): string {
-  return `${mint.slice(0, 4)}…${mint.slice(-4)}`;
+  return mint.slice(0, 4) + "…" + mint.slice(-4);
 }
 
-async function fetchOffchainJsonMeta(
-  uri: string,
-): Promise<{ image: string | null; name?: string; collection?: string | null }> {
+type OffchainMeta = {
+  image: string | null;
+  name?: string;
+  collection?: string | null;
+};
+
+/**
+ * Fetch off-chain metadata JSON from a metadata uri. If the uri itself points
+ * directly at an image (e.g. Meteora Position NFTs use a .png uri), use it as
+ * the artwork.
+ */
+async function fetchOffchainJsonMeta(uri: string): Promise<OffchainMeta> {
   const safeUri = sanitizeNftImageUrl(uri);
   if (!safeUri) return { image: null };
+  if (looksLikeImageUrl(safeUri)) return { image: safeUri };
   try {
     const res = await fetch(safeUri, {
       signal: AbortSignal.timeout(3_500),
       headers: { Accept: "application/json" },
     });
     if (!res.ok) return { image: null };
+    const ct = res.headers.get("content-type") || "";
+    if (ct.startsWith("image/")) return { image: safeUri };
     const j = (await res.json()) as {
       image?: string;
       name?: string;
@@ -49,56 +70,6 @@ async function fetchOffchainJsonMeta(
   } catch {
     return { image: null };
   }
-}
-
-async function listOwnerTokenNftsViaRpc(
-  connection: Connection,
-  ownerPk: PublicKey,
-): Promise<Map<string, { programId: string; isFrozen: boolean }>> {
-  const map = new Map<string, { programId: string; isFrozen: boolean }>();
-  const [spl, t22] = await Promise.all([
-    connection
-      .getParsedTokenAccountsByOwner(
-        ownerPk,
-        { programId: TOKEN_PROGRAM_ID },
-        "confirmed",
-      )
-      .catch(() => ({ value: [] })),
-    connection
-      .getParsedTokenAccountsByOwner(
-        ownerPk,
-        { programId: TOKEN_2022_PROGRAM_ID },
-        "confirmed",
-      )
-      .catch(() => ({ value: [] })),
-  ]);
-
-  for (const [programId, accounts] of [
-    [TOKEN_PROGRAM_ID.toBase58(), spl.value],
-    [TOKEN_2022_PROGRAM_ID.toBase58(), t22.value],
-  ] as const) {
-    for (const acc of accounts) {
-      const info = (
-        acc.account.data as {
-          parsed?: {
-            info?: {
-              mint?: string;
-              state?: string;
-              tokenAmount?: { amount?: string; decimals?: number };
-            };
-          };
-        }
-      )?.parsed?.info;
-      if (!info?.mint || !info.tokenAmount) continue;
-      if (info.tokenAmount.decimals === 0 && info.tokenAmount.amount === "1") {
-        map.set(info.mint, {
-          programId,
-          isFrozen: info.state === "frozen",
-        });
-      }
-    }
-  }
-  return map;
 }
 
 /**
@@ -120,71 +91,93 @@ export async function GET(req: NextRequest) {
       { status: 400, headers: noStore },
     );
   }
+  const ownerStr = ownerPk.toBase58();
 
   try {
-    const connection = new Connection(rpcUrlFor(network), "confirmed");
-    const rpcNftMap = await listOwnerTokenNftsViaRpc(connection, ownerPk);
+    // 1. Token accounts via RPC with failover across the RPC pool.
+    const [{ map: rpcNftMap, rpcOk }, dasResult] = await Promise.all([
+      listOwnerTokenNftsWithFallback(network, ownerStr),
+      network === "mainnet"
+        ? getAssetsByOwner({ owner: ownerStr, page: 1, limit: 100 })
+            .then((d) => d.items as DasGiftCandidate[])
+            .catch((e) => {
+              console.warn("[api/gift/nfts] DAS unavailable:", e);
+              return [] as DasGiftCandidate[];
+            })
+        : Promise.resolve([] as DasGiftCandidate[]),
+    ]);
 
-    // Enrich with Helius DAS on mainnet for fast artwork, collection, and unsupported counts
-    const dasByMint = new Map<string, NftCard>();
-    let unsupportedCount = 0;
+    // 2. Union with Helius DAS so NFTs are not lost when RPC listing fails.
+    const { mints, dasByMint, dasOnly, unsupportedCount } =
+      unionRpcAndDasGiftNfts<OwnerTokenNftHolding>(rpcNftMap, dasResult);
 
-    if (network === "mainnet") {
-      try {
-        const das = await getAssetsByOwner({ owner, page: 1, limit: 100 });
-        for (const card of das.items) {
-          const iface = (card.interface || "").toLowerCase();
-          if (card.compressed || iface.includes("core")) {
-            unsupportedCount++;
-            continue;
-          }
-          dasByMint.set(card.mint, card);
-        }
-      } catch (e) {
-        console.warn("[api/gift/nfts] DAS enrich fallback to RPC:", e);
-      }
-    }
-
-    const mintList = Array.from(rpcNftMap.keys()).slice(0, 60);
+    const mintList = mints.slice(0, 60);
     if (mintList.length === 0) {
+      if (!rpcOk && dasResult.length === 0) {
+        return NextResponse.json(
+          { ok: false, error: "Could not load wallet NFTs right now. Try again." },
+          { status: 502, headers: noStore },
+        );
+      }
       return NextResponse.json(
         { ok: true, items: [], unsupportedCount },
         { headers: noStore },
       );
     }
 
-    // Batch-fetch Metaplex Metadata PDAs for accurate pNFT + ruleSet detection
-    const metadataPdas = mintList.map((m) => findMetadataPda(new PublicKey(m)));
-    const metaAccounts = await connection
-      .getMultipleAccountsInfo(metadataPdas, "confirmed")
-      .catch(() => metadataPdas.map(() => null));
+    // 3. Mint accounts (program owner + Token-2022 extensions) and Metaplex PDAs.
+    const pdas = mintList.map((m) =>
+      findMetadataPda(new PublicKey(m)).toBase58(),
+    );
+    const [mintAccounts, metaAccounts] = await Promise.all([
+      fetchParsedMints(network, mintList),
+      fetchRawAccounts(network, pdas),
+    ]);
+
+    const t22 = TOKEN_2022_PROGRAM_ID.toBase58();
+    const spl = TOKEN_PROGRAM_ID.toBase58();
 
     const items: GiftNftItem[] = [];
     const needOffchainFetch: Array<{ idx: number; uri: string }> = [];
 
     for (let i = 0; i < mintList.length; i++) {
       const mint = mintList[i]!;
-      const rpcInfo = rpcNftMap.get(mint)!;
       const dasCard = dasByMint.get(mint);
-      const rawMeta = metaAccounts[i]?.data;
+      const mintAcc = mintAccounts.get(mint);
+      const rpcInfo = rpcNftMap.get(mint);
+
+      let programId = rpcInfo?.programId ?? "";
+      if (!programId && mintAcc) {
+        programId = mintAcc.owner === t22 ? t22 : spl;
+      }
+      if (!programId) programId = spl;
+
+      // DAS-only candidates must be real NFT mints (decimals 0).
+      if (dasOnly.has(mint) && mintAcc && mintAcc.decimals !== null && mintAcc.decimals !== 0) {
+        continue;
+      }
+
+      const rawMeta = metaAccounts[i];
       const parsedMeta = rawMeta ? parseMetaplexMetadataAccount(rawMeta) : null;
+      const t22Meta = !parsedMeta
+        ? parseToken2022EmbeddedMetadata(mintAcc?.extensions)
+        : null;
 
       const dasIsPnft =
         (dasCard?.interface || "").toLowerCase() === "programmablenft";
       const isPnft = Boolean(parsedMeta?.isPnft || dasIsPnft);
       const ruleSet = parsedMeta?.ruleSet ?? null;
-      const kind = classifyGiftNftKind({
-        isPnft,
-        programId: rpcInfo.programId,
-      });
+      const kind = classifyGiftNftKind({ isPnft, programId });
 
       const name =
         dasCard?.name?.trim() ||
         parsedMeta?.name?.trim() ||
+        t22Meta?.name ||
         shortMint(mint);
       const symbol =
         dasCard?.symbol?.trim() ||
         parsedMeta?.symbol?.trim() ||
+        t22Meta?.symbol ||
         (isPnft ? "pNFT" : "NFT");
       const image = sanitizeNftImageUrl(dasCard?.image);
       const collection = dasCard?.collection ?? null;
@@ -195,29 +188,27 @@ export async function GET(req: NextRequest) {
         symbol,
         image,
         collection,
-        programId: rpcInfo.programId,
+        programId,
         kind,
         isPnft,
         ruleSet,
       });
 
-      if (!image && parsedMeta?.uri && needOffchainFetch.length < 16) {
-        needOffchainFetch.push({ idx: items.length - 1, uri: parsedMeta.uri });
+      const uri = parsedMeta?.uri || t22Meta?.uri;
+      if (!image && uri && needOffchainFetch.length < 16) {
+        needOffchainFetch.push({ idx: items.length - 1, uri });
       }
     }
 
-    // Fetch off-chain JSON images for NFTs missing DAS artwork (e.g. devnet or DAS fallback)
+    // Fetch off-chain metadata for NFTs missing DAS artwork (devnet / DAS fallback)
     if (needOffchainFetch.length > 0) {
       await Promise.all(
         needOffchainFetch.map(async ({ idx, uri }) => {
           const off = await fetchOffchainJsonMeta(uri);
-          if (off.image) items[idx]!.image = off.image;
-          if (off.name && items[idx]!.name === shortMint(items[idx]!.mint)) {
-            items[idx]!.name = off.name;
-          }
-          if (off.collection && !items[idx]!.collection) {
-            items[idx]!.collection = off.collection;
-          }
+          const it = items[idx]!;
+          if (off.image) it.image = off.image;
+          if (off.name && it.name === shortMint(it.mint)) it.name = off.name;
+          if (off.collection && !it.collection) it.collection = off.collection;
         }),
       );
     }
