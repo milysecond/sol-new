@@ -1,7 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from "@solana/spl-token";
-import { inspectMintPnftMeta, isNftTokenHolding } from "@/lib/nft-gift";
+import {
+  inspectMintPnftMeta,
+  isNftTokenHolding,
+  type CnftTransferProof,
+} from "@/lib/nft-gift";
+import {
+  inspectEscrowCoreAndCnftAssets,
+  type EscrowCoreAsset,
+} from "@/lib/gift-nft-server";
+import type { Network } from "@/lib/network";
 import { rpcUrlFor } from "@/lib/rpc-server";
 import { loadUsableSponsorFeePayer } from "@/lib/fee-payer";
 import { redactRpcError } from "@/lib/redact-error";
@@ -27,7 +36,14 @@ export const dynamic = "force-dynamic";
 async function inspectEscrowBalances(
   connection: Connection,
   giftPubkey: PublicKey,
-): Promise<{ lamports: number; tokens: SweepTokenBalance[] }> {
+  network: Network,
+  hint?: { mint?: string | null; programId?: string | null },
+): Promise<{
+  lamports: number;
+  tokens: SweepTokenBalance[];
+  coreAssets: EscrowCoreAsset[];
+  cnftAssets: CnftTransferProof[];
+}> {
   const [lamports, spl, t22] = await Promise.all([
     connection.getBalance(giftPubkey, "confirmed"),
     connection.getParsedTokenAccountsByOwner(giftPubkey, { programId: TOKEN_PROGRAM_ID }, "confirmed"),
@@ -64,7 +80,13 @@ async function inspectEscrowBalances(
       });
     }
   }
-  return { lamports, tokens };
+  const { coreAssets, cnftAssets } = await inspectEscrowCoreAndCnftAssets(
+    connection,
+    network,
+    giftPubkey,
+    hint,
+  );
+  return { lamports, tokens, coreAssets, cnftAssets };
 }
 
 export async function POST(req: NextRequest) {
@@ -142,8 +164,13 @@ export async function POST(req: NextRequest) {
 
     const rpc = rpcUrlFor(gift.network);
     const connection = new Connection(rpc, "confirmed");
-    const { lamports, tokens } = await inspectEscrowBalances(connection, giftKeypair.publicKey);
-    if (lamports === 0 && tokens.length === 0) {
+    const { lamports, tokens, coreAssets, cnftAssets } = await inspectEscrowBalances(
+      connection,
+      giftKeypair.publicKey,
+      gift.network,
+      { mint: gift.mint, programId: gift.programId },
+    );
+    if (lamports === 0 && tokens.length === 0 && coreAssets.length === 0 && cnftAssets.length === 0) {
       throw new Error("Gift escrow is empty on-chain");
     }
 
@@ -159,6 +186,8 @@ export async function POST(req: NextRequest) {
           destination: new PublicKey(gift.sender),
           lamports,
           tokens,
+          coreAssets,
+          cnftAssets,
           memo,
           recentBlockhash,
           feePayerKeypair: feePayer,
@@ -181,11 +210,13 @@ export async function POST(req: NextRequest) {
       try {
         const rpc = rpcUrlFor(gift.network);
         const connection = new Connection(rpc, "confirmed");
-        const { lamports, tokens } = await inspectEscrowBalances(
+        const { lamports, tokens, coreAssets, cnftAssets } = await inspectEscrowBalances(
           connection,
           new PublicKey(gift.giftPubkey),
+          gift.network,
+          { mint: gift.mint, programId: gift.programId },
         );
-        if (lamports > 0 || tokens.length > 0) {
+        if (lamports > 0 || tokens.length > 0 || coreAssets.length > 0 || cnftAssets.length > 0) {
           await revertXGiftRefundLock(gift.id).catch(() => {});
         }
       } catch {

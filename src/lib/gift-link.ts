@@ -18,15 +18,27 @@ import { usdcMint } from "./usdc";
 import type { Network } from "./network";
 import { NATIVE_SOL_MINT, USDC_MAINNET, USDC_DEVNET } from "./wallet-tokens";
 import {
+  CNFT_GIFT_FUND_LAMPORTS,
+  CORE_GIFT_FUND_LAMPORTS,
   PNFT_GIFT_FUND_LAMPORTS,
   PNFT_SWEEP_RENT_RESERVE_LAMPORTS,
+  buildCnftTransferInstruction,
+  buildCoreTransferV1Instruction,
   buildPnftTransferV1Instruction,
   inspectMintPnftMeta,
   isNftTokenHolding,
+  type CnftTransferProof,
+  type GiftNftItem,
+  type GiftNftKind,
 } from "./nft-gift";
 import { buildV1Transaction } from "./solana-v1-tx";
 
-export { PNFT_GIFT_FUND_LAMPORTS, PNFT_SWEEP_RENT_RESERVE_LAMPORTS };
+export {
+  CNFT_GIFT_FUND_LAMPORTS,
+  CORE_GIFT_FUND_LAMPORTS,
+  PNFT_GIFT_FUND_LAMPORTS,
+  PNFT_SWEEP_RENT_RESERVE_LAMPORTS,
+};
 
 /** "SOL" | "USDC" | mint address */
 export type GiftToken = string;
@@ -173,10 +185,31 @@ export interface GiftTokenHolding {
   ruleSet?: string | null;
 }
 
+export interface GiftCoreAsset {
+  asset: string;
+  collectionAddress: string | null;
+  name?: string;
+  symbol?: string;
+  image?: string | null;
+  collection?: string | null;
+}
+
+export interface GiftCnftAsset {
+  asset: string;
+  name?: string;
+  symbol?: string;
+  image?: string | null;
+  collection?: string | null;
+  tree?: string | null;
+  leafId?: number | null;
+}
+
 export interface GiftContents {
   lamports: number;
   usdcBase: number;
   tokens: GiftTokenHolding[];
+  coreAssets: GiftCoreAsset[];
+  cnftAssets: GiftCnftAsset[];
 }
 
 export async function inspectGift(
@@ -220,11 +253,54 @@ export async function inspectGift(
     }
   }
 
+  const coreAssets: GiftCoreAsset[] = [];
+  const cnftAssets: GiftCnftAsset[] = [];
+
+  // Core & cNFTs have no SPL token accounts; discover them via /api/gift/nfts
+  // when inspecting a gift link in the browser.
+  if (typeof window !== "undefined" && typeof fetch === "function") {
+    try {
+      const res = await fetch(
+        `/api/gift/nfts?owner=${encodeURIComponent(giftPubkey.toBase58())}&network=${encodeURIComponent(network)}`,
+        { cache: "no-store" },
+      );
+      if (res.ok) {
+        const j = (await res.json()) as { ok?: boolean; items?: GiftNftItem[] };
+        if (j.ok && Array.isArray(j.items)) {
+          for (const item of j.items) {
+            if (item.kind === "core") {
+              coreAssets.push({
+                asset: item.mint,
+                collectionAddress: item.collectionAddress ?? null,
+                name: item.name,
+                symbol: item.symbol,
+                image: item.image,
+                collection: item.collection,
+              });
+            } else if (item.kind === "cnft") {
+              cnftAssets.push({
+                asset: item.mint,
+                name: item.name,
+                symbol: item.symbol,
+                image: item.image,
+                collection: item.collection,
+                tree: item.tree ?? null,
+                leafId: item.leafId ?? null,
+              });
+            }
+          }
+        }
+      }
+    } catch {
+      /* ignore; SPL/SOL contents still returned */
+    }
+  }
+
   const usdc = usdcMint(network).toBase58();
   const usdcHold = tokens.find((t) => t.mint === usdc);
   const usdcBase = usdcHold ? Number(usdcHold.amount) : 0;
 
-  return { lamports, usdcBase, tokens };
+  return { lamports, usdcBase, tokens, coreAssets, cnftAssets };
 }
 
 export function buildSolGiftInstructions(
@@ -319,13 +395,70 @@ export function buildPnftGiftInstructions(
   ];
 }
 
+export function buildCoreGiftInstructions(
+  sender: PublicKey,
+  giftPubkey: PublicKey,
+  asset: PublicKey,
+  collectionAddress?: string | null,
+): TransactionInstruction[] {
+  return [
+    buildCoreTransferV1Instruction({
+      asset,
+      collection: collectionAddress ? new PublicKey(collectionAddress) : null,
+      payer: sender,
+      authority: sender,
+      newOwner: giftPubkey,
+    }),
+    SystemProgram.transfer({
+      fromPubkey: sender,
+      toPubkey: giftPubkey,
+      lamports: CORE_GIFT_FUND_LAMPORTS,
+    }),
+  ];
+}
+
+export function buildCnftGiftInstructions(
+  sender: PublicKey,
+  giftPubkey: PublicKey,
+  proof: CnftTransferProof,
+): TransactionInstruction[] {
+  return [
+    buildCnftTransferInstruction({
+      merkleTree: new PublicKey(proof.merkleTree),
+      leafOwner: sender,
+      leafDelegate: proof.leafDelegate ? new PublicKey(proof.leafDelegate) : sender,
+      newLeafOwner: giftPubkey,
+      root: proof.root,
+      dataHash: proof.dataHash,
+      creatorHash: proof.creatorHash,
+      nonce: proof.nonce,
+      index: proof.index,
+      proof: proof.proof,
+      canopyDepth: proof.canopyDepth ?? 0,
+    }),
+    SystemProgram.transfer({
+      fromPubkey: sender,
+      toPubkey: giftPubkey,
+      lamports: CNFT_GIFT_FUND_LAMPORTS,
+    }),
+  ];
+}
+
 export function buildGiftFundingInstructions(
   sender: PublicKey,
   giftPubkey: PublicKey,
   amountBase: number | bigint,
   token: GiftToken,
   network: Network,
-  opts?: { decimals?: number; programId?: string; isPnft?: boolean; ruleSet?: string | null }
+  opts?: {
+    decimals?: number;
+    programId?: string;
+    isPnft?: boolean;
+    ruleSet?: string | null;
+    nftKind?: GiftNftKind;
+    collectionAddress?: string | null;
+    cnftProof?: CnftTransferProof | null;
+  }
 ): TransactionInstruction[] {
   if (isNativeGiftToken(token)) {
     return buildSolGiftInstructions(sender, giftPubkey, Number(amountBase));
@@ -334,6 +467,20 @@ export function buildGiftFundingInstructions(
     return buildUsdcGiftInstructions(sender, giftPubkey, Number(amountBase), network);
   }
   const mint = new PublicKey(token);
+  if (opts?.nftKind === "core") {
+    return buildCoreGiftInstructions(
+      sender,
+      giftPubkey,
+      mint,
+      opts.collectionAddress,
+    );
+  }
+  if (opts?.nftKind === "cnft") {
+    if (!opts.cnftProof) {
+      throw new Error("Missing cNFT Merkle proof for funding transaction");
+    }
+    return buildCnftGiftInstructions(sender, giftPubkey, opts.cnftProof);
+  }
   const decimals = opts?.decimals ?? 6;
   const programId = opts?.programId
     ? new PublicKey(opts.programId)
@@ -371,9 +518,11 @@ export async function sweepGift(
   const ixs: TransactionInstruction[] = [];
   const pnftCount = contents.tokens.filter((t) => t.isPnft).length;
   const hasPnft = pnftCount > 0;
-  // /api/sponsor allowlists plain SPL/System/ATA only; pNFT gifts carry their
-  // own PNFT_GIFT_FUND_LAMPORTS rent & fee float and self-pay via Solana v1 tx.
-  const sponsored = Boolean(opts?.feePayer) && !hasPnft;
+  const hasCore = contents.coreAssets.length > 0;
+  const hasCnft = contents.cnftAssets.length > 0;
+  // /api/sponsor allowlists plain SPL/System/ATA only; pNFT, Core, and cNFT
+  // gifts carry their own SOL float and self-pay via Solana v1 tx (4,096 B).
+  const sponsored = Boolean(opts?.feePayer) && !hasPnft && !hasCore && !hasCnft;
   const payer = sponsored ? opts!.feePayer! : gift.publicKey;
 
   for (const t of contents.tokens) {
@@ -439,12 +588,64 @@ export async function sweepGift(
     );
   }
 
+  for (const c of contents.coreAssets) {
+    ixs.push(
+      buildCoreTransferV1Instruction({
+        asset: new PublicKey(c.asset),
+        collection: c.collectionAddress ? new PublicKey(c.collectionAddress) : null,
+        payer,
+        authority: gift.publicKey,
+        newOwner: destination,
+      }),
+    );
+  }
+
+  for (const c of contents.cnftAssets) {
+    // Always fetch a fresh Merkle proof right before sweeping because the root
+    // changed when the funding transaction landed.
+    const proofRes = await fetch(
+      `/api/gift/cnft-proof?id=${encodeURIComponent(c.asset)}&network=${encodeURIComponent(network)}`,
+      { cache: "no-store" },
+    );
+    const proofJson = (await proofRes.json().catch(() => null)) as {
+      ok?: boolean;
+      proof?: CnftTransferProof;
+      error?: string;
+    } | null;
+    if (!proofRes.ok || !proofJson?.ok || !proofJson.proof) {
+      throw new Error(
+        proofJson?.error || "Could not fetch fresh cNFT proof — try again in a few seconds.",
+      );
+    }
+    const p = proofJson.proof;
+    ixs.push(
+      buildCnftTransferInstruction({
+        merkleTree: new PublicKey(p.merkleTree),
+        leafOwner: gift.publicKey,
+        leafDelegate: gift.publicKey,
+        newLeafOwner: destination,
+        root: p.root,
+        dataHash: p.dataHash,
+        creatorHash: p.creatorHash,
+        nonce: p.nonce,
+        index: p.index,
+        proof: p.proof,
+        canopyDepth: p.canopyDepth ?? 0,
+      }),
+    );
+  }
+
   // Leave a fee (+ pNFT CPI rent headroom for dest ATA & TokenRecord) when gift pays for itself
-  const priorityFeeLamports = hasPnft ? 1_000 : 0;
+  const priorityFeeLamports = hasPnft || hasCore || hasCnft ? 1_000 : 0;
   const pnftReserve = hasPnft ? pnftCount * PNFT_SWEEP_RENT_RESERVE_LAMPORTS : 0;
   const reserve = sponsored ? 0 : CLAIM_FEE_LAMPORTS + priorityFeeLamports + pnftReserve;
   const lamports = contents.lamports - reserve;
-  if (lamports <= 0 && contents.tokens.length === 0) {
+  if (
+    lamports <= 0 &&
+    contents.tokens.length === 0 &&
+    contents.coreAssets.length === 0 &&
+    contents.cnftAssets.length === 0
+  ) {
     throw new Error("This gift is empty — it may have already been claimed.");
   }
   if (lamports > 0) {
@@ -486,7 +687,13 @@ export async function sweepGift(
     recentBlockhash: blockhash,
     instructions: ixs,
     config: {
-      computeUnitLimit: hasPnft ? 280_000 : contents.tokens.length > 0 ? 150_000 : 50_000,
+      computeUnitLimit: hasPnft
+        ? 280_000
+        : hasCnft || hasCore
+          ? 200_000
+          : contents.tokens.length > 0
+            ? 150_000
+            : 50_000,
       loadedAccountsDataSizeLimit: 4 * 1024 * 1024,
       priorityFeeLamports,
     },

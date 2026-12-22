@@ -102,14 +102,14 @@ export function NftGiftPickerGrid({
           No giftable NFTs found
         </p>
         <p className="text-xs text-gray-500 dark:text-white/45 max-w-xs mx-auto">
-          Supports standard SPL NFTs, Token-2022 NFTs, and Metaplex pNFTs on{" "}
+          Supports SPL NFTs, Token-2022 NFTs, Metaplex pNFTs, Metaplex Core, and
+          compressed NFTs (cNFTs) on{" "}
           {network === "devnet" ? "Devnet" : "Mainnet"}.
         </p>
         {unsupportedCount > 0 && (
           <p className="text-[11px] text-violet-600 dark:text-violet-300/75 pt-1">
-            {unsupportedCount} Core or compressed{" "}
-            {unsupportedCount === 1 ? "NFT" : "NFTs"} detected — Core &amp; cNFT
-            gifting is coming soon.
+            {unsupportedCount} unsupported{" "}
+            {unsupportedCount === 1 ? "asset" : "assets"} hidden.
           </p>
         )}
       </div>
@@ -162,9 +162,8 @@ export function NftGiftPickerGrid({
       </div>
       {unsupportedCount > 0 && (
         <p className="text-[11px] text-center text-gray-500 dark:text-white/40">
-          {unsupportedCount} Core / compressed{" "}
-          {unsupportedCount === 1 ? "NFT" : "NFTs"} hidden — Core &amp; cNFT
-          gifting coming soon.
+          {unsupportedCount} unsupported{" "}
+          {unsupportedCount === 1 ? "asset" : "assets"} hidden.
         </p>
       )}
     </div>

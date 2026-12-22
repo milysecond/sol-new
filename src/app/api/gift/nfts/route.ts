@@ -10,9 +10,12 @@ import {
   type OwnerTokenNftHolding,
 } from "@/lib/gift-nft-server";
 import {
+  METAPLEX_BUBBLEGUM_PROGRAM_ID,
+  METAPLEX_CORE_PROGRAM_ID,
   classifyGiftNftKind,
   findMetadataPda,
   looksLikeImageUrl,
+  parseCoreAssetAccount,
   parseMetaplexMetadataAccount,
   parseToken2022EmbeddedMetadata,
   sanitizeNftImageUrl,
@@ -74,8 +77,8 @@ async function fetchOffchainJsonMeta(uri: string): Promise<OffchainMeta> {
 
 /**
  * GET /api/gift/nfts?owner=<pubkey>&network=<mainnet|devnet>
- * Returns giftable wallet-owned SPL NFTs, Token-2022 NFTs, and Metaplex pNFTs,
- * plus a count of detected unsupported NFTs (Core / compressed) for UI hints.
+ * Returns giftable wallet-owned SPL NFTs, Token-2022 NFTs, Metaplex pNFTs,
+ * Metaplex Core assets, and Metaplex Bubblegum compressed NFTs (cNFTs).
  */
 export async function GET(req: NextRequest) {
   const owner = (req.nextUrl.searchParams.get("owner") || "").trim();
@@ -94,25 +97,32 @@ export async function GET(req: NextRequest) {
   const ownerStr = ownerPk.toBase58();
 
   try {
-    // 1. Token accounts via RPC with failover across the RPC pool.
+    // 1. Token accounts via RPC with failover + Helius DAS for Core, cNFTs & metadata.
     const [{ map: rpcNftMap, rpcOk }, dasResult] = await Promise.all([
       listOwnerTokenNftsWithFallback(network, ownerStr),
-      network === "mainnet"
-        ? getAssetsByOwner({ owner: ownerStr, page: 1, limit: 100 })
-            .then((d) => d.items as DasGiftCandidate[])
-            .catch((e) => {
-              console.warn("[api/gift/nfts] DAS unavailable:", e);
-              return [] as DasGiftCandidate[];
-            })
-        : Promise.resolve([] as DasGiftCandidate[]),
+      getAssetsByOwner({ owner: ownerStr, network, page: 1, limit: 100 })
+        .then((d) => d.items as DasGiftCandidate[])
+        .catch((e) => {
+          console.warn("[api/gift/nfts] DAS unavailable:", e);
+          return [] as DasGiftCandidate[];
+        }),
     ]);
 
-    // 2. Union with Helius DAS so NFTs are not lost when RPC listing fails.
-    const { mints, dasByMint, dasOnly, unsupportedCount } =
-      unionRpcAndDasGiftNfts<OwnerTokenNftHolding>(rpcNftMap, dasResult);
+    // 2. Union with Helius DAS, separating SPL/T22/pNFT mints from Core & cNFTs.
+    const {
+      mints,
+      dasByMint,
+      dasOnly,
+      coreAssets,
+      cnftAssets,
+      unsupportedCount,
+    } = unionRpcAndDasGiftNfts<OwnerTokenNftHolding>(rpcNftMap, dasResult);
 
     const mintList = mints.slice(0, 60);
-    if (mintList.length === 0) {
+    const coreList = coreAssets.slice(0, 40);
+    const cnftList = cnftAssets.slice(0, 40);
+
+    if (mintList.length === 0 && coreList.length === 0 && cnftList.length === 0) {
       if (!rpcOk && dasResult.length === 0) {
         return NextResponse.json(
           { ok: false, error: "Could not load wallet NFTs right now. Try again." },
@@ -125,21 +135,37 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    // 3. Mint accounts (program owner + Token-2022 extensions) and Metaplex PDAs.
+    // 3. Batch-fetch SPL mint accounts, Metaplex PDAs, and Core on-chain accounts.
     const pdas = mintList.map((m) =>
       findMetadataPda(new PublicKey(m)).toBase58(),
     );
-    const [mintAccounts, metaAccounts] = await Promise.all([
-      fetchParsedMints(network, mintList),
-      fetchRawAccounts(network, pdas),
+    const coreNeedOnChain = coreList
+      .filter((c) => !c.collectionAddress)
+      .map((c) => c.mint);
+
+    const [mintAccounts, metaAccounts, coreRawAccounts] = await Promise.all([
+      mintList.length > 0 ? fetchParsedMints(network, mintList) : Promise.resolve(new Map()),
+      pdas.length > 0 ? fetchRawAccounts(network, pdas) : Promise.resolve([]),
+      coreNeedOnChain.length > 0
+        ? fetchRawAccounts(network, coreNeedOnChain)
+        : Promise.resolve([]),
     ]);
+
+    const coreOnChainByMint = new Map<string, ReturnType<typeof parseCoreAssetAccount>>();
+    coreNeedOnChain.forEach((mint, idx) => {
+      const raw = coreRawAccounts[idx];
+      if (raw) coreOnChainByMint.set(mint, parseCoreAssetAccount(raw));
+    });
 
     const t22 = TOKEN_2022_PROGRAM_ID.toBase58();
     const spl = TOKEN_PROGRAM_ID.toBase58();
+    const coreProgram = METAPLEX_CORE_PROGRAM_ID.toBase58();
+    const bgProgram = METAPLEX_BUBBLEGUM_PROGRAM_ID.toBase58();
 
     const items: GiftNftItem[] = [];
     const needOffchainFetch: Array<{ idx: number; uri: string }> = [];
 
+    // 3a. SPL / Token-2022 / pNFT items
     for (let i = 0; i < mintList.length; i++) {
       const mint = mintList[i]!;
       const dasCard = dasByMint.get(mint);
@@ -198,6 +224,47 @@ export async function GET(req: NextRequest) {
       if (!image && uri && needOffchainFetch.length < 16) {
         needOffchainFetch.push({ idx: items.length - 1, uri });
       }
+    }
+
+    // 3b. Metaplex Core items
+    for (const c of coreList) {
+      const parsed = coreOnChainByMint.get(c.mint) ?? null;
+      const collectionAddress =
+        c.collectionAddress ?? parsed?.collectionAddress ?? null;
+      const image = sanitizeNftImageUrl(c.image);
+      items.push({
+        mint: c.mint,
+        name: c.name?.trim() || parsed?.name || shortMint(c.mint),
+        symbol: c.symbol?.trim() || "CORE",
+        image,
+        collection: c.collection ?? collectionAddress,
+        collectionAddress,
+        programId: coreProgram,
+        kind: "core",
+        isPnft: false,
+        ruleSet: null,
+      });
+      if (!image && parsed?.uri && needOffchainFetch.length < 16) {
+        needOffchainFetch.push({ idx: items.length - 1, uri: parsed.uri });
+      }
+    }
+
+    // 3c. Metaplex Bubblegum cNFT items
+    for (const c of cnftList) {
+      items.push({
+        mint: c.mint,
+        name: c.name?.trim() || shortMint(c.mint),
+        symbol: c.symbol?.trim() || "cNFT",
+        image: sanitizeNftImageUrl(c.image),
+        collection: c.collection ?? c.collectionAddress ?? null,
+        collectionAddress: c.collectionAddress ?? null,
+        programId: bgProgram,
+        kind: "cnft",
+        isPnft: false,
+        ruleSet: null,
+        tree: c.tree ?? null,
+        leafId: typeof c.leafId === "number" ? c.leafId : null,
+      });
     }
 
     // Fetch off-chain metadata for NFTs missing DAS artwork (devnet / DAS fallback)

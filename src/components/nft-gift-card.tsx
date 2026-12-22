@@ -22,17 +22,21 @@ export function NftBadge({
 }) {
   const label = nftKindBadgeLabel(kind);
   const style =
-    kind === "pnft"
-      ? "bg-violet-500/20 text-violet-700 dark:text-violet-300 border-violet-500/35"
-      : kind === "token-2022"
-        ? "bg-fuchsia-500/15 text-fuchsia-700 dark:text-fuchsia-300 border-fuchsia-500/30"
-        : "bg-black/5 dark:bg-white/10 text-gray-700 dark:text-white/75 border-black/10 dark:border-white/15";
+    kind === "core"
+      ? "bg-indigo-500/20 text-indigo-700 dark:text-indigo-200 border-indigo-400/40"
+      : kind === "cnft"
+        ? "bg-purple-500/20 text-purple-700 dark:text-purple-200 border-purple-400/40"
+        : kind === "pnft"
+          ? "bg-violet-500/20 text-violet-700 dark:text-violet-300 border-violet-500/35"
+          : kind === "token-2022"
+            ? "bg-fuchsia-500/15 text-fuchsia-700 dark:text-fuchsia-300 border-fuchsia-500/30"
+            : "bg-black/5 dark:bg-white/10 text-gray-700 dark:text-white/75 border-black/10 dark:border-white/15";
 
   return (
     <span
       className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-wide uppercase ${style} ${className}`}
     >
-      {kind === "pnft" && <Sparkles className="h-2.5 w-2.5" />}
+      {(kind === "pnft" || kind === "core") && <Sparkles className="h-2.5 w-2.5" />}
       {label}
     </span>
   );

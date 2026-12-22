@@ -6,7 +6,18 @@ import { redactRpcError } from "@/lib/redact-error";
 import { verifyWalletAuth, walletAuthFromRequest } from "@/lib/wallet-auth";
 import { buildMemoInstruction, buildXGiftFundingV1Tx, xGiftFundMemo } from "@/lib/x-gifts";
 import { getXGiftById } from "@/lib/x-gifts-db";
-import { inspectMintPnftMeta, isNftTokenHolding } from "@/lib/nft-gift";
+import {
+  METAPLEX_BUBBLEGUM_PROGRAM_ID,
+  METAPLEX_CORE_PROGRAM_ID,
+  inspectMintPnftMeta,
+  isNftTokenHolding,
+  type CnftTransferProof,
+  type GiftNftKind,
+} from "@/lib/nft-gift";
+import {
+  fetchCnftTransferProofServer,
+  resolveCoreAssetServer,
+} from "@/lib/gift-nft-server";
 
 export const dynamic = "force-dynamic";
 
@@ -55,11 +66,29 @@ export async function POST(req: NextRequest) {
 
     let isPnft = false;
     let ruleSet: string | null = null;
-    if (gift.mint && isNftTokenHolding({ decimals: gift.decimals, amount: amountBase })) {
+    let nftKind: GiftNftKind | undefined;
+    let collectionAddress: string | null = null;
+    let cnftProof: CnftTransferProof | null = null;
+
+    if (gift.mint && gift.programId === METAPLEX_CORE_PROGRAM_ID.toBase58()) {
+      const core = await resolveCoreAssetServer(connection, gift.network, gift.mint);
+      nftKind = "core";
+      collectionAddress = core?.collectionAddress ?? null;
+    } else if (gift.mint && gift.programId === METAPLEX_BUBBLEGUM_PROGRAM_ID.toBase58()) {
+      cnftProof = await fetchCnftTransferProofServer(connection, gift.network, gift.mint);
+      if (!cnftProof) {
+        return NextResponse.json(
+          { ok: false, error: "Could not load fresh cNFT Merkle proof" },
+          { status: 502 },
+        );
+      }
+      nftKind = "cnft";
+    } else if (gift.mint && isNftTokenHolding({ decimals: gift.decimals, amount: amountBase })) {
       const pnftMeta = await inspectMintPnftMeta(connection, new PublicKey(gift.mint));
       if (pnftMeta?.isPnft) {
         isPnft = true;
         ruleSet = pnftMeta.ruleSet;
+        nftKind = "pnft";
       }
     }
 
@@ -75,19 +104,32 @@ export async function POST(req: NextRequest) {
       programId: gift.programId ?? undefined,
       isPnft,
       ruleSet,
+      nftKind,
+      collectionAddress,
+      cnftProof,
       recentBlockhash: blockhash,
     });
-    const legacyIxs = buildGiftFundingInstructions(sender, giftPubkey, amountBase, tokenArg, gift.network, {
-      decimals: gift.decimals,
-      programId: gift.programId ?? undefined,
-      isPnft,
-      ruleSet,
-    });
-    legacyIxs.push(buildMemoInstruction(xGiftFundMemo(gift.id, gift.recipientHandle)));
-    const legacyTx = new Transaction({ feePayer: sender, recentBlockhash: blockhash })
-      .add(...legacyIxs)
-      .serialize({ requireAllSignatures: false, verifySignatures: false })
-      .toString("base64");
+    let legacyTx: string | undefined;
+    try {
+      const legacyIxs = buildGiftFundingInstructions(sender, giftPubkey, amountBase, tokenArg, gift.network, {
+        decimals: gift.decimals,
+        programId: gift.programId ?? undefined,
+        isPnft,
+        ruleSet,
+        nftKind,
+        collectionAddress,
+        cnftProof,
+      });
+      legacyIxs.push(buildMemoInstruction(xGiftFundMemo(gift.id, gift.recipientHandle)));
+      const ser = new Transaction({ feePayer: sender, recentBlockhash: blockhash })
+        .add(...legacyIxs)
+        .serialize({ requireAllSignatures: false, verifySignatures: false });
+      if (ser.length <= 1232) {
+        legacyTx = ser.toString("base64");
+      }
+    } catch {
+      /* deep cNFT proof exceeds legacy 1232 B limit — use Solana v1 tx */
+    }
 
     return NextResponse.json({
       ok: true,

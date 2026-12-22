@@ -9,7 +9,24 @@ import {
 } from "@solana/spl-token";
 import {
   METAPLEX_AUTH_RULES_PROGRAM_ID,
+  BUBBLEGUM_TRANSFER_DISCRIMINATOR,
+  CNFT_GIFT_FUND_LAMPORTS,
+  CORE_GIFT_FUND_LAMPORTS,
+  CORE_TRANSFER_V1_DISCRIMINATOR,
+  METAPLEX_BUBBLEGUM_PROGRAM_ID,
+  METAPLEX_CORE_PROGRAM_ID,
   METAPLEX_TOKEN_METADATA_PROGRAM_ID,
+  SPL_ACCOUNT_COMPRESSION_PROGRAM_ID,
+  SPL_NOOP_PROGRAM_ID,
+  buildCnftTransferInstruction,
+  buildCoreTransferV1Instruction,
+  findBubblegumTreeConfigPda,
+  isCnftDasAsset,
+  isCoreDasAsset,
+  parseCoreAssetAccount,
+  parseMerkleTreeCanopyDepth,
+  truncateProofByCanopy,
+  type CnftTransferProof,
   PNFT_GIFT_FUND_LAMPORTS,
   PNFT_SWEEP_RENT_RESERVE_LAMPORTS,
   SPL_NFT_GIFT_FUND_LAMPORTS,
@@ -34,6 +51,8 @@ import { giftNftRpcEndpoints, listOwnerTokenNftsWithFallback } from "@/lib/gift-
 import { devnetRpcUrls } from "@/lib/rpc-server";
 import {
   SPL_GIFT_FUND_LAMPORTS,
+  buildCnftGiftInstructions,
+  buildCoreGiftInstructions,
   buildGiftFundingInstructions,
   giftAmountToBase,
 } from "@/lib/gift-link";
@@ -429,7 +448,7 @@ describe("Token-2022 embedded metadata + DAS union fallback", () => {
     assert.ok(!looksLikeImageUrl("https://example.com/meta.json"));
   });
 
-  it("unions DAS NFTs that the RPC listing missed and counts unsupported assets", () => {
+  it("unions DAS NFTs and classifies Core & cNFTs as giftable (unsupportedCount = 0)", () => {
     const rpc = new Map<string, { programId: string; isFrozen: boolean }>();
     const das: DasGiftCandidate[] = [
       { mint: "DqfYSzDtNJ2B5Jry3JHRZSnxjgxeJtLdNepGmcon4btP", name: "Meteora Position NFT", interface: "V1_NFT", compressed: false },
@@ -443,7 +462,11 @@ describe("Token-2022 embedded metadata + DAS union fallback", () => {
       "oeqodPKcS6tDnWPj7JNkFesLhegr4cYhFLB3tvrvwsk",
     ]);
     assert.equal(u.dasOnly.size, 2);
-    assert.equal(u.unsupportedCount, 2);
+    assert.equal(u.coreAssets.length, 1);
+    assert.equal(u.coreAssets[0]!.mint, "34enoNrtWC5QZBJtSQNdcR1NfkCGaH45cYJvEo1D1w3w");
+    assert.equal(u.cnftAssets.length, 1);
+    assert.equal(u.cnftAssets[0]!.mint, "Compressed111111111111111111111111111111111");
+    assert.equal(u.unsupportedCount, 0);
   });
 
   it("does not duplicate mints already found via RPC", () => {
@@ -555,5 +578,338 @@ describe("devnet RPC endpoints", () => {
       assert.ok(urls.includes("https://devnet.rpcpool.com"));
       assert.equal(urls[urls.length - 1], PUBLIC);
     });
+  });
+});
+
+describe("Metaplex Core AssetV1 parser & TransferV1 instruction", () => {
+  function encodeCoreAssetV1(opts: {
+    owner: PublicKey;
+    uaType: 0 | 1 | 2;
+    uaPubkey?: PublicKey;
+    name: string;
+    uri: string;
+  }): Uint8Array {
+    const nameBytes = Buffer.from(opts.name, "utf8");
+    const uriBytes = Buffer.from(opts.uri, "utf8");
+    const uaLen = opts.uaType === 0 ? 0 : 32;
+    const buf = Buffer.alloc(1 + 32 + 1 + uaLen + 4 + nameBytes.length + 4 + uriBytes.length);
+    let off = 0;
+    buf[off++] = 1; // Key::AssetV1
+    opts.owner.toBuffer().copy(buf, off);
+    off += 32;
+    buf[off++] = opts.uaType;
+    if (opts.uaType !== 0) {
+      (opts.uaPubkey ?? Keypair.generate().publicKey).toBuffer().copy(buf, off);
+      off += 32;
+    }
+    buf.writeUInt32LE(nameBytes.length, off);
+    off += 4;
+    nameBytes.copy(buf, off);
+    off += nameBytes.length;
+    buf.writeUInt32LE(uriBytes.length, off);
+    off += 4;
+    uriBytes.copy(buf, off);
+    return buf;
+  }
+
+  it("parses AssetV1 with Collection, Address, and None updateAuthority", () => {
+    const owner = Keypair.generate().publicKey;
+    const col = Keypair.generate().publicKey;
+
+    const withCol = parseCoreAssetAccount(
+      encodeCoreAssetV1({
+        owner,
+        uaType: 2,
+        uaPubkey: col,
+        name: "Rekees #5362",
+        uri: "https://example.com/rekees.json",
+      }),
+    );
+    assert.ok(withCol);
+    assert.equal(withCol!.owner, owner.toBase58());
+    assert.equal(withCol!.updateAuthorityType, "collection");
+    assert.equal(withCol!.collectionAddress, col.toBase58());
+    assert.equal(withCol!.name, "Rekees #5362");
+    assert.equal(withCol!.uri, "https://example.com/rekees.json");
+
+    const withAddr = parseCoreAssetAccount(
+      encodeCoreAssetV1({
+        owner,
+        uaType: 1,
+        uaPubkey: col,
+        name: "Solo Core",
+        uri: "https://example.com/solo.json",
+      }),
+    );
+    assert.ok(withAddr);
+    assert.equal(withAddr!.updateAuthorityType, "address");
+    assert.equal(withAddr!.collectionAddress, null);
+
+    const withNone = parseCoreAssetAccount(
+      encodeCoreAssetV1({
+        owner,
+        uaType: 0,
+        name: "Immutable Core",
+        uri: "",
+      }),
+    );
+    assert.ok(withNone);
+    assert.equal(withNone!.updateAuthorityType, "none");
+    assert.equal(withNone!.collectionAddress, null);
+
+    // Reject non-AssetV1 discriminator
+    const bad = encodeCoreAssetV1({ owner, uaType: 0, name: "Bad", uri: "" });
+    bad[0] = 5; // CollectionV1, not AssetV1
+    assert.equal(parseCoreAssetAccount(bad), null);
+  });
+
+  it("encodes Metaplex Core TransferV1 with discriminator 14, Option::None, and 7 accounts", () => {
+    const asset = Keypair.generate().publicKey;
+    const collection = Keypair.generate().publicKey;
+    const payer = Keypair.generate().publicKey;
+    const authority = Keypair.generate().publicKey;
+    const newOwner = Keypair.generate().publicKey;
+
+    const ixWithCol = buildCoreTransferV1Instruction({
+      asset,
+      collection,
+      payer,
+      authority,
+      newOwner,
+    });
+    assert.equal(ixWithCol.programId.toBase58(), METAPLEX_CORE_PROGRAM_ID.toBase58());
+    assert.deepEqual(Array.from(ixWithCol.data), [CORE_TRANSFER_V1_DISCRIMINATOR, 0]);
+    assert.equal(ixWithCol.keys.length, 7);
+    assert.equal(ixWithCol.keys[0]!.pubkey.toBase58(), asset.toBase58());
+    assert.equal(ixWithCol.keys[0]!.isWritable, true);
+    assert.equal(ixWithCol.keys[1]!.pubkey.toBase58(), collection.toBase58());
+    assert.equal(ixWithCol.keys[1]!.isWritable, false);
+    assert.equal(ixWithCol.keys[2]!.pubkey.toBase58(), payer.toBase58());
+    assert.equal(ixWithCol.keys[2]!.isSigner, true);
+    assert.equal(ixWithCol.keys[2]!.isWritable, true);
+    assert.equal(ixWithCol.keys[3]!.pubkey.toBase58(), authority.toBase58());
+    assert.equal(ixWithCol.keys[3]!.isSigner, true);
+    assert.equal(ixWithCol.keys[4]!.pubkey.toBase58(), newOwner.toBase58());
+    assert.equal(ixWithCol.keys[5]!.pubkey.toBase58(), SystemProgram.programId.toBase58());
+    assert.equal(ixWithCol.keys[6]!.pubkey.toBase58(), METAPLEX_CORE_PROGRAM_ID.toBase58());
+
+    // Without collection: slot 1 uses METAPLEX_CORE_PROGRAM_ID placeholder
+    const ixNoCol = buildCoreTransferV1Instruction({
+      asset,
+      collection: null,
+      payer,
+      authority,
+      newOwner,
+    });
+    assert.equal(ixNoCol.keys[1]!.pubkey.toBase58(), METAPLEX_CORE_PROGRAM_ID.toBase58());
+  });
+
+  it("classifies Core & cNFT kinds, badges, and fund lamports", () => {
+    assert.equal(
+      classifyGiftNftKind({ isPnft: false, programId: METAPLEX_CORE_PROGRAM_ID.toBase58() }),
+      "core",
+    );
+    assert.equal(
+      classifyGiftNftKind({ isPnft: false, programId: METAPLEX_BUBBLEGUM_PROGRAM_ID.toBase58() }),
+      "cnft",
+    );
+    assert.equal(nftKindBadgeLabel("core"), "Core");
+    assert.equal(nftKindBadgeLabel("cnft"), "cNFT");
+    assert.equal(giftFundLamportsForAsset({ kind: "core" }), CORE_GIFT_FUND_LAMPORTS);
+    assert.equal(giftFundLamportsForAsset({ kind: "cnft" }), CNFT_GIFT_FUND_LAMPORTS);
+    assert.equal(isCoreDasAsset({ interface: "MplCoreAsset", compressed: false }), true);
+    assert.equal(isCnftDasAsset({ interface: "V1_NFT", compressed: true }), true);
+  });
+});
+
+describe("Bubblegum cNFT transfer instruction & canopy depth", () => {
+  it("computes ConcurrentMerkleTree canopyDepth and truncates proofs", () => {
+    const maxDepth = 14;
+    const maxBufferSize = 64;
+    const canopyDepth = 8;
+    const headerSize = 56;
+    const treeSize = 24 + (maxBufferSize + 1) * (32 * maxDepth + 40);
+    const canopyNodes = (1 << (canopyDepth + 1)) - 2;
+    const buf = Buffer.alloc(headerSize + treeSize + canopyNodes * 32);
+    buf[0] = 1; // ConcurrentMerkleTree
+    buf[1] = 0; // V1
+    buf.writeUInt32LE(maxBufferSize, 2);
+    buf.writeUInt32LE(maxDepth, 6);
+
+    assert.equal(parseMerkleTreeCanopyDepth(buf), canopyDepth);
+
+    const proof = Array.from({ length: 14 }, () => Keypair.generate().publicKey.toBase58());
+    const trimmed = truncateProofByCanopy(proof, canopyDepth);
+    assert.equal(trimmed.length, 6);
+    assert.deepEqual(trimmed, proof.slice(0, 6));
+  });
+
+  it("encodes Bubblegum transfer instruction (116 B data + 8 fixed accounts + proof)", () => {
+    const merkleTree = Keypair.generate().publicKey;
+    const leafOwner = Keypair.generate().publicKey;
+    const newLeafOwner = Keypair.generate().publicKey;
+    const root = Keypair.generate().publicKey;
+    const dataHash = Keypair.generate().publicKey;
+    const creatorHash = Keypair.generate().publicKey;
+    const proofNodes = Array.from({ length: 10 }, () => Keypair.generate().publicKey.toBase58());
+
+    const ix = buildCnftTransferInstruction({
+      merkleTree,
+      leafOwner,
+      newLeafOwner,
+      root: root.toBase58(),
+      dataHash: dataHash.toBase58(),
+      creatorHash: creatorHash.toBase58(),
+      nonce: 42,
+      index: 42,
+      proof: proofNodes,
+      canopyDepth: 4,
+    });
+
+    assert.equal(ix.programId.toBase58(), METAPLEX_BUBBLEGUM_PROGRAM_ID.toBase58());
+    assert.equal(ix.data.length, 116);
+    assert.deepEqual(Array.from(ix.data.subarray(0, 8)), Array.from(BUBBLEGUM_TRANSFER_DISCRIMINATOR));
+    assert.deepEqual(Array.from(ix.data.subarray(8, 40)), Array.from(root.toBytes()));
+    assert.deepEqual(Array.from(ix.data.subarray(40, 72)), Array.from(dataHash.toBytes()));
+    assert.deepEqual(Array.from(ix.data.subarray(72, 104)), Array.from(creatorHash.toBytes()));
+    assert.equal(ix.data.readBigUInt64LE(104), BigInt(42));
+    assert.equal(ix.data.readUInt32LE(112), 42);
+
+    // 8 fixed accounts + 6 remaining proof accounts (10 - 4 canopy)
+    assert.equal(ix.keys.length, 14);
+    assert.equal(ix.keys[0]!.pubkey.toBase58(), findBubblegumTreeConfigPda(merkleTree).toBase58());
+    assert.equal(ix.keys[1]!.pubkey.toBase58(), leafOwner.toBase58());
+    assert.equal(ix.keys[1]!.isSigner, true);
+    assert.equal(ix.keys[2]!.pubkey.toBase58(), leafOwner.toBase58());
+    assert.equal(ix.keys[2]!.isSigner, true);
+    assert.equal(ix.keys[3]!.pubkey.toBase58(), newLeafOwner.toBase58());
+    assert.equal(ix.keys[4]!.pubkey.toBase58(), merkleTree.toBase58());
+    assert.equal(ix.keys[4]!.isWritable, true);
+    assert.equal(ix.keys[5]!.pubkey.toBase58(), SPL_NOOP_PROGRAM_ID.toBase58());
+    assert.equal(ix.keys[6]!.pubkey.toBase58(), SPL_ACCOUNT_COMPRESSION_PROGRAM_ID.toBase58());
+    assert.equal(ix.keys[7]!.pubkey.toBase58(), SystemProgram.programId.toBase58());
+    for (let i = 0; i < 6; i++) {
+      assert.equal(ix.keys[8 + i]!.pubkey.toBase58(), proofNodes[i]);
+      assert.equal(ix.keys[8 + i]!.isSigner, false);
+      assert.equal(ix.keys[8 + i]!.isWritable, false);
+    }
+  });
+});
+
+describe("Core & cNFT gift-link and X-gift Solana v1 transactions", () => {
+  it("builds Core gift-link funding instructions and X-gift funding + sweep v1 txs", () => {
+    const sender = Keypair.generate().publicKey;
+    const giftKp = Keypair.generate();
+    const dest = Keypair.generate().publicKey;
+    const feePayer = Keypair.generate();
+    const asset = Keypair.generate().publicKey;
+    const collection = Keypair.generate().publicKey;
+
+    const ixs = buildCoreGiftInstructions(sender, giftKp.publicKey, asset, collection.toBase58());
+    assert.equal(ixs.length, 2);
+    assert.equal(ixs[0]!.programId.toBase58(), METAPLEX_CORE_PROGRAM_ID.toBase58());
+    assert.equal(ixs[1]!.programId.toBase58(), SystemProgram.programId.toBase58());
+
+    const fundV1 = buildXGiftFundingV1Tx({
+      giftId: "core123456",
+      recipientHandle: "alice",
+      sender,
+      giftPubkey: giftKp.publicKey,
+      amountBase: BigInt(1),
+      token: asset.toBase58(),
+      network: "mainnet",
+      decimals: 0,
+      programId: METAPLEX_CORE_PROGRAM_ID.toBase58(),
+      nftKind: "core",
+      collectionAddress: collection.toBase58(),
+      recentBlockhash: DUMMY_BLOCKHASH,
+    });
+    assert.equal(fundV1.raw[0], SOLANA_V1_VERSION_BYTE);
+    const parsedFund = parseV1Transaction(fundV1.raw);
+    assert.ok(parsedFund.accountKeys.includes(METAPLEX_CORE_PROGRAM_ID.toBase58()));
+    assert.equal(parsedFund.instructions.length, 3); // Core TransferV1 + SOL float + Memo
+
+    const sweepV1 = buildXGiftSweepV1Tx({
+      giftKeypair: giftKp,
+      destination: dest,
+      lamports: CORE_GIFT_FUND_LAMPORTS,
+      tokens: [],
+      coreAssets: [{ asset: asset.toBase58(), collectionAddress: collection.toBase58() }],
+      memo: xGiftClaimMemo("core123456", "alice"),
+      recentBlockhash: DUMMY_BLOCKHASH,
+      feePayerKeypair: feePayer,
+    });
+    assert.equal(sweepV1.raw[0], SOLANA_V1_VERSION_BYTE);
+    const parsedSweep = parseV1Transaction(sweepV1.raw);
+    assert.ok(parsedSweep.accountKeys.includes(METAPLEX_CORE_PROGRAM_ID.toBase58()));
+    assert.equal(parsedSweep.instructions.length, 3); // Core TransferV1 + SOL sweep + Memo
+  });
+
+  it("builds cNFT gift-link funding instructions and X-gift funding + sweep v1 txs (4,096 B)", () => {
+    const sender = Keypair.generate().publicKey;
+    const giftKp = Keypair.generate();
+    const dest = Keypair.generate().publicKey;
+    const feePayer = Keypair.generate();
+    const assetId = Keypair.generate().publicKey.toBase58();
+    const merkleTree = Keypair.generate().publicKey.toBase58();
+    const proofNodes = Array.from({ length: 14 }, () => Keypair.generate().publicKey.toBase58());
+
+    const fundProof: CnftTransferProof = {
+      assetId,
+      merkleTree,
+      root: Keypair.generate().publicKey.toBase58(),
+      dataHash: Keypair.generate().publicKey.toBase58(),
+      creatorHash: Keypair.generate().publicKey.toBase58(),
+      nonce: 7,
+      index: 7,
+      leafOwner: sender.toBase58(),
+      leafDelegate: null,
+      proof: proofNodes,
+      canopyDepth: 0,
+    };
+
+    const ixs = buildCnftGiftInstructions(sender, giftKp.publicKey, fundProof);
+    assert.equal(ixs.length, 2);
+    assert.equal(ixs[0]!.programId.toBase58(), METAPLEX_BUBBLEGUM_PROGRAM_ID.toBase58());
+    assert.equal(ixs[1]!.programId.toBase58(), SystemProgram.programId.toBase58());
+
+    const fundV1 = buildXGiftFundingV1Tx({
+      giftId: "cnft123456",
+      recipientHandle: "bob",
+      sender,
+      giftPubkey: giftKp.publicKey,
+      amountBase: BigInt(1),
+      token: assetId,
+      network: "mainnet",
+      decimals: 0,
+      programId: METAPLEX_BUBBLEGUM_PROGRAM_ID.toBase58(),
+      nftKind: "cnft",
+      cnftProof: fundProof,
+      recentBlockhash: DUMMY_BLOCKHASH,
+    });
+    assert.equal(fundV1.raw[0], SOLANA_V1_VERSION_BYTE);
+    const parsedFund = parseV1Transaction(fundV1.raw);
+    assert.ok(parsedFund.accountKeys.includes(METAPLEX_BUBBLEGUM_PROGRAM_ID.toBase58()));
+    assert.equal(parsedFund.instructions.length, 3); // Bubblegum transfer + SOL float + Memo
+
+    const sweepProof: CnftTransferProof = {
+      ...fundProof,
+      root: Keypair.generate().publicKey.toBase58(), // fresh root after fund tx!
+      leafOwner: giftKp.publicKey.toBase58(),
+    };
+    const sweepV1 = buildXGiftSweepV1Tx({
+      giftKeypair: giftKp,
+      destination: dest,
+      lamports: CNFT_GIFT_FUND_LAMPORTS,
+      tokens: [],
+      cnftAssets: [sweepProof],
+      memo: xGiftClaimMemo("cnft123456", "bob"),
+      recentBlockhash: DUMMY_BLOCKHASH,
+      feePayerKeypair: feePayer,
+    });
+    assert.equal(sweepV1.raw[0], SOLANA_V1_VERSION_BYTE);
+    const parsedSweep = parseV1Transaction(sweepV1.raw);
+    assert.ok(parsedSweep.accountKeys.includes(METAPLEX_BUBBLEGUM_PROGRAM_ID.toBase58()));
+    assert.equal(parsedSweep.instructions.length, 3); // Bubblegum transfer + SOL sweep + Memo
   });
 });

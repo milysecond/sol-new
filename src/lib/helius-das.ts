@@ -1,8 +1,9 @@
 /**
- * Helius DAS helpers (server-only). Uses paid mainnet RPC pool.
+ * Helius DAS helpers (server-only). Uses paid mainnet RPC pool (and devnet RPC pool when requested).
  */
 
-import { mainnetRpcEndpoints } from "./rpc-server";
+import { devnetRpcEndpoints, mainnetRpcEndpoints } from "./rpc-server";
+import type { Network } from "./network";
 
 export type DasAsset = {
   id: string;
@@ -18,11 +19,48 @@ export type DasAsset = {
     links?: { image?: string; external_url?: string };
     files?: { uri?: string; cdn_uri?: string; mime?: string }[];
   };
-  grouping?: { group_key: string; group_value: string }[];
-  ownership?: { owner?: string; frozen?: boolean; delegated?: boolean };
-  compression?: { compressed?: boolean };
-  token_info?: { balance?: number; decimals?: number; symbol?: string; token_program?: string };
+  grouping?: {
+    group_key: string;
+    group_value: string;
+    collection_metadata?: {
+      name?: string;
+      symbol?: string;
+      image?: string;
+      description?: string;
+    };
+  }[];
+  ownership?: {
+    owner?: string;
+    delegate?: string | null;
+    frozen?: boolean;
+    delegated?: boolean;
+  };
+  compression?: {
+    eligible?: boolean;
+    compressed?: boolean;
+    data_hash?: string;
+    creator_hash?: string;
+    asset_hash?: string;
+    tree?: string;
+    seq?: number;
+    leaf_id?: number;
+  };
+  token_info?: {
+    balance?: number;
+    decimals?: number;
+    symbol?: string;
+    token_program?: string;
+  };
   creators?: { address: string; verified?: boolean; share?: number }[];
+  burnt?: boolean;
+};
+
+export type DasAssetProof = {
+  root: string;
+  proof: string[];
+  node_index: number;
+  leaf: string;
+  tree_id: string;
 };
 
 export type NftCard = {
@@ -33,8 +71,15 @@ export type NftCard = {
   description: string | null;
   image: string | null;
   collection: string | null;
+  collectionAddress?: string | null;
   compressed: boolean;
   interface: string | null;
+  tree?: string | null;
+  leafId?: number | null;
+  dataHash?: string | null;
+  creatorHash?: string | null;
+  owner?: string | null;
+  delegate?: string | null;
   meUrl: string;
   tensorUrl: string;
   solscanUrl: string;
@@ -51,14 +96,18 @@ function assetImage(a: DasAsset): string | null {
   return file?.cdn_uri || file?.uri || null;
 }
 
-function collectionName(a: DasAsset): string | null {
+function collectionInfo(a: DasAsset): { name: string | null; address: string | null } {
   const g = a.grouping?.find((x) => x.group_key === "collection");
-  return g?.group_value || null;
+  if (!g) return { name: null, address: null };
+  const address = g.group_value || null;
+  const name = g.collection_metadata?.name?.trim() || address;
+  return { name, address };
 }
 
 export function toNftCard(a: DasAsset): NftCard {
   const mint = a.id;
   const name = a.content?.metadata?.name?.trim() || mint.slice(0, 8) + "…";
+  const col = collectionInfo(a);
   return {
     id: mint,
     mint,
@@ -66,17 +115,24 @@ export function toNftCard(a: DasAsset): NftCard {
     symbol: a.content?.metadata?.symbol || null,
     description: a.content?.metadata?.description || null,
     image: assetImage(a),
-    collection: collectionName(a),
+    collection: col.name,
+    collectionAddress: col.address,
     compressed: Boolean(a.compression?.compressed),
     interface: a.interface || null,
+    tree: a.compression?.tree || null,
+    leafId: typeof a.compression?.leaf_id === "number" ? a.compression.leaf_id : null,
+    dataHash: a.compression?.data_hash || null,
+    creatorHash: a.compression?.creator_hash || null,
+    owner: a.ownership?.owner || null,
+    delegate: a.ownership?.delegate || null,
     meUrl: `https://magiceden.io/item-details/${mint}`,
     tensorUrl: `https://www.tensor.trade/item/${mint}`,
     solscanUrl: `/token/${mint}`,
   };
 }
 
-async function dasRpc<T>(method: string, params: unknown): Promise<T> {
-  const endpoints = mainnetRpcEndpoints();
+async function dasRpc<T>(method: string, params: unknown, network: Network = "mainnet"): Promise<T> {
+  const endpoints = network === "devnet" ? devnetRpcEndpoints() : mainnetRpcEndpoints();
   let lastErr: Error | null = null;
   for (const url of endpoints) {
     try {
@@ -103,9 +159,47 @@ async function dasRpc<T>(method: string, params: unknown): Promise<T> {
   throw lastErr || new Error("DAS RPC failed");
 }
 
-export async function getAssetBatch(ids: string[]): Promise<(DasAsset | null)[]> {
+export async function getAsset(
+  id: string,
+  network: Network = "mainnet",
+): Promise<DasAsset | null> {
+  if (!id) return null;
+  try {
+    const result = await dasRpc<DasAsset | null>("getAsset", { id }, network);
+    return result && typeof result === "object" && result.id ? result : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function getAssetProof(
+  id: string,
+  network: Network = "mainnet",
+): Promise<DasAssetProof | null> {
+  if (!id) return null;
+  try {
+    const result = await dasRpc<DasAssetProof | null>("getAssetProof", { id }, network);
+    if (
+      !result ||
+      typeof result !== "object" ||
+      !result.root ||
+      !result.tree_id ||
+      !Array.isArray(result.proof)
+    ) {
+      return null;
+    }
+    return result;
+  } catch {
+    return null;
+  }
+}
+
+export async function getAssetBatch(
+  ids: string[],
+  network: Network = "mainnet",
+): Promise<(DasAsset | null)[]> {
   if (!ids.length) return [];
-  const result = await dasRpc<(DasAsset | null)[]>("getAssetBatch", { ids });
+  const result = await dasRpc<(DasAsset | null)[]>("getAssetBatch", { ids }, network);
   return Array.isArray(result) ? result : [];
 }
 
@@ -113,32 +207,38 @@ export async function getAssetsByOwner(opts: {
   owner: string;
   page?: number;
   limit?: number;
+  network?: Network;
 }): Promise<{ items: NftCard[]; total: number; page: number; limit: number }> {
   const page = Math.max(1, opts.page || 1);
   const limit = Math.min(100, Math.max(1, opts.limit || 48));
+  const network = opts.network ?? "mainnet";
 
   const result = await dasRpc<{
     total?: number;
     items?: DasAsset[];
-  }>("getAssetsByOwner", {
-    ownerAddress: opts.owner,
-    page,
-    limit,
-    sortBy: { sortBy: "created", sortDirection: "desc" },
-    displayOptions: {
-      showFungible: false,
-      showNativeBalance: false,
-      showCollectionMetadata: true,
-      showUnverifiedCollections: true,
+  }>(
+    "getAssetsByOwner",
+    {
+      ownerAddress: opts.owner,
+      page,
+      limit,
+      sortBy: { sortBy: "created", sortDirection: "desc" },
+      displayOptions: {
+        showFungible: false,
+        showNativeBalance: false,
+        showCollectionMetadata: true,
+        showUnverifiedCollections: true,
+      },
     },
-  });
+    network,
+  );
 
   const raw = result?.items || [];
-  // Drop pure fungibles if any slip through
+  // Drop burnt assets and pure fungibles if any slip through
   const nfts = raw.filter((a) => {
+    if (a.burnt) return false;
     const iface = (a.interface || "").toLowerCase();
     if (iface.includes("fungible") && !iface.includes("nonfungible")) return false;
-    // Keep NFTs, programmable NFTs, compressed, etc.
     return true;
   });
 

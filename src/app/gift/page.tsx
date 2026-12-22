@@ -283,14 +283,20 @@ export default function GiftPage() {
       const balanceLamports = balance ? balance * LAMPORTS_PER_SOL : 0;
 
       if (selectedNft) {
+        const isCoreOrCnft =
+          selectedNft.kind === "core" || selectedNft.kind === "cnft";
         const minSol = selectedNft.isPnft
           ? PNFT_GIFT_FUND_LAMPORTS + 4_000_000
-          : SPL_GIFT_SENDER_LAMPORTS + CLAIM_FEE_LAMPORTS;
+          : isCoreOrCnft
+            ? 1_000_000
+            : SPL_GIFT_SENDER_LAMPORTS + CLAIM_FEE_LAMPORTS;
         if (balanceLamports < minSol) {
           throw new Error(
             selectedNft.isPnft
               ? "pNFT gifts need ~0.02 SOL for refundable rent & network fees"
-              : "NFT gifts need ~0.005 SOL for network costs",
+              : isCoreOrCnft
+                ? "Core / cNFT gifts need ~0.001 SOL for network fees"
+                : "NFT gifts need ~0.005 SOL for network costs",
           );
         }
       } else if (selected?.isNativeSol) {

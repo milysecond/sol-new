@@ -8,6 +8,12 @@ import { rpcUrlFor } from "@/lib/rpc-server";
 import { isNativeGiftToken } from "@/lib/gift-link";
 import { redactRpcError } from "@/lib/redact-error";
 import { getXGiftById, markXGiftFunded, toPublicXGift } from "@/lib/x-gifts-db";
+import {
+  METAPLEX_BUBBLEGUM_PROGRAM_ID,
+  METAPLEX_CORE_PROGRAM_ID,
+} from "@/lib/nft-gift";
+import { resolveCoreAssetServer } from "@/lib/gift-nft-server";
+import { getAsset } from "@/lib/helius-das";
 
 export const dynamic = "force-dynamic";
 
@@ -51,6 +57,12 @@ export async function POST(req: NextRequest) {
     if (isNativeGiftToken(row.token) && !row.mint) {
       const bal = await connection.getBalance(giftPk, "confirmed");
       funded = BigInt(bal) >= expected;
+    } else if (row.mint && row.programId === METAPLEX_CORE_PROGRAM_ID.toBase58()) {
+      const core = await resolveCoreAssetServer(connection, row.network, row.mint);
+      funded = Boolean(core && core.owner === row.giftPubkey);
+    } else if (row.mint && row.programId === METAPLEX_BUBBLEGUM_PROGRAM_ID.toBase58()) {
+      const das = await getAsset(row.mint, row.network);
+      funded = Boolean(das?.ownership?.owner === row.giftPubkey);
     } else if (row.mint) {
       const mintPk = new PublicKey(row.mint);
       const programPk = row.programId ? new PublicKey(row.programId) : TOKEN_PROGRAM_ID;
