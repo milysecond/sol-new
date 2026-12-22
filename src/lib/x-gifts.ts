@@ -30,7 +30,11 @@ import {
 import type { Network } from "@/lib/network";
 import {
   PNFT_SWEEP_RENT_RESERVE_LAMPORTS,
+  buildCnftTransferInstruction,
+  buildCoreTransferV1Instruction,
   buildPnftTransferV1Instruction,
+  type CnftTransferProof,
+  type GiftNftKind,
 } from "@/lib/nft-gift";
 
 export const X_HANDLE_RE = /^[A-Za-z0-9_]{1,15}$/;
@@ -314,6 +318,9 @@ export function buildXGiftFundingV1Tx(params: {
   programId?: string;
   isPnft?: boolean;
   ruleSet?: string | null;
+  nftKind?: GiftNftKind;
+  collectionAddress?: string | null;
+  cnftProof?: CnftTransferProof | null;
   recentBlockhash: string;
   priorityFeeLamports?: number;
 }): BuiltV1Transaction {
@@ -328,6 +335,9 @@ export function buildXGiftFundingV1Tx(params: {
       programId: params.programId,
       isPnft: params.isPnft,
       ruleSet: params.ruleSet,
+      nftKind: params.nftKind,
+      collectionAddress: params.collectionAddress,
+      cnftProof: params.cnftProof,
     },
   );
   ixs.push(buildMemoInstruction(xGiftFundMemo(params.giftId, params.recipientHandle)));
@@ -339,9 +349,11 @@ export function buildXGiftFundingV1Tx(params: {
     config: {
       computeUnitLimit: params.isPnft
         ? 250_000
-        : isNativeGiftToken(params.token)
-          ? 50_000
-          : 120_000,
+        : params.nftKind === "core" || params.nftKind === "cnft"
+          ? 200_000
+          : isNativeGiftToken(params.token)
+            ? 50_000
+            : 120_000,
       loadedAccountsDataSizeLimit: X_GIFT_V1_LOADED_ACCOUNTS_DATA_SIZE_LIMIT,
       priorityFeeLamports: params.priorityFeeLamports ?? 1_000,
     },
@@ -382,16 +394,24 @@ export interface SweepTokenBalance {
   ruleSet?: string | null;
 }
 
+export interface SweepCoreAsset {
+  asset: string;
+  collectionAddress?: string | null;
+}
+
 /**
  * Build a signed Solana v1 transaction (SIMD-0385) sweeping an X gift escrow
  * to `destination` (claim or refund), with an on-chain SPL Memo instruction.
- * Supports sponsored fees (feePayerKeypair) or self-paid fallback.
+ * Supports SPL, Token-2022, pNFT, Metaplex Core, and Bubblegum cNFT assets,
+ * with sponsored fees (feePayerKeypair) or self-paid fallback.
  */
 export function buildXGiftSweepV1Tx(params: {
   giftKeypair: Keypair;
   destination: PublicKey;
   lamports: number;
   tokens: SweepTokenBalance[];
+  coreAssets?: SweepCoreAsset[];
+  cnftAssets?: CnftTransferProof[];
   memo: string;
   recentBlockhash: string;
   feePayerKeypair?: Keypair | null;
@@ -402,6 +422,8 @@ export function buildXGiftSweepV1Tx(params: {
     destination,
     lamports,
     tokens,
+    coreAssets = [],
+    cnftAssets = [],
     memo,
     recentBlockhash,
     feePayerKeypair,
@@ -489,6 +511,38 @@ export function buildXGiftSweepV1Tx(params: {
     );
   }
 
+  for (const c of coreAssets) {
+    ixs.push(
+      buildCoreTransferV1Instruction({
+        asset: new PublicKey(c.asset),
+        collection: c.collectionAddress ? new PublicKey(c.collectionAddress) : null,
+        payer: payerPubkey,
+        authority: giftKeypair.publicKey,
+        newOwner: destination,
+      }),
+    );
+  }
+
+  for (const p of cnftAssets) {
+    ixs.push(
+      buildCnftTransferInstruction({
+        merkleTree: new PublicKey(p.merkleTree),
+        leafOwner: giftKeypair.publicKey,
+        leafDelegate: giftKeypair.publicKey,
+        newLeafOwner: destination,
+        root: p.root,
+        dataHash: p.dataHash,
+        creatorHash: p.creatorHash,
+        nonce: p.nonce,
+        index: p.index,
+        proof: p.proof,
+        canopyDepth: p.canopyDepth ?? 0,
+      }),
+    );
+  }
+
+  const hasCoreOrCnft = coreAssets.length > 0 || cnftAssets.length > 0;
+
   // Sweep SOL lamports from escrow
   const selfFeeReserve = sponsored ? 0 : 5_000 + priorityFeeLamports;
   const sendLamports = Math.max(0, lamports - selfFeeReserve - giftPaidPnftReserve);
@@ -526,7 +580,13 @@ export function buildXGiftSweepV1Tx(params: {
     recentBlockhash,
     instructions: ixs,
     config: {
-      computeUnitLimit: hasPnft ? 280_000 : tokens.length > 0 ? 150_000 : 50_000,
+      computeUnitLimit: hasPnft
+        ? 280_000
+        : hasCoreOrCnft
+          ? 200_000
+          : tokens.length > 0
+            ? 150_000
+            : 50_000,
       loadedAccountsDataSizeLimit: X_GIFT_V1_LOADED_ACCOUNTS_DATA_SIZE_LIMIT,
       priorityFeeLamports,
     },

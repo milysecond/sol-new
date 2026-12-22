@@ -7,7 +7,18 @@
  * Solana endpoints as a last resort) and use raw JSON-RPC so a failed endpoint
  * is detected instead of silently treated as "no NFTs".
  */
-import { Connection } from "@solana/web3.js";
+import { Connection, PublicKey } from "@solana/web3.js";
+import { getAsset, getAssetProof, getAssetsByOwner, toNftCard } from "@/lib/helius-das";
+import {
+  METAPLEX_BUBBLEGUM_PROGRAM_ID,
+  METAPLEX_CORE_PROGRAM_ID,
+  inspectCoreAsset,
+  isCnftDasAsset,
+  isCoreDasAsset,
+  parseMerkleTreeCanopyDepth,
+  sanitizeNftImageUrl,
+  type CnftTransferProof,
+} from "@/lib/nft-gift";
 import { devnetRpcEndpoints, mainnetRpcEndpoints } from "@/lib/rpc-server";
 import type { Network } from "@/lib/network";
 
@@ -253,4 +264,229 @@ export async function fetchRawAccounts(
     }
   }
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// Metaplex Core & Bubblegum cNFT server-side resolution & proof helpers
+// ---------------------------------------------------------------------------
+
+/**
+ * Fetch a fresh Bubblegum cNFT transfer proof (DAS getAsset + getAssetProof +
+ * on-chain Merkle tree canopyDepth). Always call this fresh right before
+ * building a fund, claim, or refund transaction because the Merkle root changes
+ * after every transfer.
+ */
+export async function fetchCnftTransferProofServer(
+  connection: Connection,
+  network: Network,
+  assetId: string,
+): Promise<CnftTransferProof | null> {
+  const [asset, proofRes] = await Promise.all([
+    getAsset(assetId, network),
+    getAssetProof(assetId, network),
+  ]);
+  if (!asset || !proofRes) return null;
+  if (!asset.compression?.compressed) return null;
+
+  const merkleTree = proofRes.tree_id || asset.compression.tree;
+  const dataHash = asset.compression.data_hash;
+  const creatorHash = asset.compression.creator_hash;
+  const leafId = asset.compression.leaf_id;
+  const leafOwner = asset.ownership?.owner;
+
+  if (
+    !merkleTree ||
+    !dataHash ||
+    !creatorHash ||
+    typeof leafId !== "number" ||
+    !leafOwner ||
+    !proofRes.root ||
+    !Array.isArray(proofRes.proof)
+  ) {
+    return null;
+  }
+
+  let canopyDepth = 0;
+  try {
+    const info = await connection.getAccountInfo(
+      new PublicKey(merkleTree),
+      "confirmed",
+    );
+    if (info?.data) {
+      canopyDepth = parseMerkleTreeCanopyDepth(info.data);
+    }
+  } catch {
+    try {
+      const [raw] = await fetchRawAccounts(network, [merkleTree]);
+      if (raw) canopyDepth = parseMerkleTreeCanopyDepth(raw);
+    } catch {
+      /* canopyDepth defaults to 0 */
+    }
+  }
+
+  return {
+    assetId,
+    merkleTree,
+    root: proofRes.root,
+    dataHash,
+    creatorHash,
+    nonce: leafId,
+    index: leafId,
+    leafOwner,
+    leafDelegate: asset.ownership?.delegate ?? null,
+    proof: proofRes.proof,
+    canopyDepth,
+  };
+}
+
+export interface ResolvedCoreAsset {
+  asset: string;
+  owner: string;
+  collectionAddress: string | null;
+  collection: string | null;
+  name: string;
+  symbol: string;
+  uri: string;
+  image: string | null;
+}
+
+/**
+ * Resolve a Metaplex Core asset on-chain (works on both mainnet and devnet),
+ * enriched with Helius DAS artwork & collection name when available.
+ */
+export async function resolveCoreAssetServer(
+  connection: Connection,
+  network: Network,
+  assetId: string,
+): Promise<ResolvedCoreAsset | null> {
+  let assetPk: PublicKey;
+  try {
+    assetPk = new PublicKey(assetId);
+  } catch {
+    return null;
+  }
+
+  const [onChain, das] = await Promise.all([
+    inspectCoreAsset(connection, assetPk),
+    getAsset(assetId, network),
+  ]);
+
+  if (onChain) {
+    const card = das ? toNftCard(das) : null;
+    return {
+      asset: assetPk.toBase58(),
+      owner: onChain.owner,
+      collectionAddress: onChain.collectionAddress ?? card?.collectionAddress ?? null,
+      collection: card?.collection ?? onChain.collectionAddress ?? null,
+      name: card?.name || onChain.name || assetId.slice(0, 4) + "…" + assetId.slice(-4),
+      symbol: card?.symbol || "CORE",
+      uri: onChain.uri,
+      image: sanitizeNftImageUrl(card?.image),
+    };
+  }
+
+  if (das && isCoreDasAsset({ compressed: das.compression?.compressed, interface: das.interface })) {
+    const card = toNftCard(das);
+    if (!card.owner) return null;
+    return {
+      asset: assetPk.toBase58(),
+      owner: card.owner,
+      collectionAddress: card.collectionAddress ?? null,
+      collection: card.collection ?? card.collectionAddress ?? null,
+      name: card.name,
+      symbol: card.symbol || "CORE",
+      uri: das.content?.json_uri || "",
+      image: sanitizeNftImageUrl(card.image),
+    };
+  }
+
+  return null;
+}
+
+export interface EscrowCoreAsset {
+  asset: string;
+  collectionAddress: string | null;
+}
+
+/**
+ * Inspect an escrow / gift wallet for Metaplex Core assets and Bubblegum cNFTs.
+ * Checks any expected gift asset directly first, then queries DAS getAssetsByOwner
+ * to discover any additional Core/cNFT assets held by the escrow. Always fetches
+ * fresh cNFT Merkle proofs right before building a sweep transaction.
+ */
+export async function inspectEscrowCoreAndCnftAssets(
+  connection: Connection,
+  network: Network,
+  escrowPubkey: PublicKey,
+  hint?: { mint?: string | null; programId?: string | null },
+): Promise<{
+  coreAssets: EscrowCoreAsset[];
+  cnftAssets: CnftTransferProof[];
+}> {
+  const ownerStr = escrowPubkey.toBase58();
+  const coreMap = new Map<string, EscrowCoreAsset>();
+  const cnftIds = new Set<string>();
+
+  if (hint?.mint) {
+    if (hint.programId === METAPLEX_CORE_PROGRAM_ID.toBase58()) {
+      const core = await resolveCoreAssetServer(connection, network, hint.mint);
+      if (core && core.owner === ownerStr) {
+        coreMap.set(core.asset, {
+          asset: core.asset,
+          collectionAddress: core.collectionAddress,
+        });
+      }
+    } else if (hint.programId === METAPLEX_BUBBLEGUM_PROGRAM_ID.toBase58()) {
+      cnftIds.add(hint.mint);
+    }
+  }
+
+  // Also check DAS getAssetsByOwner so unexpected or hintless Core/cNFTs are discovered
+  try {
+    const das = await getAssetsByOwner({
+      owner: ownerStr,
+      network,
+      page: 1,
+      limit: 20,
+    });
+    for (const item of das.items) {
+      if (isCoreDasAsset(item)) {
+        if (!coreMap.has(item.mint)) {
+          // Verify on-chain collectionAddress if needed
+          let collectionAddress = item.collectionAddress ?? null;
+          if (!collectionAddress) {
+            const onChain = await inspectCoreAsset(connection, new PublicKey(item.mint));
+            if (onChain) {
+              if (onChain.owner !== ownerStr) continue;
+              collectionAddress = onChain.collectionAddress;
+            }
+          }
+          coreMap.set(item.mint, { asset: item.mint, collectionAddress });
+        }
+      } else if (isCnftDasAsset(item)) {
+        cnftIds.add(item.mint);
+      }
+    }
+  } catch {
+    /* DAS optional fallback; hint check above still covers Core on devnet */
+  }
+
+  const cnftAssets: CnftTransferProof[] = [];
+  if (cnftIds.size > 0) {
+    const proofs = await Promise.all(
+      Array.from(cnftIds).map((id) =>
+        fetchCnftTransferProofServer(connection, network, id),
+      ),
+    );
+    for (const p of proofs) {
+      if (p && p.leafOwner === ownerStr) {
+        cnftAssets.push(p);
+      }
+    }
+  }
+
+  return {
+    coreAssets: Array.from(coreMap.values()),
+    cnftAssets,
+  };
 }

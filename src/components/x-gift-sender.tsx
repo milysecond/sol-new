@@ -219,14 +219,20 @@ export function XGiftSender() {
 
     const balanceLamports = Math.round((balance ?? 0) * LAMPORTS_PER_SOL);
     if (selectedNft) {
+      const isCoreOrCnft =
+        selectedNft.kind === "core" || selectedNft.kind === "cnft";
       const minSol = selectedNft.isPnft
         ? PNFT_GIFT_FUND_LAMPORTS + 4_000_000
-        : SPL_GIFT_SENDER_LAMPORTS + CLAIM_FEE_LAMPORTS;
+        : isCoreOrCnft
+          ? 1_000_000
+          : SPL_GIFT_SENDER_LAMPORTS + CLAIM_FEE_LAMPORTS;
       if (balanceLamports < minSol) {
         setError(
           selectedNft.isPnft
             ? "pNFT gifts need ~0.02 SOL for refundable rent and network fees"
-            : "NFT gifts need ~0.005 SOL for network rent and fees",
+            : isCoreOrCnft
+              ? "Core / cNFT gifts need ~0.001 SOL for network fees"
+              : "NFT gifts need ~0.005 SOL for network rent and fees",
         );
         return;
       }
@@ -288,6 +294,7 @@ export function XGiftSender() {
           expirySec,
           amount: parsedAmount,
           token,
+          programId: selectedNft ? selectedNft.programId : undefined,
           symbol: selectedNft ? selectedNft.name.slice(0, 16) : selected!.symbol,
           network,
           message: message.trim() || undefined,

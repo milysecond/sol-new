@@ -278,13 +278,18 @@ export default function ClaimPage() {
 
       try {
         const connection = new Connection(RPC[net], "confirmed");
-        const { lamports, usdcBase, tokens } = await inspectGift(
+        const { lamports, usdcBase, tokens, coreAssets, cnftAssets } = await inspectGift(
           connection,
           gift.publicKey,
           net,
         );
         if (cancelled) return;
-        if (lamports <= CLAIM_FEE_LAMPORTS && tokens.length === 0) {
+        if (
+          lamports <= CLAIM_FEE_LAMPORTS &&
+          tokens.length === 0 &&
+          coreAssets.length === 0 &&
+          cnftAssets.length === 0
+        ) {
           let wasClaimed = false;
           try {
             const r = await fetch(`/api/gift?pk=${gift.publicKey.toBase58()}`);
@@ -301,9 +306,34 @@ export default function ClaimPage() {
           }
           if (!cancelled) setState({ kind: "empty", wasClaimed });
         } else {
-          const enriched = await Promise.all(
+          const enrichedSpl = await Promise.all(
             tokens.map((t) => loadTokenMeta(t.mint, t.decimals, t.amount, net, t.isPnft)),
           );
+          const enrichedCore: TokenMeta[] = coreAssets.map((c) => ({
+            mint: c.asset,
+            symbol: c.symbol || "CORE",
+            name: c.name || shortMint(c.asset),
+            icon: c.image || undefined,
+            decimals: 0,
+            amount: BigInt(1),
+            isNft: true,
+            isPnft: false,
+            nftKind: "core",
+            collection: c.collection ?? c.collectionAddress ?? null,
+          }));
+          const enrichedCnft: TokenMeta[] = cnftAssets.map((c) => ({
+            mint: c.asset,
+            symbol: c.symbol || "cNFT",
+            name: c.name || shortMint(c.asset),
+            icon: c.image || undefined,
+            decimals: 0,
+            amount: BigInt(1),
+            isNft: true,
+            isPnft: false,
+            nftKind: "cnft",
+            collection: c.collection ?? null,
+          }));
+          const enriched = [...enrichedSpl, ...enrichedCore, ...enrichedCnft];
           if (!cancelled) {
             setState({
               kind: "ready",

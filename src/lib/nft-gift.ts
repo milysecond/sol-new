@@ -30,6 +30,30 @@ export const SYSVAR_INSTRUCTIONS_PUBKEY = new PublicKey(
   "Sysvar1nstructions1111111111111111111111111",
 );
 
+export const METAPLEX_CORE_PROGRAM_ID = new PublicKey(
+  "CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d",
+);
+
+export const METAPLEX_BUBBLEGUM_PROGRAM_ID = new PublicKey(
+  "BGUMAp9Gq7iTEuizy4pqaxsTyUCBK68MDfK752saRPUY",
+);
+
+export const SPL_NOOP_PROGRAM_ID = new PublicKey(
+  "noopb9bkMVfRPU8AsbpTUg8AQkHtKwMYZiFUjNRtMmV",
+);
+
+export const SPL_ACCOUNT_COMPRESSION_PROGRAM_ID = new PublicKey(
+  "cmtDvXumGCrqC1Age74AVPhSRVXJMd8PJS91L8KbNCK",
+);
+
+/** Anchor discriminator for Bubblegum `transfer` = sha256("global:transfer")[0..8]. */
+export const BUBBLEGUM_TRANSFER_DISCRIMINATOR = Uint8Array.from([
+  163, 52, 200, 231, 140, 3, 69, 186,
+]);
+
+/** Metaplex Core `TransferV1` single-byte discriminator. */
+export const CORE_TRANSFER_V1_DISCRIMINATOR = 14;
+
 /** Metaplex TokenStandard enum values for Programmable NFTs. */
 export const TOKEN_STANDARD_PROGRAMMABLE_NON_FUNGIBLE = 4;
 export const TOKEN_STANDARD_PROGRAMMABLE_NON_FUNGIBLE_EDITION = 5;
@@ -52,7 +76,21 @@ export const PNFT_SWEEP_RENT_RESERVE_LAMPORTS = 3_600_000;
 /** Standard SPL / Token-2022 gift SOL float (matches SPL_GIFT_FUND_LAMPORTS). */
 export const SPL_NFT_GIFT_FUND_LAMPORTS = 2_100_000;
 
-export type GiftNftKind = "spl" | "token-2022" | "pnft";
+/**
+ * SOL float deposited into the ephemeral gift wallet for a Metaplex Core gift.
+ * Core transfers create no ATAs or TokenRecords; covers claim/reclaim network
+ * fees + priority fee headroom, with leftover SOL swept back on claim/reclaim.
+ */
+export const CORE_GIFT_FUND_LAMPORTS = 500_000;
+
+/**
+ * SOL float deposited into the ephemeral gift wallet for a Bubblegum cNFT gift.
+ * cNFT transfers create no accounts; covers claim/reclaim network fees + priority
+ * fee headroom, with leftover SOL swept back on claim/reclaim.
+ */
+export const CNFT_GIFT_FUND_LAMPORTS = 500_000;
+
+export type GiftNftKind = "spl" | "token-2022" | "pnft" | "core" | "cnft";
 
 export interface GiftNftItem {
   mint: string;
@@ -60,10 +98,36 @@ export interface GiftNftItem {
   symbol: string;
   image: string | null;
   collection: string | null;
+  collectionAddress?: string | null;
   programId: string;
   kind: GiftNftKind;
   isPnft: boolean;
   ruleSet: string | null;
+  tree?: string | null;
+  leafId?: number | null;
+}
+
+export interface ParsedCoreAsset {
+  owner: string;
+  updateAuthorityType: "none" | "address" | "collection";
+  updateAuthority: string | null;
+  collectionAddress: string | null;
+  name: string;
+  uri: string;
+}
+
+export interface CnftTransferProof {
+  assetId: string;
+  merkleTree: string;
+  root: string;
+  dataHash: string;
+  creatorHash: string;
+  nonce: number;
+  index: number;
+  leafOwner: string;
+  leafDelegate?: string | null;
+  proof: string[];
+  canopyDepth?: number;
 }
 
 export interface ParsedMetaplexMetadata {
@@ -310,7 +374,15 @@ export async function inspectMintPnftMeta(
 export function classifyGiftNftKind(opts: {
   isPnft: boolean;
   programId: string;
+  isCore?: boolean;
+  isCnft?: boolean;
 }): GiftNftKind {
+  if (opts.isCore || opts.programId === METAPLEX_CORE_PROGRAM_ID.toBase58()) {
+    return "core";
+  }
+  if (opts.isCnft || opts.programId === METAPLEX_BUBBLEGUM_PROGRAM_ID.toBase58()) {
+    return "cnft";
+  }
   if (opts.isPnft) return "pnft";
   if (opts.programId === TOKEN_2022_PROGRAM_ID.toBase58()) return "token-2022";
   return "spl";
@@ -318,6 +390,8 @@ export function classifyGiftNftKind(opts: {
 
 /** Short display badge label for a giftable NFT kind. */
 export function nftKindBadgeLabel(kind: GiftNftKind): string {
+  if (kind === "core") return "Core";
+  if (kind === "cnft") return "cNFT";
   if (kind === "pnft") return "pNFT";
   if (kind === "token-2022") return "Token-2022";
   return "NFT";
@@ -416,9 +490,12 @@ export function buildPnftTransferV1Instruction(params: {
 export function giftFundLamportsForAsset(opts: {
   isNativeSol?: boolean;
   isPnft?: boolean;
+  kind?: GiftNftKind;
 }): number {
   if (opts.isNativeSol) return 5_000;
-  if (opts.isPnft) return PNFT_GIFT_FUND_LAMPORTS;
+  if (opts.kind === "core") return CORE_GIFT_FUND_LAMPORTS;
+  if (opts.kind === "cnft") return CNFT_GIFT_FUND_LAMPORTS;
+  if (opts.isPnft || opts.kind === "pnft") return PNFT_GIFT_FUND_LAMPORTS;
   return SPL_NFT_GIFT_FUND_LAMPORTS;
 }
 
@@ -472,24 +549,54 @@ export interface DasGiftCandidate {
   symbol?: string | null;
   image?: string | null;
   collection?: string | null;
+  collectionAddress?: string | null;
   compressed?: boolean;
   interface?: string | null;
+  tree?: string | null;
+  leafId?: number | null;
+  dataHash?: string | null;
+  creatorHash?: string | null;
+  owner?: string | null;
+  delegate?: string | null;
 }
 
-/** True for DAS assets that cannot be gifted yet (compressed cNFTs, Metaplex Core). */
+/** True for Metaplex Core assets returned by DAS. */
+export function isCoreDasAsset(a: {
+  compressed?: boolean;
+  interface?: string | null;
+}): boolean {
+  if (a.compressed) return false;
+  const iface = (a.interface || "").toLowerCase();
+  return iface === "mplcoreasset" || iface.includes("core");
+}
+
+/** True for compressed NFTs (Bubblegum cNFTs) returned by DAS. */
+export function isCnftDasAsset(a: {
+  compressed?: boolean;
+  interface?: string | null;
+}): boolean {
+  return Boolean(a.compressed);
+}
+
+/**
+ * True for DAS assets that cannot be gifted.
+ * Metaplex Core and Bubblegum cNFTs are now supported!
+ */
 export function isUnsupportedDasAsset(a: {
   compressed?: boolean;
   interface?: string | null;
 }): boolean {
+  if (isCoreDasAsset(a) || isCnftDasAsset(a)) return false;
   const iface = (a.interface || "").toLowerCase();
-  return Boolean(a.compressed) || iface.includes("core");
+  // Pure fungibles are handled in the Tokens tab, not NFTs.
+  if (iface.includes("fungible") && !iface.includes("nonfungible")) return false;
+  return false;
 }
 
 /**
- * Union RPC-detected NFT mints with Helius DAS NFTs the RPC listing missed
- * (e.g. when RPC token-account listing failed). DAS-only mints get an empty
- * programId, which callers resolve from the mint account owner.
- * Also returns the unsupported (compressed / Core) count.
+ * Union RPC-detected NFT mints with Helius DAS NFTs, separating Metaplex Core
+ * assets and compressed NFTs (cNFTs) from SPL / Token-2022 / pNFT mints so
+ * callers don't waste SPL mint-account lookups on Core/cNFT IDs.
  */
 export function unionRpcAndDasGiftNfts<T extends { programId: string; isFrozen: boolean }>(
   rpcMap: Map<string, T>,
@@ -498,20 +605,41 @@ export function unionRpcAndDasGiftNfts<T extends { programId: string; isFrozen: 
   mints: string[];
   dasByMint: Map<string, DasGiftCandidate>;
   dasOnly: Set<string>;
+  coreAssets: DasGiftCandidate[];
+  cnftAssets: DasGiftCandidate[];
   unsupportedCount: number;
 } {
   const dasByMint = new Map<string, DasGiftCandidate>();
+  const coreAssets: DasGiftCandidate[] = [];
+  const cnftAssets: DasGiftCandidate[] = [];
+  const seenNonSpl = new Set<string>();
   let unsupportedCount = 0;
+
   for (const a of dasItems) {
     if (!a?.mint) continue;
     if (isUnsupportedDasAsset(a)) {
       unsupportedCount++;
       continue;
     }
+    if (isCoreDasAsset(a)) {
+      if (!seenNonSpl.has(a.mint)) {
+        seenNonSpl.add(a.mint);
+        coreAssets.push(a);
+      }
+      continue;
+    }
+    if (isCnftDasAsset(a)) {
+      if (!seenNonSpl.has(a.mint)) {
+        seenNonSpl.add(a.mint);
+        cnftAssets.push(a);
+      }
+      continue;
+    }
     const iface = (a.interface || "").toLowerCase();
     if (iface.includes("fungible") && !iface.includes("nonfungible")) continue;
     dasByMint.set(a.mint, a);
   }
+
   const mints = Array.from(rpcMap.keys());
   const dasOnly = new Set<string>();
   for (const mint of dasByMint.keys()) {
@@ -520,5 +648,274 @@ export function unionRpcAndDasGiftNfts<T extends { programId: string; isFrozen: 
       dasOnly.add(mint);
     }
   }
-  return { mints, dasByMint, dasOnly, unsupportedCount };
+  return { mints, dasByMint, dasOnly, coreAssets, cnftAssets, unsupportedCount };
+}
+
+// ---------------------------------------------------------------------------
+// Metaplex Core (CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d)
+// ---------------------------------------------------------------------------
+
+/**
+ * Parse an on-chain Metaplex Core `AssetV1` account.
+ * Layout (Borsh):
+ * - key: u8 (1 = AssetV1)
+ * - owner: Pubkey (32 bytes)
+ * - updateAuthority: enum { 0: None, 1: Address(Pubkey), 2: Collection(Pubkey) }
+ * - name: Borsh String (u32 LE len + UTF-8)
+ * - uri: Borsh String (u32 LE len + UTF-8)
+ */
+export function parseCoreAssetAccount(data: Uint8Array): ParsedCoreAsset | null {
+  try {
+    const buf = Buffer.from(data);
+    if (buf.length < 34) return null;
+    if (buf[0] !== 1) return null; // Key::AssetV1 === 1
+    const owner = new PublicKey(buf.subarray(1, 33)).toBase58();
+    const uaTag = buf[33];
+    let offset = 34;
+    let updateAuthorityType: "none" | "address" | "collection" = "none";
+    let updateAuthority: string | null = null;
+    let collectionAddress: string | null = null;
+
+    if (uaTag === 0) {
+      updateAuthorityType = "none";
+    } else if (uaTag === 1 || uaTag === 2) {
+      if (offset + 32 > buf.length) return null;
+      const pk = new PublicKey(buf.subarray(offset, offset + 32)).toBase58();
+      offset += 32;
+      updateAuthority = pk;
+      if (uaTag === 1) {
+        updateAuthorityType = "address";
+      } else {
+        updateAuthorityType = "collection";
+        collectionAddress = pk;
+      }
+    } else {
+      return null;
+    }
+
+    const readStr = (): string => {
+      if (offset + 4 > buf.length) return "";
+      const len = buf.readUInt32LE(offset);
+      offset += 4;
+      if (len > 2048 || offset + len > buf.length) return "";
+      const s = buf.subarray(offset, offset + len).toString("utf8").replace(/\0+$/g, "").trim();
+      offset += len;
+      return s;
+    };
+
+    const name = readStr();
+    const uri = readStr();
+
+    return {
+      owner,
+      updateAuthorityType,
+      updateAuthority,
+      collectionAddress,
+      name,
+      uri,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fetch and parse an on-chain Metaplex Core AssetV1 account.
+ * Returns null if the account does not exist or is not owned by Metaplex Core.
+ */
+export async function inspectCoreAsset(
+  connection: Connection,
+  asset: PublicKey,
+): Promise<ParsedCoreAsset | null> {
+  try {
+    const info = await connection.getAccountInfo(asset, "confirmed");
+    if (!info?.data || !info.owner.equals(METAPLEX_CORE_PROGRAM_ID)) {
+      return null;
+    }
+    return parseCoreAssetAccount(info.data);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Build a Metaplex Core `TransferV1` instruction.
+ * Verified against @metaplex-foundation/mpl-core generated transferV1.ts:
+ * - Data (2 bytes): [14, 0] (discriminator = 14, compressionProof = Option::None)
+ * - 7 accounts in exact order:
+ *   0. asset (writable)
+ *   1. collection (readonly; METAPLEX_CORE_PROGRAM_ID placeholder when not in a collection)
+ *   2. payer (writable, signer)
+ *   3. authority (readonly, signer)
+ *   4. newOwner (readonly)
+ *   5. systemProgram (readonly)
+ *   6. logWrapper (readonly; METAPLEX_CORE_PROGRAM_ID placeholder when omitted)
+ */
+export function buildCoreTransferV1Instruction(params: {
+  asset: PublicKey;
+  collection?: PublicKey | null;
+  payer: PublicKey;
+  authority?: PublicKey;
+  newOwner: PublicKey;
+  logWrapper?: PublicKey | null;
+}): TransactionInstruction {
+  const authority = params.authority ?? params.payer;
+  const collection = params.collection ?? METAPLEX_CORE_PROGRAM_ID;
+  const logWrapper = params.logWrapper ?? METAPLEX_CORE_PROGRAM_ID;
+  const data = Buffer.from([CORE_TRANSFER_V1_DISCRIMINATOR, 0]);
+
+  return new TransactionInstruction({
+    programId: METAPLEX_CORE_PROGRAM_ID,
+    keys: [
+      { pubkey: params.asset, isSigner: false, isWritable: true },
+      { pubkey: collection, isSigner: false, isWritable: false },
+      { pubkey: params.payer, isSigner: true, isWritable: true },
+      { pubkey: authority, isSigner: true, isWritable: false },
+      { pubkey: params.newOwner, isSigner: false, isWritable: false },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+      { pubkey: logWrapper, isSigner: false, isWritable: false },
+    ],
+    data,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Metaplex Bubblegum cNFTs (BGUMAp9Gq7iTEuizy4pqaxsTyUCBK68MDfK752saRPUY)
+// ---------------------------------------------------------------------------
+
+/** Derive the Bubblegum treeAuthority (treeConfig) PDA for a Merkle tree. */
+export function findBubblegumTreeConfigPda(merkleTree: PublicKey): PublicKey {
+  return PublicKey.findProgramAddressSync(
+    [merkleTree.toBuffer()],
+    METAPLEX_BUBBLEGUM_PROGRAM_ID,
+  )[0];
+}
+
+/**
+ * Compute the canopy depth stored on an SPL Account Compression
+ * ConcurrentMerkleTree account from its raw bytes.
+ * Layout:
+ * - byte 0: discriminator (1 = ConcurrentMerkleTree)
+ * - byte 1: header version (0 = V1)
+ * - bytes 2..6: maxBufferSize (u32 LE)
+ * - bytes 6..10: maxDepth (u32 LE)
+ * - bytes 10..56: authority (32) + creationSlot (8) + padding (6)
+ * - treeSize = 24 + (maxBufferSize + 1) * (32 * maxDepth + 40)
+ * - canopyBytes = data.length - 56 - treeSize = 32 * ((1 << (canopyDepth + 1)) - 2)
+ */
+export function parseMerkleTreeCanopyDepth(data: Uint8Array): number {
+  try {
+    const buf = Buffer.from(data);
+    if (buf.length < 56) return 0;
+    if (buf[0] !== 1 || buf[1] !== 0) return 0;
+    const maxBufferSize = buf.readUInt32LE(2);
+    const maxDepth = buf.readUInt32LE(6);
+    if (maxDepth === 0 || maxDepth > 32 || maxBufferSize === 0 || maxBufferSize > 4096) {
+      return 0;
+    }
+    const headerSize = 56;
+    const treeSize = 24 + (maxBufferSize + 1) * (32 * maxDepth + 40);
+    const canopyBytes = buf.length - headerSize - treeSize;
+    if (canopyBytes < 64) return 0;
+    const canopyNodes = Math.floor(canopyBytes / 32);
+    const depth = Math.floor(Math.log2(canopyNodes + 2)) - 1;
+    return Math.max(0, Math.min(maxDepth, depth));
+  } catch {
+    return 0;
+  }
+}
+
+/** Truncate a cNFT Merkle proof by stripping nodes already stored in the tree canopy. */
+export function truncateProofByCanopy(proof: string[], canopyDepth: number): string[] {
+  if (!canopyDepth || canopyDepth <= 0) return proof.slice();
+  const keep = Math.max(0, proof.length - canopyDepth);
+  return proof.slice(0, keep);
+}
+
+/**
+ * Build a Metaplex Bubblegum `transfer` instruction for a compressed NFT (cNFT).
+ * Verified against @metaplex-foundation/mpl-bubblegum generated transfer.js:
+ * - Data (116 bytes):
+ *   - discriminator: [163, 52, 200, 231, 140, 3, 69, 186] (8 bytes)
+ *   - root: [u8; 32]
+ *   - dataHash: [u8; 32]
+ *   - creatorHash: [u8; 32]
+ *   - nonce: u64 LE (8 bytes)
+ *   - index: u32 LE (4 bytes)
+ * - 8 fixed accounts + canopy-truncated proof remainingAccounts (readonly, non-signer):
+ *   0. treeConfig / treeAuthority PDA (readonly)
+ *   1. leafOwner (readonly, signer unless delegateIsSigner)
+ *   2. leafDelegate (readonly, signer if delegate === owner or delegateIsSigner)
+ *   3. newLeafOwner (readonly)
+ *   4. merkleTree (writable)
+ *   5. logWrapper (SPL Noop, readonly)
+ *   6. compressionProgram (SPL Account Compression, readonly)
+ *   7. systemProgram (readonly)
+ *   8+. ...proofNodes (readonly, non-signer)
+ */
+export function buildCnftTransferInstruction(params: {
+  merkleTree: PublicKey;
+  leafOwner: PublicKey;
+  leafDelegate?: PublicKey | null;
+  newLeafOwner: PublicKey;
+  root: string | Uint8Array;
+  dataHash: string | Uint8Array;
+  creatorHash: string | Uint8Array;
+  nonce: number | bigint;
+  index: number;
+  proof: string[];
+  canopyDepth?: number;
+  delegateIsSigner?: boolean;
+}): TransactionInstruction {
+  const treeConfig = findBubblegumTreeConfigPda(params.merkleTree);
+  const leafDelegate = params.leafDelegate ?? params.leafOwner;
+  const sameOwnerAndDelegate = leafDelegate.equals(params.leafOwner);
+  const ownerSigner = !params.delegateIsSigner;
+  const delegateSigner = Boolean(params.delegateIsSigner) || sameOwnerAndDelegate;
+
+  const to32 = (v: string | Uint8Array, label: string): Uint8Array => {
+    const bytes = typeof v === "string" ? new PublicKey(v).toBytes() : v;
+    if (bytes.length !== 32) {
+      throw new Error(`Invalid ${label}: expected 32 bytes, got ${bytes.length}`);
+    }
+    return bytes;
+  };
+
+  const rootBytes = to32(params.root, "root");
+  const dataHashBytes = to32(params.dataHash, "dataHash");
+  const creatorHashBytes = to32(params.creatorHash, "creatorHash");
+
+  const data = Buffer.alloc(116);
+  data.set(BUBBLEGUM_TRANSFER_DISCRIMINATOR, 0);
+  data.set(rootBytes, 8);
+  data.set(dataHashBytes, 40);
+  data.set(creatorHashBytes, 72);
+  data.writeBigUInt64LE(BigInt(params.nonce), 104);
+  data.writeUInt32LE(params.index >>> 0, 112);
+
+  const trimmedProof = truncateProofByCanopy(params.proof, params.canopyDepth ?? 0);
+
+  return new TransactionInstruction({
+    programId: METAPLEX_BUBBLEGUM_PROGRAM_ID,
+    keys: [
+      { pubkey: treeConfig, isSigner: false, isWritable: false },
+      { pubkey: params.leafOwner, isSigner: ownerSigner, isWritable: false },
+      { pubkey: leafDelegate, isSigner: delegateSigner, isWritable: false },
+      { pubkey: params.newLeafOwner, isSigner: false, isWritable: false },
+      { pubkey: params.merkleTree, isSigner: false, isWritable: true },
+      { pubkey: SPL_NOOP_PROGRAM_ID, isSigner: false, isWritable: false },
+      {
+        pubkey: SPL_ACCOUNT_COMPRESSION_PROGRAM_ID,
+        isSigner: false,
+        isWritable: false,
+      },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+      ...trimmedProof.map((node) => ({
+        pubkey: new PublicKey(node),
+        isSigner: false,
+        isWritable: false,
+      })),
+    ],
+    data,
+  });
 }

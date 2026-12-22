@@ -30,7 +30,18 @@ import {
   randomUrlSafeId,
 } from "@/lib/x-gifts-crypto";
 import { insertXGift } from "@/lib/x-gifts-db";
-import { inspectMintPnftMeta, isNftTokenHolding } from "@/lib/nft-gift";
+import {
+  METAPLEX_BUBBLEGUM_PROGRAM_ID,
+  METAPLEX_CORE_PROGRAM_ID,
+  inspectMintPnftMeta,
+  isNftTokenHolding,
+  type CnftTransferProof,
+  type GiftNftKind,
+} from "@/lib/nft-gift";
+import {
+  fetchCnftTransferProofServer,
+  resolveCoreAssetServer,
+} from "@/lib/gift-nft-server";
 import type { Network } from "@/lib/network";
 
 export const dynamic = "force-dynamic";
@@ -153,6 +164,11 @@ export async function POST(req: NextRequest) {
     let mint: string | null = null;
     let decimals = 9;
     let programId: string | null = null;
+    let nftKind: GiftNftKind | undefined;
+    let collectionAddress: string | null = null;
+    let cnftProof: CnftTransferProof | null = null;
+    const requestedProgramId =
+      typeof body.programId === "string" ? body.programId.trim() : "";
 
     if (isNativeGiftToken(tokenRaw)) {
       token = "SOL";
@@ -168,18 +184,61 @@ export async function POST(req: NextRequest) {
       if (!isValidPubkey(tokenRaw)) {
         return NextResponse.json({ ok: false, error: "Invalid token mint address" }, { status: 400 });
       }
-      const meta = await resolveMintMeta(connection, tokenRaw);
-      token = typeof body.symbol === "string" && body.symbol.trim() ? body.symbol.trim().slice(0, 16) : tokenRaw;
-      mint = tokenRaw;
-      decimals = meta.decimals;
-      programId = meta.programId;
+      let splMeta: { decimals: number; programId: string } | null = null;
+      if (
+        requestedProgramId !== METAPLEX_CORE_PROGRAM_ID.toBase58() &&
+        requestedProgramId !== METAPLEX_BUBBLEGUM_PROGRAM_ID.toBase58()
+      ) {
+        try {
+          splMeta = await resolveMintMeta(connection, tokenRaw);
+        } catch {
+          splMeta = null;
+        }
+      }
+
+      if (splMeta) {
+        token = typeof body.symbol === "string" && body.symbol.trim() ? body.symbol.trim().slice(0, 16) : tokenRaw;
+        mint = tokenRaw;
+        decimals = splMeta.decimals;
+        programId = splMeta.programId;
+      } else {
+        const core =
+          requestedProgramId !== METAPLEX_BUBBLEGUM_PROGRAM_ID.toBase58()
+            ? await resolveCoreAssetServer(connection, network, tokenRaw)
+            : null;
+        if (core) {
+          token = typeof body.symbol === "string" && body.symbol.trim() ? body.symbol.trim().slice(0, 16) : core.name.slice(0, 16);
+          mint = tokenRaw;
+          decimals = 0;
+          programId = METAPLEX_CORE_PROGRAM_ID.toBase58();
+          nftKind = "core";
+          collectionAddress = core.collectionAddress;
+        } else {
+          const proof = await fetchCnftTransferProofServer(connection, network, tokenRaw);
+          if (!proof) {
+            return NextResponse.json(
+              { ok: false, error: "Could not resolve token, Core NFT, or cNFT asset" },
+              { status: 400 },
+            );
+          }
+          token = typeof body.symbol === "string" && body.symbol.trim() ? body.symbol.trim().slice(0, 16) : "cNFT";
+          mint = tokenRaw;
+          decimals = 0;
+          programId = METAPLEX_BUBBLEGUM_PROGRAM_ID.toBase58();
+          nftKind = "cnft";
+          cnftProof = proof;
+        }
+      }
     }
 
-    const amountBaseNum = giftAmountToBase(
-      amountUi,
-      mint ? mint : token,
-      decimals,
-    );
+    const amountBaseNum =
+      nftKind === "core" || nftKind === "cnft"
+        ? 1
+        : giftAmountToBase(
+            amountUi,
+            mint ? mint : token,
+            decimals,
+          );
     if (!Number.isFinite(amountBaseNum) || amountBaseNum <= 0) {
       return NextResponse.json({ ok: false, error: "Amount is too small" }, { status: 400 });
     }
@@ -187,11 +246,12 @@ export async function POST(req: NextRequest) {
 
     let isPnft = false;
     let ruleSet: string | null = null;
-    if (mint && isNftTokenHolding({ decimals, amount: amountBase })) {
+    if (mint && !nftKind && isNftTokenHolding({ decimals, amount: amountBase })) {
       const pnftMeta = await inspectMintPnftMeta(connection, new PublicKey(mint));
       if (pnftMeta?.isPnft) {
         isPnft = true;
         ruleSet = pnftMeta.ruleSet;
+        nftKind = "pnft";
       }
     }
 
@@ -227,27 +287,44 @@ export async function POST(req: NextRequest) {
       programId: programId ?? undefined,
       isPnft,
       ruleSet,
+      nftKind,
+      collectionAddress,
+      cnftProof,
       recentBlockhash: blockhash,
     });
 
     // Also provide legacy Transaction base64 for external wallets (Phantom/Solflare)
     // that do not yet parse Solana v1 wire format.
-    const legacyIxs = buildGiftFundingInstructions(
-      new PublicKey(sender),
-      giftKeypair.publicKey,
-      amountBase,
-      giftTokenArg,
-      network,
-      { decimals, programId: programId ?? undefined, isPnft, ruleSet },
-    );
-    legacyIxs.push(buildMemoInstruction(xGiftFundMemo(id, recipientHandle)));
-    const legacy = new Transaction({
-      feePayer: new PublicKey(sender),
-      recentBlockhash: blockhash,
-    }).add(...legacyIxs);
-    const legacyTx = legacy
-      .serialize({ requireAllSignatures: false, verifySignatures: false })
-      .toString("base64");
+    let legacyTx: string | undefined;
+    try {
+      const legacyIxs = buildGiftFundingInstructions(
+        new PublicKey(sender),
+        giftKeypair.publicKey,
+        amountBase,
+        giftTokenArg,
+        network,
+        {
+          decimals,
+          programId: programId ?? undefined,
+          isPnft,
+          ruleSet,
+          nftKind,
+          collectionAddress,
+          cnftProof,
+        },
+      );
+      legacyIxs.push(buildMemoInstruction(xGiftFundMemo(id, recipientHandle)));
+      const legacy = new Transaction({
+        feePayer: new PublicKey(sender),
+        recentBlockhash: blockhash,
+      }).add(...legacyIxs);
+      const ser = legacy.serialize({ requireAllSignatures: false, verifySignatures: false });
+      if (ser.length <= 1232) {
+        legacyTx = ser.toString("base64");
+      }
+    } catch {
+      /* deep cNFT proof exceeds legacy 1232 B limit — use Solana v1 tx */
+    }
 
     await insertXGift({
       id,

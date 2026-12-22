@@ -8,6 +8,8 @@ import {
 import { rpcUrlFor } from "@/lib/rpc-server";
 import {
   CLAIM_FEE_LAMPORTS,
+  CNFT_GIFT_FUND_LAMPORTS,
+  CORE_GIFT_FUND_LAMPORTS,
   PNFT_GIFT_FUND_LAMPORTS,
   SPL_GIFT_FUND_LAMPORTS,
   buildGiftFundingInstructions,
@@ -20,7 +22,18 @@ import {
 } from "@/lib/gift-link";
 import { redactRpcError } from "@/lib/redact-error";
 import { clientIpFrom, hitRateLimits } from "@/lib/rate-limit";
-import { inspectMintPnftMeta, isNftTokenHolding } from "@/lib/nft-gift";
+import {
+  METAPLEX_BUBBLEGUM_PROGRAM_ID,
+  METAPLEX_CORE_PROGRAM_ID,
+  inspectMintPnftMeta,
+  isNftTokenHolding,
+  type CnftTransferProof,
+  type GiftNftKind,
+} from "@/lib/nft-gift";
+import {
+  fetchCnftTransferProofServer,
+  resolveCoreAssetServer,
+} from "@/lib/gift-nft-server";
 import { buildV1Transaction } from "@/lib/solana-v1-tx";
 
 export const dynamic = "force-dynamic";
@@ -118,6 +131,9 @@ export async function POST(req: NextRequest) {
 
     let decimals = 9;
     let programId: string | undefined;
+    let nftKind: GiftNftKind | undefined;
+    let collectionAddress: string | null = null;
+    let cnftProof: CnftTransferProof | null = null;
 
     if (isNativeGiftToken(token)) {
       token = "SOL";
@@ -138,44 +154,83 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Amount too large" }, { status: 400 });
       }
     } else {
-      // Always resolve mint on-chain — client programId is often wrong (Tokenkeg vs Token-2022)
-      const meta = await resolveMintMeta(connection, token);
-      decimals = meta.decimals;
-      programId = meta.programId;
-      // Prefer client decimals only if they match chain (ignore if off)
+      let splMeta: { decimals: number; programId: string } | null = null;
       if (
-        typeof body.decimals === "number" &&
-        body.decimals >= 0 &&
-        body.decimals <= 12 &&
-        body.decimals === meta.decimals
+        body.programId !== METAPLEX_CORE_PROGRAM_ID.toBase58() &&
+        body.programId !== METAPLEX_BUBBLEGUM_PROGRAM_ID.toBase58()
       ) {
-        decimals = body.decimals;
+        try {
+          splMeta = await resolveMintMeta(connection, token);
+        } catch {
+          splMeta = null;
+        }
       }
-      // If client claimed a programId, only keep it when it matches chain
-      if (body.programId && body.programId === meta.programId) {
-        programId = body.programId;
-      }
-      if (amountUi > 1e15) {
-        return NextResponse.json({ error: "Amount too large" }, { status: 400 });
+
+      if (splMeta) {
+        decimals = splMeta.decimals;
+        programId = splMeta.programId;
+        if (
+          typeof body.decimals === "number" &&
+          body.decimals >= 0 &&
+          body.decimals <= 12 &&
+          body.decimals === splMeta.decimals
+        ) {
+          decimals = body.decimals;
+        }
+        if (body.programId && body.programId === splMeta.programId) {
+          programId = body.programId;
+        }
+        if (amountUi > 1e15) {
+          return NextResponse.json({ error: "Amount too large" }, { status: 400 });
+        }
+      } else {
+        const core =
+          body.programId !== METAPLEX_BUBBLEGUM_PROGRAM_ID.toBase58()
+            ? await resolveCoreAssetServer(connection, network, token)
+            : null;
+        if (core) {
+          decimals = 0;
+          programId = METAPLEX_CORE_PROGRAM_ID.toBase58();
+          nftKind = "core";
+          collectionAddress = core.collectionAddress;
+        } else {
+          const proof = await fetchCnftTransferProofServer(connection, network, token);
+          if (!proof) {
+            return NextResponse.json(
+              { error: "Unknown or unsupported token / NFT asset" },
+              { status: 400 },
+            );
+          }
+          decimals = 0;
+          programId = METAPLEX_BUBBLEGUM_PROGRAM_ID.toBase58();
+          nftKind = "cnft";
+          cnftProof = proof;
+        }
       }
     }
 
-    const amountBase = giftAmountToBase(amountUi, token, decimals);
+    const amountBase =
+      nftKind === "core" || nftKind === "cnft"
+        ? 1
+        : giftAmountToBase(amountUi, token, decimals);
     if (amountBase <= 0) {
       return NextResponse.json({ error: "Invalid amount" }, { status: 400 });
     }
 
     const isNft =
-      !isNativeGiftToken(token) &&
-      token !== "USDC" &&
-      isNftTokenHolding({ decimals, amount: amountBase });
+      nftKind === "core" ||
+      nftKind === "cnft" ||
+      (!isNativeGiftToken(token) &&
+        token !== "USDC" &&
+        isNftTokenHolding({ decimals, amount: amountBase }));
     let isPnft = false;
     let ruleSet: string | null = null;
-    if (isNft) {
+    if (isNft && !nftKind) {
       const pnftMeta = await inspectMintPnftMeta(connection, new PublicKey(token));
       if (pnftMeta?.isPnft) {
         isPnft = true;
         ruleSet = pnftMeta.ruleSet;
+        nftKind = "pnft";
       }
     }
 
@@ -187,19 +242,33 @@ export async function POST(req: NextRequest) {
       amountBase,
       token,
       network,
-      { decimals, programId, isPnft, ruleSet }
+      {
+        decimals,
+        programId,
+        isPnft,
+        ruleSet,
+        nftKind,
+        collectionAddress,
+        cnftProof,
+      }
     );
 
     const { blockhash, lastValidBlockHeight } =
       await connection.getLatestBlockhash("confirmed");
 
-    // Build unsigned Solana v1 transaction (SIMD-0385) alongside legacy for external wallets
+    // Build unsigned Solana v1 transaction (SIMD-0385, 4,096 B) alongside legacy for external wallets
     const v1 = buildV1Transaction({
       feePayer: sender,
       recentBlockhash: blockhash,
       instructions: ixs,
       config: {
-        computeUnitLimit: isPnft ? 250_000 : isNativeGiftToken(token) ? 50_000 : 120_000,
+        computeUnitLimit: isPnft
+          ? 250_000
+          : nftKind === "core" || nftKind === "cnft"
+            ? 200_000
+            : isNativeGiftToken(token)
+              ? 50_000
+              : 120_000,
         loadedAccountsDataSizeLimit: 4 * 1024 * 1024,
         priorityFeeLamports: 1_000,
       },
@@ -207,14 +276,21 @@ export async function POST(req: NextRequest) {
       requireAllSignatures: false,
     });
 
-    const tx = new Transaction().add(...ixs);
-    tx.recentBlockhash = blockhash;
-    tx.feePayer = sender;
-
-    const serialized = tx.serialize({
-      requireAllSignatures: false,
-      verifySignatures: false,
-    });
+    let legacyBase64: string | undefined;
+    try {
+      const tx = new Transaction().add(...ixs);
+      tx.recentBlockhash = blockhash;
+      tx.feePayer = sender;
+      const serialized = tx.serialize({
+        requireAllSignatures: false,
+        verifySignatures: false,
+      });
+      if (serialized.length <= 1232) {
+        legacyBase64 = Buffer.from(serialized).toString("base64");
+      }
+    } catch {
+      /* deep cNFT proofs without canopy use v1Transaction (4,096 B) */
+    }
 
     const claimUrl = buildGiftUrl(
       secret,
@@ -227,8 +303,9 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       ok: true,
-      transaction: Buffer.from(serialized).toString("base64"),
+      transaction: legacyBase64 ?? v1.base64,
       v1Transaction: v1.base64,
+      nftKind,
       giftPubkey: gift.publicKey.toBase58(),
       secret,
       claimUrl,
@@ -245,7 +322,15 @@ export async function POST(req: NextRequest) {
       lastValidBlockHeight,
       fees: {
         claimFeeLamports: CLAIM_FEE_LAMPORTS,
-        splFundLamports: isSpl ? (isPnft ? PNFT_GIFT_FUND_LAMPORTS : SPL_GIFT_FUND_LAMPORTS) : 0,
+        splFundLamports: isSpl
+          ? nftKind === "core"
+            ? CORE_GIFT_FUND_LAMPORTS
+            : nftKind === "cnft"
+              ? CNFT_GIFT_FUND_LAMPORTS
+              : isPnft
+                ? PNFT_GIFT_FUND_LAMPORTS
+                : SPL_GIFT_FUND_LAMPORTS
+          : 0,
       },
       register: {
         method: "POST",
