@@ -66,12 +66,64 @@ export function mainnetRpcUrl(): string {
   return mainnetRpcEndpoints()[0];
 }
 
+export const PUBLIC_DEVNET_RPCPOOL = "https://devnet.rpcpool.com";
+export const PUBLIC_DEVNET_ONFINALITY =
+  "https://solana-devnet.api.onfinality.io/public";
+
+/**
+ * Extract a Helius `api-key` query param from a configured RPC URL.
+ * Returns null for named Helius hosts (auth in the subdomain, mainnet-only)
+ * and for non-Helius URLs, so we never send a URL as an api-key.
+ */
+export function heliusApiKeyFromUrl(value: string | undefined): string | null {
+  const v = value?.trim();
+  if (!v || !/helius-rpc\.com/i.test(v)) return null;
+  try {
+    const u = new URL(v.includes("://") ? v : `https://${v}`);
+    const key = u.searchParams.get("api-key")?.trim();
+    return key || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Helius API key usable for https://devnet.helius-rpc.com/?api-key=…
+ *   1. HELIUS_API_KEY, when it is a bare key (the Worker secret may instead
+ *      hold a named mainnet Helius host URL, which cannot auth devnet)
+ *   2. api-key= from HELIUS_API_KEY / HELIUS_RPC_URL / SOLANA_RPC_URL when
+ *      those are Helius URLs carrying a key
+ */
+export function heliusDevnetApiKey(): string | null {
+  const direct = process.env.HELIUS_API_KEY?.trim();
+  if (direct && !direct.includes("://") && !direct.includes("helius-rpc.com")) {
+    return direct;
+  }
+  return (
+    heliusApiKeyFromUrl(direct) ||
+    heliusApiKeyFromUrl(process.env.HELIUS_RPC_URL) ||
+    heliusApiKeyFromUrl(process.env.SOLANA_RPC_URL) ||
+    null
+  );
+}
+
+/**
+ * Ordered devnet RPC endpoints:
+ *   1. DEVNET_RPC override
+ *   2. Helius devnet (when a Helius api-key is configured)
+ *   3. Public devnet providers (api.devnet.solana.com returns 403 to
+ *      Cloudflare Workers, so it cannot be the only fallback)
+ *   4. https://api.devnet.solana.com last
+ */
 export function devnetRpcEndpoints(): string[] {
   const list: string[] = [];
   const override = process.env.DEVNET_RPC?.trim();
   if (override) list.push(override);
-  const helius = process.env.HELIUS_API_KEY?.trim();
-  if (helius) list.push(`https://devnet.helius-rpc.com/?api-key=${helius}`);
+  const helius = heliusDevnetApiKey();
+  if (helius) {
+    list.push(`https://devnet.helius-rpc.com/?api-key=${encodeURIComponent(helius)}`);
+  }
+  list.push(PUBLIC_DEVNET_RPCPOOL, PUBLIC_DEVNET_ONFINALITY);
   list.push("https://api.devnet.solana.com");
   const seen = new Set<string>();
   return list.filter((u) => {
@@ -80,6 +132,11 @@ export function devnetRpcEndpoints(): string[] {
     seen.add(k);
     return true;
   });
+}
+
+/** Alias used by callers/tests that expect the "urls" naming. */
+export function devnetRpcUrls(): string[] {
+  return devnetRpcEndpoints();
 }
 
 export function devnetRpcUrl(): string {
