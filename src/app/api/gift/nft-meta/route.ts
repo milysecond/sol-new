@@ -1,16 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Connection, PublicKey } from "@solana/web3.js";
-import {
-  TOKEN_2022_PROGRAM_ID,
-  TOKEN_PROGRAM_ID,
-  getMint,
-} from "@solana/spl-token";
-import { rpcUrlFor } from "@/lib/rpc-server";
+import { PublicKey } from "@solana/web3.js";
+import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { getAssetBatch, toNftCard } from "@/lib/helius-das";
 import { redactRpcError } from "@/lib/redact-error";
 import {
+  fetchParsedMints,
+  fetchRawAccounts,
+} from "@/lib/gift-nft-server";
+import {
   classifyGiftNftKind,
-  inspectMintPnftMeta,
+  findMetadataPda,
+  looksLikeImageUrl,
+  parseMetaplexMetadataAccount,
+  parseToken2022EmbeddedMetadata,
   sanitizeNftImageUrl,
   type GiftNftItem,
 } from "@/lib/nft-gift";
@@ -21,7 +23,7 @@ export const dynamic = "force-dynamic";
 const noStore = { "Cache-Control": "no-store" };
 
 function shortMint(mint: string): string {
-  return `${mint.slice(0, 4)}…${mint.slice(-4)}`;
+  return mint.slice(0, 4) + "…" + mint.slice(-4);
 }
 
 /**
@@ -43,30 +45,27 @@ export async function GET(req: NextRequest) {
       { status: 400, headers: noStore },
     );
   }
+  const mint = mintPk.toBase58();
 
   try {
-    const connection = new Connection(rpcUrlFor(network), "confirmed");
-
-    // Resolve on-chain mint program & decimals
-    let programId = TOKEN_PROGRAM_ID.toBase58();
-    let decimals = 0;
-    for (const pid of [TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID]) {
-      try {
-        const m = await getMint(connection, mintPk, "confirmed", pid);
-        programId = pid.toBase58();
-        decimals = m.decimals;
-        break;
-      } catch {
-        /* try next */
-      }
-    }
-
-    const [parsedMeta, dasBatch] = await Promise.all([
-      inspectMintPnftMeta(connection, mintPk),
+    const pda = findMetadataPda(mintPk).toBase58();
+    // RPC reads fail over across the pool (primary mainnet RPC can be rate limited).
+    const [mintAccounts, metaAccounts, dasBatch] = await Promise.all([
+      fetchParsedMints(network, [mint]),
+      fetchRawAccounts(network, [pda]),
       network === "mainnet"
-        ? getAssetBatch([mintStr]).catch(() => [])
+        ? getAssetBatch([mint]).catch(() => [])
         : Promise.resolve([]),
     ]);
+
+    const mintAcc = mintAccounts.get(mint);
+    const t22 = TOKEN_2022_PROGRAM_ID.toBase58();
+    const programId = mintAcc?.owner === t22 ? t22 : TOKEN_PROGRAM_ID.toBase58();
+    const decimals = mintAcc?.decimals ?? 0;
+
+    const rawMeta = metaAccounts[0];
+    const parsedMeta = rawMeta ? parseMetaplexMetadataAccount(rawMeta) : null;
+    const t22Meta = parseToken2022EmbeddedMetadata(mintAcc?.extensions);
 
     const dasAsset = dasBatch[0] ?? null;
     const dasCard = dasAsset ? toNftCard(dasAsset) : null;
@@ -78,30 +77,40 @@ export async function GET(req: NextRequest) {
 
     let image = sanitizeNftImageUrl(dasCard?.image);
     let name =
-      dasCard?.name?.trim() || parsedMeta?.name?.trim() || shortMint(mintStr);
+      dasCard?.name?.trim() ||
+      parsedMeta?.name?.trim() ||
+      t22Meta?.name ||
+      shortMint(mint);
     let collection = dasCard?.collection ?? null;
     const symbol =
       dasCard?.symbol?.trim() ||
       parsedMeta?.symbol?.trim() ||
+      t22Meta?.symbol ||
       (isPnft ? "pNFT" : "NFT");
 
-    // Fallback to off-chain JSON URI when DAS has no image (e.g. devnet)
-    if (!image && parsedMeta?.uri) {
-      const safeUri = sanitizeNftImageUrl(parsedMeta.uri);
-      if (safeUri) {
+    // Fallback to off-chain metadata uri when DAS has no image (e.g. devnet)
+    const uri = parsedMeta?.uri || t22Meta?.uri;
+    if ((!image || name === shortMint(mint)) && uri) {
+      const safeUri = sanitizeNftImageUrl(uri);
+      if (safeUri && looksLikeImageUrl(safeUri)) {
+        if (!image) image = safeUri;
+      } else if (safeUri) {
         try {
           const r = await fetch(safeUri, {
             signal: AbortSignal.timeout(3_500),
             headers: { Accept: "application/json" },
           });
-          if (r.ok) {
+          const ct = r.headers.get("content-type") || "";
+          if (r.ok && ct.startsWith("image/")) {
+            if (!image) image = safeUri;
+          } else if (r.ok) {
             const j = (await r.json()) as {
               image?: string;
               name?: string;
               collection?: { name?: string } | string;
             };
-            image = sanitizeNftImageUrl(j.image);
-            if (j.name && name === shortMint(mintStr)) name = j.name.trim();
+            if (!image) image = sanitizeNftImageUrl(j.image);
+            if (j.name && name === shortMint(mint)) name = j.name.trim();
             if (!collection && j.collection) {
               collection =
                 typeof j.collection === "string"
@@ -116,7 +125,7 @@ export async function GET(req: NextRequest) {
     }
 
     const nft: GiftNftItem = {
-      mint: mintStr,
+      mint,
       name,
       symbol,
       image,

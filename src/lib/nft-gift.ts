@@ -421,3 +421,104 @@ export function giftFundLamportsForAsset(opts: {
   if (opts.isPnft) return PNFT_GIFT_FUND_LAMPORTS;
   return SPL_NFT_GIFT_FUND_LAMPORTS;
 }
+
+export interface Token2022EmbeddedMetadata {
+  name: string;
+  symbol: string;
+  uri: string;
+}
+
+/**
+ * Extract the Token-2022 `tokenMetadata` extension (name, symbol, uri) from a
+ * jsonParsed mint `extensions` array. Used for Token-2022 NFTs (e.g. Meteora
+ * Position NFTs) that have no Metaplex Metadata PDA.
+ */
+export function parseToken2022EmbeddedMetadata(
+  extensions: unknown,
+): Token2022EmbeddedMetadata | null {
+  if (!Array.isArray(extensions)) return null;
+  for (const ext of extensions) {
+    if (!ext || typeof ext !== "object") continue;
+    const e = ext as { extension?: unknown; state?: unknown };
+    if (e.extension !== "tokenMetadata" || !e.state || typeof e.state !== "object") {
+      continue;
+    }
+    const s = e.state as { name?: unknown; symbol?: unknown; uri?: unknown };
+    const str = (v: unknown) =>
+      typeof v === "string" ? v.replace(/\0+$/g, "").trim() : "";
+    const name = str(s.name);
+    const symbol = str(s.symbol);
+    const uri = str(s.uri);
+    if (!name && !symbol && !uri) return null;
+    return { name, symbol, uri };
+  }
+  return null;
+}
+
+/** True when a URL path looks like a direct image (png/jpg/gif/webp/svg/avif). */
+export function looksLikeImageUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  try {
+    const p = new URL(url).pathname.toLowerCase();
+    return /\.(png|jpe?g|gif|webp|svg|avif)$/.test(p);
+  } catch {
+    return false;
+  }
+}
+
+export interface DasGiftCandidate {
+  mint: string;
+  name?: string | null;
+  symbol?: string | null;
+  image?: string | null;
+  collection?: string | null;
+  compressed?: boolean;
+  interface?: string | null;
+}
+
+/** True for DAS assets that cannot be gifted yet (compressed cNFTs, Metaplex Core). */
+export function isUnsupportedDasAsset(a: {
+  compressed?: boolean;
+  interface?: string | null;
+}): boolean {
+  const iface = (a.interface || "").toLowerCase();
+  return Boolean(a.compressed) || iface.includes("core");
+}
+
+/**
+ * Union RPC-detected NFT mints with Helius DAS NFTs the RPC listing missed
+ * (e.g. when RPC token-account listing failed). DAS-only mints get an empty
+ * programId, which callers resolve from the mint account owner.
+ * Also returns the unsupported (compressed / Core) count.
+ */
+export function unionRpcAndDasGiftNfts<T extends { programId: string; isFrozen: boolean }>(
+  rpcMap: Map<string, T>,
+  dasItems: DasGiftCandidate[],
+): {
+  mints: string[];
+  dasByMint: Map<string, DasGiftCandidate>;
+  dasOnly: Set<string>;
+  unsupportedCount: number;
+} {
+  const dasByMint = new Map<string, DasGiftCandidate>();
+  let unsupportedCount = 0;
+  for (const a of dasItems) {
+    if (!a?.mint) continue;
+    if (isUnsupportedDasAsset(a)) {
+      unsupportedCount++;
+      continue;
+    }
+    const iface = (a.interface || "").toLowerCase();
+    if (iface.includes("fungible") && !iface.includes("nonfungible")) continue;
+    dasByMint.set(a.mint, a);
+  }
+  const mints = Array.from(rpcMap.keys());
+  const dasOnly = new Set<string>();
+  for (const mint of dasByMint.keys()) {
+    if (!rpcMap.has(mint)) {
+      mints.push(mint);
+      dasOnly.add(mint);
+    }
+  }
+  return { mints, dasByMint, dasOnly, unsupportedCount };
+}

@@ -25,7 +25,12 @@ import {
   nftKindBadgeLabel,
   parseMetaplexMetadataAccount,
   sanitizeNftImageUrl,
+  looksLikeImageUrl,
+  parseToken2022EmbeddedMetadata,
+  unionRpcAndDasGiftNfts,
+  type DasGiftCandidate,
 } from "@/lib/nft-gift";
+import { listOwnerTokenNftsWithFallback } from "@/lib/gift-nft-server";
 import {
   SPL_GIFT_FUND_LAMPORTS,
   buildGiftFundingInstructions,
@@ -390,5 +395,102 @@ describe("pNFT transferV1 instruction & gift builders", () => {
     assert.ok(parsedSweep.accountKeys.includes(METAPLEX_TOKEN_METADATA_PROGRAM_ID.toBase58()));
     // transferV1 + closeAccount + SystemProgram.transfer (remaining SOL) + Memo = 4 instructions
     assert.equal(parsedSweep.instructions.length, 4);
+  });
+});
+
+describe("Token-2022 embedded metadata + DAS union fallback", () => {
+  it("extracts name/symbol/uri from the Token-2022 tokenMetadata extension", () => {
+    const exts = [
+      { extension: "metadataPointer", state: { authority: null, metadataAddress: "x" } },
+      { extension: "mintCloseAuthority", state: { closeAuthority: "x" } },
+      {
+        extension: "tokenMetadata",
+        state: {
+          additionalMetadata: [],
+          mint: "DqfYSzDtNJ2B5Jry3JHRZSnxjgxeJtLdNepGmcon4btP",
+          name: "Meteora Position NFT",
+          symbol: "MPN",
+          uri: "https://raw.githubusercontent.com/MeteoraAg/token-metadata/main/meteora_position_nft.png",
+        },
+      },
+    ];
+    const m = parseToken2022EmbeddedMetadata(exts);
+    assert.ok(m);
+    assert.equal(m!.name, "Meteora Position NFT");
+    assert.equal(m!.symbol, "MPN");
+    assert.equal(
+      m!.uri,
+      "https://raw.githubusercontent.com/MeteoraAg/token-metadata/main/meteora_position_nft.png",
+    );
+    assert.equal(parseToken2022EmbeddedMetadata(null), null);
+    assert.equal(parseToken2022EmbeddedMetadata([{ extension: "transferFeeConfig", state: {} }]), null);
+    assert.ok(looksLikeImageUrl(m!.uri));
+    assert.ok(!looksLikeImageUrl("https://example.com/meta.json"));
+  });
+
+  it("unions DAS NFTs that the RPC listing missed and counts unsupported assets", () => {
+    const rpc = new Map<string, { programId: string; isFrozen: boolean }>();
+    const das: DasGiftCandidate[] = [
+      { mint: "DqfYSzDtNJ2B5Jry3JHRZSnxjgxeJtLdNepGmcon4btP", name: "Meteora Position NFT", interface: "V1_NFT", compressed: false },
+      { mint: "oeqodPKcS6tDnWPj7JNkFesLhegr4cYhFLB3tvrvwsk", name: "Meteora Position NFT", interface: "V1_NFT", compressed: false },
+      { mint: "34enoNrtWC5QZBJtSQNdcR1NfkCGaH45cYJvEo1D1w3w", name: "Rekees #5362", interface: "MplCoreAsset", compressed: false },
+      { mint: "Compressed111111111111111111111111111111111", interface: "V1_NFT", compressed: true },
+    ];
+    const u = unionRpcAndDasGiftNfts(rpc, das);
+    assert.deepEqual(u.mints.sort(), [
+      "DqfYSzDtNJ2B5Jry3JHRZSnxjgxeJtLdNepGmcon4btP",
+      "oeqodPKcS6tDnWPj7JNkFesLhegr4cYhFLB3tvrvwsk",
+    ]);
+    assert.equal(u.dasOnly.size, 2);
+    assert.equal(u.unsupportedCount, 2);
+  });
+
+  it("does not duplicate mints already found via RPC", () => {
+    const rpc = new Map([["DqfYSzDtNJ2B5Jry3JHRZSnxjgxeJtLdNepGmcon4btP", { programId: TOKEN_2022_PROGRAM_ID.toBase58(), isFrozen: false }]]);
+    const u = unionRpcAndDasGiftNfts(rpc, [
+      { mint: "DqfYSzDtNJ2B5Jry3JHRZSnxjgxeJtLdNepGmcon4btP", interface: "V1_NFT" },
+    ]);
+    assert.equal(u.mints.length, 1);
+    assert.equal(u.dasOnly.size, 0);
+  });
+
+  it("fails over to the next RPC when earlier endpoints are rate limited or blocked", async () => {
+    const calls: string[] = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.includes("bad1")) return new Response("max usage reached", { status: 429 });
+      if (url.includes("bad2")) {
+        return new Response(JSON.stringify({ jsonrpc: "2.0", error: { code: -32602, message: "Request blocked" } }), { status: 200 });
+      }
+      const body = JSON.parse(String(init?.body)) as { params: [string, { programId: string }] };
+      const isT22 = body.params[1].programId === TOKEN_2022_PROGRAM_ID.toBase58();
+      const value = isT22
+        ? ["DqfYSzDtNJ2B5Jry3JHRZSnxjgxeJtLdNepGmcon4btP", "oeqodPKcS6tDnWPj7JNkFesLhegr4cYhFLB3tvrvwsk"].map((mint) => ({
+            account: { data: { parsed: { info: { mint, state: "initialized", tokenAmount: { amount: "1", decimals: 0 } } } } },
+          }))
+        : [{ account: { data: { parsed: { info: { mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", state: "initialized", tokenAmount: { amount: "5", decimals: 6 } } } } } }];
+      return new Response(JSON.stringify({ jsonrpc: "2.0", result: { value } }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const r = await listOwnerTokenNftsWithFallback("mainnet", "GX8vtKe7gHwohAGmUd8oQ7VyEsLjhES5yHN3qVzwmF3c", {
+        endpoints: ["https://bad1.example", "https://bad2.example", "https://good.example"],
+      });
+      assert.equal(r.rpcOk, true);
+      assert.deepEqual(Array.from(r.map.keys()).sort(), [
+        "DqfYSzDtNJ2B5Jry3JHRZSnxjgxeJtLdNepGmcon4btP",
+        "oeqodPKcS6tDnWPj7JNkFesLhegr4cYhFLB3tvrvwsk",
+      ]);
+      assert.equal(r.map.get("DqfYSzDtNJ2B5Jry3JHRZSnxjgxeJtLdNepGmcon4btP")!.programId, TOKEN_2022_PROGRAM_ID.toBase58());
+
+      const allBad = await listOwnerTokenNftsWithFallback("mainnet", "GX8vtKe7gHwohAGmUd8oQ7VyEsLjhES5yHN3qVzwmF3c", {
+        endpoints: ["https://bad1.example", "https://bad2.example"],
+      });
+      assert.equal(allBad.rpcOk, false);
+      assert.equal(allBad.map.size, 0);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });
