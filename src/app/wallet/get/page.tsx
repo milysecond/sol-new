@@ -126,7 +126,7 @@ export default function WalletGetPage() {
               />
 
               {/* Seeker-first: big QR + id, less chrome */}
-              <div className="bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-xl p-3 sm:p-4 flex items-center gap-3">
+              <div className="bg-white/95 dark:bg-[#0f0d17] border border-zinc-900/10 dark:border-white/[0.10] rounded-2xl p-3.5 sm:p-4 flex items-center gap-3 shadow-sm dark:shadow-none">
                 <button
                   type="button"
                   className="shrink-0 cursor-pointer active:scale-[0.98] transition flex flex-col items-center touch-manipulation"
@@ -145,13 +145,13 @@ export default function WalletGetPage() {
                 <div className="flex-1 min-w-0 space-y-1.5">
                   <p className="text-[11px] font-medium text-gray-600 dark:text-white/55 leading-snug">
                     Receive to{" "}
-                    <span className="text-fuchsia-600 dark:text-fuchsia-300">
+                    <span className="text-violet-600 dark:text-violet-300">
                       {walletKind === "external" ? "connected wallet" : "your passkey wallet"}
                     </span>
                   </p>
                   <CopyableAddress
                     address={receivePk}
-                    className="text-[11px] sm:text-xs text-fuchsia-500 dark:text-fuchsia-300 block leading-snug w-full"
+                    className="text-[11px] sm:text-xs text-zinc-900 dark:text-zinc-100 block leading-snug w-full"
                     onCopied={() => {
                       setCopied(true);
                       setTimeout(() => setCopied(false), 2000);
@@ -192,7 +192,7 @@ export default function WalletGetPage() {
                   type="button"
                   onClick={() => void handleAirdrop()}
                   disabled={airdropping}
-                  className="w-full bg-yellow-500/20 hover:bg-yellow-500/30 border border-yellow-500/30 text-yellow-700 dark:text-yellow-300 font-semibold rounded-full px-5 transition cursor-pointer touch-manipulation active:scale-[0.98] disabled:opacity-50 flex items-center justify-center gap-1.5 min-h-[48px]"
+                  className="w-full bg-violet-600/12 hover:bg-violet-600/20 dark:bg-violet-500/15 dark:hover:bg-violet-500/25 border border-violet-500/35 text-violet-700 dark:text-violet-200 font-semibold rounded-full px-5 shadow-[0_0_20px_rgba(124,58,237,0.12)] transition cursor-pointer touch-manipulation active:scale-[0.98] disabled:opacity-50 flex items-center justify-center gap-1.5 min-h-[48px]"
                 >
                   <Droplets size={14} />
                   {airdropping ? (

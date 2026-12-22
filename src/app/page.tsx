@@ -306,7 +306,8 @@ export default function Home() {
 
   return (
     <WelcomeProvider>
-    <div className="min-h-dvh bg-white dark:bg-black text-gray-900 dark:text-white flex flex-col">
+    <div className="relative min-h-dvh bg-[#f7f7fa] dark:bg-[#07060b] text-zinc-950 dark:text-zinc-50 flex flex-col overflow-x-clip">
+      <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-[420px] sol-spotlight" />
       {showSplash && <SplashScreen onDone={() => { setShowSplash(false); sessionStorage.setItem("sol.new.splashed", "1"); }} />}
       <Navbar />
       <main className="flex-1 flex flex-col px-3 sm:px-6 sm:items-center sm:justify-center min-h-0">

@@ -25,7 +25,7 @@ const WALLET_TEST_JS = `function(p){p=(p||"/").toLowerCase();if(p==="/"&&/(?:^|;
 /** Deep-link snapshot. Skips secret-bearing URLs' fragment/query (audit H4). */
 export const DEEPLINK_SCRIPT = `(function(){try{var p=location.pathname+location.search+location.hash;if(p&&p!=="/"&&p.indexOf("/onboard")!==0){sessionStorage.setItem("solnew.deeplink.entry",p);sessionStorage.setItem("solnew.deeplink.entry.t",String(Date.now()))}}catch(e){}})();`;
 
-export const THEME_SCRIPT = `(function(){try{var t=localStorage.getItem('theme');if(t==='dark')document.documentElement.classList.add('dark')}catch(e){}})()`;
+export const THEME_SCRIPT = `(function(){try{var t=localStorage.getItem('theme');if(t==='light')document.documentElement.classList.remove('dark');else document.documentElement.classList.add('dark')}catch(e){document.documentElement.classList.add('dark')}})()`;
 
 export const SW_SCRIPT = `if("serviceWorker"in navigator)window.addEventListener("load",()=>{navigator.serviceWorker.register("/sw.js").then(r=>r.update()).catch(()=>{})})`;
 
