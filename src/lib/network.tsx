@@ -46,6 +46,8 @@ interface NetworkState {
   /** In-app address page only (never external explorers). */
   explorerUrl: (address: string) => string;
   toggle: () => void;
+  /** Switch directly to a network (no-op if already on it). */
+  setNetwork: (next: Network) => void;
 }
 
 const NetworkContext = createContext<NetworkState>({
@@ -55,6 +57,7 @@ const NetworkContext = createContext<NetworkState>({
   rotateMainnetRpc: () => MAINNET_RPC_POOL[0],
   explorerUrl: (a) => addressPath(a),
   toggle: () => {},
+  setNetwork: () => {},
 });
 
 export const useNetwork = () => useContext(NetworkContext);
@@ -155,11 +158,18 @@ export function NetworkProvider({ children }: { children: ReactNode }) {
     return next;
   }, [mainnetRpc]);
 
+  const switchNetwork = useCallback(
+    (next: Network) => {
+      if (next === network) return;
+      setNetwork(next);
+      localStorage.setItem("sol.new.network", next);
+      analytics.networkSwitched(next);
+    },
+    [network],
+  );
+
   const toggle = () => {
-    const next = network === "mainnet" ? "devnet" : "mainnet";
-    setNetwork(next);
-    localStorage.setItem("sol.new.network", next);
-    analytics.networkSwitched(next);
+    switchNetwork(network === "mainnet" ? "devnet" : "mainnet");
   };
 
   const explorerUrl = (address: string) => addressPath(address);
@@ -175,6 +185,7 @@ export function NetworkProvider({ children }: { children: ReactNode }) {
         rotateMainnetRpc,
         explorerUrl,
         toggle,
+        setNetwork: switchNetwork,
       }}
     >
       {children}
