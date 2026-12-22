@@ -30,7 +30,8 @@ import {
   unionRpcAndDasGiftNfts,
   type DasGiftCandidate,
 } from "@/lib/nft-gift";
-import { listOwnerTokenNftsWithFallback } from "@/lib/gift-nft-server";
+import { giftNftRpcEndpoints, listOwnerTokenNftsWithFallback } from "@/lib/gift-nft-server";
+import { devnetRpcUrls } from "@/lib/rpc-server";
 import {
   SPL_GIFT_FUND_LAMPORTS,
   buildGiftFundingInstructions,
@@ -492,5 +493,67 @@ describe("Token-2022 embedded metadata + DAS union fallback", () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+});
+
+describe("devnet RPC endpoints", () => {
+  const KEYS = ["HELIUS_API_KEY", "HELIUS_RPC_URL", "SOLANA_RPC_URL", "DEVNET_RPC"] as const;
+  const saved: Record<string, string | undefined> = {};
+  const PUBLIC = "https://api.devnet.solana.com";
+
+  function withEnv(env: Partial<Record<(typeof KEYS)[number], string>>, fn: () => void) {
+    for (const k of KEYS) {
+      saved[k] = process.env[k];
+      delete process.env[k];
+    }
+    for (const [k, v] of Object.entries(env)) process.env[k] = v;
+    try {
+      fn();
+    } finally {
+      for (const k of KEYS) {
+        if (saved[k] === undefined) delete process.env[k];
+        else process.env[k] = saved[k];
+      }
+    }
+  }
+
+  it("includes Helius devnet when HELIUS_API_KEY is a bare key", () => {
+    withEnv({ HELIUS_API_KEY: "test-key-123" }, () => {
+      const urls = devnetRpcUrls();
+      const i = urls.findIndex((u) => u.startsWith("https://devnet.helius-rpc.com/?api-key=test-key-123"));
+      assert.ok(i >= 0, urls.join(","));
+      assert.ok(i < urls.indexOf(PUBLIC));
+      assert.equal(urls[urls.length - 1], PUBLIC);
+    });
+  });
+
+  it("derives the Helius devnet key from a Helius mainnet RPC URL", () => {
+    withEnv({ HELIUS_RPC_URL: "https://mainnet.helius-rpc.com/?api-key=derived-key" }, () => {
+      const urls = devnetRpcUrls();
+      const i = urls.indexOf("https://devnet.helius-rpc.com/?api-key=derived-key");
+      assert.ok(i >= 0, urls.join(","));
+      assert.ok(i < urls.indexOf(PUBLIC));
+    });
+    withEnv({ SOLANA_RPC_URL: "https://mainnet.helius-rpc.com/?api-key=sol-key" }, () => {
+      assert.ok(devnetRpcUrls().includes("https://devnet.helius-rpc.com/?api-key=sol-key"));
+    });
+  });
+
+  it("never sends a named Helius mainnet host as an api-key, and keeps public devnet fallbacks before api.devnet", () => {
+    withEnv({ HELIUS_API_KEY: "https://cassandra-bq5oqs-fast-mainnet.helius-rpc.com" }, () => {
+      const urls = devnetRpcUrls();
+      assert.ok(!urls.some((u) => u.includes("devnet.helius-rpc.com")), urls.join(","));
+      assert.ok(urls.includes("https://devnet.rpcpool.com"));
+      assert.ok(urls.indexOf("https://devnet.rpcpool.com") < urls.indexOf(PUBLIC));
+      assert.equal(urls[urls.length - 1], PUBLIC);
+    });
+  });
+
+  it("gift NFT devnet pool reaches the public devnet fallbacks", () => {
+    withEnv({}, () => {
+      const urls = giftNftRpcEndpoints("devnet");
+      assert.ok(urls.includes("https://devnet.rpcpool.com"));
+      assert.equal(urls[urls.length - 1], PUBLIC);
+    });
   });
 });
