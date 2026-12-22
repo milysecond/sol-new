@@ -90,3 +90,30 @@ test("no duplicate single-pill network toggle remains on What's new", () => {
   const wn = read("src/app/whats-new/page.tsx");
   assert.doesNotMatch(wn, /onClick=\{toggle\}/);
 });
+
+test("mobile header cannot collapse the left cluster (no Test | Live overlap with visitor badge)", () => {
+  const nav = read("src/components/navbar.tsx");
+  // The left cluster must not shrink below its content, otherwise the switch spills over its neighbour.
+  assert.match(nav, /<div className="flex items-center gap-1 sm:gap-1\.5 shrink-0">/);
+  assert.doesNotMatch(nav, /<div className="flex items-center gap-1 sm:gap-1\.5 min-w-0">/);
+  // Switch itself stays shrink-0.
+  assert.match(read("src/components/network-switch.tsx"), /inline-flex shrink-0 items-center/);
+});
+
+test("visitor badge is hidden on phones/tablets (< md) so the header row fits", () => {
+  const nav = read("src/components/navbar.tsx");
+  assert.match(nav, /<div className="hidden md:block" data-presence-slot="header">\s*<LivePresence \/>/);
+});
+
+test("header wallet pill is compact on phones: balance + SOL only, USD and address from sm up", () => {
+  const nav = read("src/components/navbar.tsx");
+  assert.match(nav, /data-header-wallet=""/);
+  assert.match(nav, /<SolUsd sol=\{balance\} className="hidden sm:inline text-\[10px\] sm:text-xs" \/>/);
+  assert.match(nav, /<span className="hidden sm:inline text-gray-700 dark:text-white\/60 max-w-\[90px\] truncate font-mono">/);
+});
+
+test("Test-mode bar uses a slim Switch to Live pill and a hairline bottom border", () => {
+  const banner = read("src/components/network-switch.tsx");
+  assert.match(banner, /border-b border-amber-500\/25/);
+  assert.match(banner, /bg-emerald-600 [^"]*h-7 /);
+});

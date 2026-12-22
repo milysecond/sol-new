@@ -21,7 +21,7 @@ export function NetworkSwitch({ className = "" }: { className?: string }) {
       }
       title={active ? `You are on ${label}` : `Switch to ${label}`}
       onClick={() => setNetwork(target)}
-      className={`inline-flex items-center justify-center gap-1 rounded-full px-2 sm:px-2.5 min-h-[30px] sm:min-h-[32px] text-[11px] sm:text-xs font-semibold tracking-wide transition-colors cursor-pointer touch-manipulation select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400/60 ${
+      className={`inline-flex items-center justify-center gap-1 rounded-full px-2 sm:px-2.5 min-h-[28px] sm:min-h-[32px] text-[11px] sm:text-xs font-semibold tracking-wide transition-colors cursor-pointer touch-manipulation select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400/60 ${
         active ? activeCls : `text-gray-500 dark:text-white/50 ${hoverCls}`
       }`}
     >
@@ -76,24 +76,26 @@ export function TestModeBanner() {
     <div
       role="status"
       data-testid="test-mode-banner"
-      className="border-b border-amber-500/30 bg-amber-100 text-amber-950 dark:bg-amber-500/15 dark:text-amber-100"
+      className="border-b border-amber-500/25 bg-amber-50 text-amber-950 dark:border-amber-400/20 dark:bg-amber-500/[0.12] dark:text-amber-100"
     >
-      <div className="mx-auto flex w-full max-w-[1400px] items-center justify-between gap-2 px-3 sm:px-5 lg:px-6 py-1.5">
-        <p className="flex min-w-0 items-center gap-2 text-xs sm:text-sm">
+      <div className="mx-auto flex w-full max-w-[1400px] items-center justify-between gap-2 px-3 sm:px-5 lg:px-6 py-1 min-h-[40px]">
+        <p className="flex min-w-0 items-center gap-2 text-xs sm:text-[13px] leading-tight">
           <span aria-hidden className="relative flex h-2 w-2 shrink-0">
             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-500 opacity-60 motion-reduce:hidden" />
             <span className="relative inline-flex h-2 w-2 rounded-full bg-amber-500" />
           </span>
           <span className="truncate">
             <strong className="font-semibold">Test mode</strong>
-            <span className="hidden sm:inline"> · Solana Devnet — play money, no real funds</span>
-            <span className="sm:hidden"> · Devnet play money</span>
+            <span className="text-amber-900/80 dark:text-amber-100/80">
+              <span className="hidden sm:inline"> · Solana Devnet — play money, no real funds</span>
+              <span className="sm:hidden"> · play money</span>
+            </span>
           </span>
         </p>
         <button
           type="button"
           onClick={() => setNetwork("mainnet")}
-          className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3 py-1.5 min-h-[32px] text-xs font-semibold text-white shadow-sm hover:bg-emerald-500 active:scale-[0.98] transition cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
+          className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-2.5 sm:px-3 h-7 text-[11px] sm:text-xs font-semibold text-white shadow-sm ring-1 ring-inset ring-emerald-700/20 hover:bg-emerald-500 active:scale-[0.98] transition cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
         >
           <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-emerald-200" />
           Switch to Live
