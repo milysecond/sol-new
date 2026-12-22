@@ -30,6 +30,8 @@ import {
 } from "@/lib/wallet-tokens";
 import { txPath } from "@/lib/explorer";
 import { markOnboardDone } from "@/lib/onboard";
+import { ClaimNftPreviewCard, NftArtwork } from "@/components/nft-gift-card";
+import { isNftTokenHolding, type GiftNftKind } from "@/lib/nft-gift";
 
 type TokenMeta = {
   mint: string;
@@ -38,6 +40,10 @@ type TokenMeta = {
   icon?: string;
   decimals: number;
   amount: bigint;
+  isNft?: boolean;
+  isPnft?: boolean;
+  nftKind?: GiftNftKind;
+  collection?: string | null;
 };
 
 type GiftState =
@@ -60,6 +66,8 @@ async function loadTokenMeta(
   mint: string,
   decimals: number,
   amount: bigint,
+  network: Network,
+  isPnftHint?: boolean,
 ): Promise<TokenMeta> {
   if (mint === USDC_MAINNET || mint === USDC_DEVNET) {
     return {
@@ -70,6 +78,43 @@ async function loadTokenMeta(
       decimals,
       amount,
     };
+  }
+  if (isNftTokenHolding({ decimals, amount })) {
+    try {
+      const r = await fetch(
+        `/api/gift/nft-meta?mint=${encodeURIComponent(mint)}&network=${encodeURIComponent(network)}`,
+        { cache: "no-store" },
+      );
+      if (r.ok) {
+        const j = (await r.json()) as {
+          ok?: boolean;
+          nft?: {
+            name: string;
+            symbol: string;
+            image: string | null;
+            collection: string | null;
+            kind: GiftNftKind;
+            isPnft: boolean;
+          };
+        };
+        if (j.ok && j.nft) {
+          return {
+            mint,
+            symbol: j.nft.symbol || "NFT",
+            name: j.nft.name || shortMint(mint),
+            icon: j.nft.image || undefined,
+            decimals,
+            amount,
+            isNft: true,
+            isPnft: j.nft.isPnft || Boolean(isPnftHint),
+            nftKind: j.nft.kind,
+            collection: j.nft.collection,
+          };
+        }
+      }
+    } catch {
+      /* fall through */
+    }
   }
   try {
     const r = await fetch(`/api/swap/search?q=${encodeURIComponent(mint)}`, {
@@ -257,7 +302,7 @@ export default function ClaimPage() {
           if (!cancelled) setState({ kind: "empty", wasClaimed });
         } else {
           const enriched = await Promise.all(
-            tokens.map((t) => loadTokenMeta(t.mint, t.decimals, t.amount)),
+            tokens.map((t) => loadTokenMeta(t.mint, t.decimals, t.amount, net, t.isPnft)),
           );
           if (!cancelled) {
             setState({
@@ -391,6 +436,7 @@ export default function ClaimPage() {
       : 0;
   const giftUsdc = state.kind === "ready" ? state.usdcBase / 1e6 : 0;
   const giftSpl = state.kind === "ready" ? state.tokens : [];
+  const primaryNft = giftSpl.find((t) => t.isNft || isNftTokenHolding({ decimals: t.decimals, amount: t.amount })) ?? null;
 
   const prettySol = (n: number) =>
     n.toLocaleString(undefined, { maximumFractionDigits: 4 });
@@ -517,6 +563,23 @@ export default function ClaimPage() {
           {state.kind === "ready" && !claimed && (
             <>
               <div className="text-center space-y-4">
+                {primaryNft ? (
+                  <div className="space-y-3">
+                    <p className="text-gray-500 dark:text-white/50 text-xs uppercase tracking-[0.2em] font-semibold">
+                      Someone sent you an NFT
+                    </p>
+                    <ClaimNftPreviewCard
+                      nft={{
+                        mint: primaryNft.mint,
+                        name: primaryNft.name,
+                        image: primaryNft.icon,
+                        collection: primaryNft.collection,
+                        kind: primaryNft.nftKind || (primaryNft.isPnft ? "pnft" : "spl"),
+                      }}
+                    />
+                  </div>
+                ) : (
+                <>
                 <div className="relative inline-flex">
                   <div className="absolute inset-0 rounded-full bg-amber-400/20 blur-2xl scale-150" />
                   {heroToken ? (
@@ -558,6 +621,8 @@ export default function ClaimPage() {
                     <span className="text-violet-400 text-2xl sm:text-3xl">SOL</span>
                   </h1>
                 )}
+                </>
+                )}
 
                 {giftSol > 0.00001 && giftSpl.length > 0 && (
                   <p className="text-xs text-gray-400">
@@ -597,6 +662,8 @@ export default function ClaimPage() {
                       <>
                         <Spinner size={16} /> Claiming…
                       </>
+                    ) : primaryNft ? (
+                      "Claim NFT"
                     ) : (
                       "Claim gift — free network fee"
                     )}
@@ -647,22 +714,33 @@ export default function ClaimPage() {
 
           {claimed && (
             <div className="text-center space-y-4">
-              <div className="relative inline-flex mx-auto">
-                <div className="w-20 h-20 rounded-full bg-green-500/15 flex items-center justify-center ring-4 ring-green-500/20">
-                  <Check className="w-10 h-10 text-green-500" />
+              {claimed.tokens[0]?.isNft ? (
+                <div className="mx-auto w-36">
+                  <NftArtwork
+                    src={claimed.tokens[0].icon}
+                    alt={claimed.tokens[0].name}
+                    sizeClass="w-36 h-36"
+                    roundedClass="rounded-2xl"
+                  />
                 </div>
-                {claimed.tokens[0] && (
-                  <div className="absolute -right-2 -bottom-1 ring-2 ring-white dark:ring-black rounded-full">
-                    <TokenIcon
-                      token={{
-                        icon: claimed.tokens[0].icon,
-                        symbol: claimed.tokens[0].symbol,
-                      }}
-                      size={36}
-                    />
+              ) : (
+                <div className="relative inline-flex mx-auto">
+                  <div className="w-20 h-20 rounded-full bg-green-500/15 flex items-center justify-center ring-4 ring-green-500/20">
+                    <Check className="w-10 h-10 text-green-500" />
                   </div>
-                )}
-              </div>
+                  {claimed.tokens[0] && (
+                    <div className="absolute -right-2 -bottom-1 ring-2 ring-white dark:ring-black rounded-full">
+                      <TokenIcon
+                        token={{
+                          icon: claimed.tokens[0].icon,
+                          symbol: claimed.tokens[0].symbol,
+                        }}
+                        size={36}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
               <h1 className="text-3xl font-bold">It&apos;s yours!</h1>
               {claimed.tokens.length > 0 ? (
                 <div className="space-y-1">

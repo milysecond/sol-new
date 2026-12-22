@@ -6,6 +6,7 @@ import { redactRpcError } from "@/lib/redact-error";
 import { verifyWalletAuth, walletAuthFromRequest } from "@/lib/wallet-auth";
 import { buildMemoInstruction, buildXGiftFundingV1Tx, xGiftFundMemo } from "@/lib/x-gifts";
 import { getXGiftById } from "@/lib/x-gifts-db";
+import { inspectMintPnftMeta, isNftTokenHolding } from "@/lib/nft-gift";
 
 export const dynamic = "force-dynamic";
 
@@ -52,6 +53,16 @@ export async function POST(req: NextRequest) {
     const tokenArg: GiftToken =
       isNativeGiftToken(gift.token) && !gift.mint ? "SOL" : gift.token === "USDC" ? "USDC" : (gift.mint as string);
 
+    let isPnft = false;
+    let ruleSet: string | null = null;
+    if (gift.mint && isNftTokenHolding({ decimals: gift.decimals, amount: amountBase })) {
+      const pnftMeta = await inspectMintPnftMeta(connection, new PublicKey(gift.mint));
+      if (pnftMeta?.isPnft) {
+        isPnft = true;
+        ruleSet = pnftMeta.ruleSet;
+      }
+    }
+
     const v1 = buildXGiftFundingV1Tx({
       giftId: gift.id,
       recipientHandle: gift.recipientHandle,
@@ -62,11 +73,15 @@ export async function POST(req: NextRequest) {
       network: gift.network,
       decimals: gift.decimals,
       programId: gift.programId ?? undefined,
+      isPnft,
+      ruleSet,
       recentBlockhash: blockhash,
     });
     const legacyIxs = buildGiftFundingInstructions(sender, giftPubkey, amountBase, tokenArg, gift.network, {
       decimals: gift.decimals,
       programId: gift.programId ?? undefined,
+      isPnft,
+      ruleSet,
     });
     legacyIxs.push(buildMemoInstruction(xGiftFundMemo(gift.id, gift.recipientHandle)));
     const legacyTx = new Transaction({ feePayer: sender, recentBlockhash: blockhash })

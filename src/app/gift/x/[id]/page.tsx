@@ -17,6 +17,8 @@ import {
 } from "lucide-react";
 import { PublicKey } from "@solana/web3.js";
 import { XProfileSummary, type XProfilePreview } from "@/components/x-profile-card";
+import { ClaimNftPreviewCard } from "@/components/nft-gift-card";
+import { isNftTokenHolding, type GiftNftItem } from "@/lib/nft-gift";
 import { useWallet } from "@/lib/wallet-context";
 import {
   formatXGiftAmount,
@@ -61,6 +63,7 @@ export default function XGiftClaimPage() {
   const [claimError, setClaimError] = useState<string | null>(null);
   const [claimSig, setClaimSig] = useState<string | null>(null);
   const [recipientProfile, setRecipientProfile] = useState<XProfilePreview | null>(null);
+  const [nftMeta, setNftMeta] = useState<GiftNftItem | null>(null);
 
   useEffect(() => {
     const t = setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 15_000);
@@ -113,6 +116,31 @@ export default function XGiftClaimPage() {
       cancelled = true;
     };
   }, [recipientHandle]);
+
+  const isNftGift = Boolean(
+    gift?.mint &&
+      isNftTokenHolding({ decimals: gift.decimals, amount: gift.amountBase }),
+  );
+
+  useEffect(() => {
+    if (!gift?.mint || !isNftGift) {
+      setNftMeta(null);
+      return;
+    }
+    let cancelled = false;
+    fetch(
+      `/api/gift/nft-meta?mint=${encodeURIComponent(gift.mint)}&network=${encodeURIComponent(gift.network)}`,
+      { cache: "no-store" },
+    )
+      .then((r) => (r.ok ? (r.json() as Promise<{ ok?: boolean; nft?: GiftNftItem }>) : null))
+      .then((j) => {
+        if (!cancelled && j?.ok && j.nft) setNftMeta(j.nft);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [gift?.mint, gift?.network, isNftGift]);
 
   const handleSwitchX = async () => {
     await fetch("/api/auth/x/logout", { method: "POST" }).catch(() => {});
@@ -193,14 +221,28 @@ export default function XGiftClaimPage() {
           <div className="rounded-3xl border border-gray-200 dark:border-white/10 bg-gray-50/70 dark:bg-white/[0.03] p-6 sm:p-7 space-y-6">
             {/* Gift header */}
             <div className="text-center space-y-2">
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-pink-500/15 text-pink-600 dark:text-pink-300 px-3 py-1 text-xs font-semibold">
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-violet-500/15 text-violet-600 dark:text-violet-300 px-3 py-1 text-xs font-semibold border border-violet-500/25">
                 <Gift className="h-3.5 w-3.5" />
-                X Gift for @{gift.recipientHandle}
+                {isNftGift ? "X NFT Gift" : "X Gift"} for @{gift.recipientHandle}
               </div>
-              <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight">
-                {formatXGiftAmount(gift.amountBase, gift.decimals)}{" "}
-                {xGiftTokenLabel(gift.token, gift.mint)}
-              </h1>
+              {isNftGift && gift.mint ? (
+                <div className="pt-2">
+                  <ClaimNftPreviewCard
+                    nft={{
+                      mint: gift.mint,
+                      name: nftMeta?.name || xGiftTokenLabel(gift.token, gift.mint),
+                      image: nftMeta?.image,
+                      collection: nftMeta?.collection,
+                      kind: nftMeta?.kind || "spl",
+                    }}
+                  />
+                </div>
+              ) : (
+                <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight">
+                  {formatXGiftAmount(gift.amountBase, gift.decimals)}{" "}
+                  {xGiftTokenLabel(gift.token, gift.mint)}
+                </h1>
+              )}
               {recipientProfile && (
                 <div className="flex justify-center pt-1">
                   <XProfileSummary profile={recipientProfile} size={36} />
@@ -358,7 +400,9 @@ export default function XGiftClaimPage() {
                         {claiming ? <Spinner /> : <Sparkles className="h-4 w-4" />}
                         {claiming
                           ? "Claiming on Solana…"
-                          : `Claim to my sol.new wallet (${shortAddr(publicKey)})`}
+                          : isNftGift
+                            ? `Claim NFT to my wallet (${shortAddr(publicKey)})`
+                            : `Claim to my sol.new wallet (${shortAddr(publicKey)})`}
                       </button>
                     ) : (
                       <div className="space-y-2">

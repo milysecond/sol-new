@@ -17,6 +17,7 @@ export default async function Image({
   try {
     const gift = cleanId ? await getXGiftById(cleanId) : null;
     if (gift) {
+      const isNft = Boolean(gift.mint && gift.decimals === 0 && gift.amountBase === "1");
       const amt = formatXGiftAmount(gift.amountBase, gift.decimals);
       const label = xGiftTokenLabel(gift.token, gift.mint);
       const statusNote =
@@ -27,8 +28,10 @@ export default async function Image({
             : "Sign in with X to claim in one tap with Face ID or any Solana wallet.";
 
       return featureOgImage({
-        eyebrow: "X Gift",
-        title: `${amt} ${label} for @${gift.recipientHandle}`,
+        eyebrow: isNft ? "X NFT Gift" : "X Gift",
+        title: isNft
+          ? `NFT Gift (${label}) for @${gift.recipientHandle}`
+          : `${amt} ${label} for @${gift.recipientHandle}`,
         subtitle: statusNote,
         cta: gift.status === "funded" ? "Claim with X" : "View gift",
         accent: "pink",

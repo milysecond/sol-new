@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from "@solana/spl-token";
+import { inspectMintPnftMeta, isNftTokenHolding } from "@/lib/nft-gift";
 import { rpcUrlFor } from "@/lib/rpc-server";
 import { loadUsableSponsorFeePayer } from "@/lib/fee-payer";
 import { redactRpcError } from "@/lib/redact-error";
@@ -46,11 +47,23 @@ async function inspectEscrowBalances(
       if (!parsed?.mint || !parsed.tokenAmount?.amount) continue;
       const amt = BigInt(parsed.tokenAmount.amount);
       if (amt <= BigInt(0)) continue;
+      const dec = parsed.tokenAmount.decimals ?? 0;
+      let isPnft = false;
+      let ruleSet: string | null = null;
+      if (isNftTokenHolding({ decimals: dec, amount: amt })) {
+        const pnftMeta = await inspectMintPnftMeta(connection, new PublicKey(parsed.mint));
+        if (pnftMeta?.isPnft) {
+          isPnft = true;
+          ruleSet = pnftMeta.ruleSet;
+        }
+      }
       tokens.push({
         mint: parsed.mint,
         amount: amt,
-        decimals: parsed.tokenAmount.decimals ?? 0,
+        decimals: dec,
         programId,
+        isPnft,
+        ruleSet,
       });
     }
   }

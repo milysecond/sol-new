@@ -40,6 +40,7 @@
     "test:404": "node scripts/test-404.mjs",
     "test:network-switch": "node scripts/test-network-switch.mjs",
     "test:x-gifts": "node scripts/test-x-gifts.mjs",
+    "test:nft-gift": "node scripts/test-nft-gift.mjs",
     "test:visitor-stats": "node scripts/test-visitor-stats.mjs",
     "test:telegram-photo": "node scripts/test-telegram-photo.mjs"
   },
