@@ -37,7 +37,7 @@ const LIMIT = 20;
 const short = (s: string) => `${s.slice(0, 4)}…${s.slice(-4)}`;
 
 export default function WhatsNewPage() {
-  const { network, toggle } = useNetwork();
+  const { network } = useNetwork();
   const [page, setPage] = useState(1);
   const [data, setData] = useState<Resp | null>(null);
   const [loading, setLoading] = useState(true);
@@ -73,18 +73,6 @@ export default function WhatsNewPage() {
                 ? `${data.total.toLocaleString()} ${network === "mainnet" ? "live" : "test"} launch${data.total === 1 ? "" : "es"}`
                 : "Loading…"}
             </span>
-            <button
-              type="button"
-              onClick={toggle}
-              title={`Switch to ${network === "mainnet" ? "test" : "live"}`}
-              className={`px-2 py-0.5 rounded-full text-[10px] uppercase tracking-wider cursor-pointer transition ${
-                network === "mainnet"
-                  ? "bg-green-500/10 text-green-500 hover:bg-green-500/20"
-                  : "bg-yellow-500/10 text-yellow-500 hover:bg-yellow-500/20"
-              }`}
-            >
-              {network === "mainnet" ? "live" : "test"}
-            </button>
           </div>
         </header>
 

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useWallet } from "@/lib/wallet-context";
 import { useNetwork } from "@/lib/network";
+import { NetworkSwitch, TestModeBanner } from "@/components/network-switch";
 import { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -90,7 +91,7 @@ export function Navbar() {
     handleAirdrop,
   } = useWallet();
   const [hideBalances] = useHideBalances();
-  const { network, toggle } = useNetwork();
+  const { network } = useNetwork();
   const [defaultToken, setDefaultToken] = useDefaultToken();
   const [showMenu, setShowMenu] = useState(false);
   const [pushPermission, setPushPermission] = useState<PushPermission>("default");
@@ -246,22 +247,7 @@ export function Navbar() {
             {/* Back sits after logo — nested routes only */}
             <PageBack />
 
-            <button
-              type="button"
-              onClick={toggle}
-              className="cursor-pointer shrink-0 min-h-[36px] inline-flex items-center justify-center"
-              title={`Switch to ${network === "mainnet" ? "devnet" : "mainnet"}`}
-            >
-              <span
-                className={`inline-flex items-center justify-center min-w-[2.5rem] text-[10px] font-medium border rounded-md px-1.5 py-1 transition-colors ${
-                  network === "devnet"
-                    ? "text-yellow-700 dark:text-yellow-400 bg-yellow-500/10 border-yellow-500/20"
-                    : "text-green-700 dark:text-green-400 bg-green-500/10 border-green-500/20"
-                }`}
-              >
-                {network === "devnet" ? "test" : "live"}
-              </span>
-            </button>
+            <NetworkSwitch />
 
             {menuStyle !== "sidebar" && (
             <>
@@ -588,6 +574,8 @@ export function Navbar() {
           </div>
         </div>
       </div>
+
+      <TestModeBanner />
 
       {/* Phone bottom nav */}
       <div className="fixed bottom-0 left-0 right-0 z-[90] sm:hidden bg-white/95 dark:bg-black/95 backdrop-blur border-t border-black/10 dark:border-white/10 flex items-stretch justify-around px-1 pt-1 safe-bottom">

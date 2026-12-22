@@ -12,7 +12,7 @@ const lines: Line[] = [
   { text: "Create a wallet.", numbered: true, num: 1 },
   { text: "Receive SOL or USDC from a friend, or buy with Stripe (US & EU).", numbered: true, num: 2 },
   { text: "Create a token or NFT!", numbered: true, num: 3 },
-  { text: "Not ready to start? Click LIVE to switch to test mode and get some test SOL to play with.", numbered: false, tip: true },
+  { text: "Not ready to start? Tap Test in the Test | Live switch in the header to try test mode and get some test SOL to play with.", numbered: false, tip: true },
 ];
 
 // Context so other components can trigger the welcome

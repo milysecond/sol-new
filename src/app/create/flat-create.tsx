@@ -668,7 +668,7 @@ export function FlatCreatePage() {
             </p>
 
             {network !== "mainnet" && (
-              <p className="text-xs text-amber-600 dark:text-amber-400">Token creation runs on mainnet. Switch network in the menu.</p>
+              <p className="text-xs text-amber-600 dark:text-amber-400">Token creation runs on Live (mainnet). Use the Test | Live switch in the header.</p>
             )}
             {error && (
               <div role="alert" className="bg-red-500/10 border border-red-500/20 rounded-xl px-4 py-3 text-red-500 text-sm">{error}</div>

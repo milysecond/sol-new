@@ -1067,7 +1067,7 @@ function MeteorForm({ onBack }: { onBack: () => void }) {
               <div><h3 className="font-semibold text-gray-900 dark:text-white mb-1">What it costs you</h3><ul className="space-y-1.5 list-disc pl-5"><li><b>~0.045 SOL</b> from your wallet — on-chain rent (~0.04 SOL) + 0.005 SOL platform fee (waived with a promo code).</li><li>Buyers pay an anti-sniper <b>10%→1% trading fee</b> over the first 60s, then <b>1%</b> on every swap (100% to sol.new).</li></ul></div>
               <div><h3 className="font-semibold text-gray-900 dark:text-white mb-1">Your creator allocation</h3><p>You get <b>69 million tokens (6.9%)</b> with a <b>7-day cliff</b>, then unlocking linearly over 69 days.</p></div>
               <div><h3 className="font-semibold text-gray-900 dark:text-white mb-1">Graduation</h3><p>When the curve collects <b>42.069 SOL</b>, liquidity moves to DAMM v2 automatically (2% migration fee).</p></div>
-              <div><h3 className="font-semibold text-gray-900 dark:text-white mb-1">Live vs Test mode</h3><p>The pill in the header switches between <b className="text-green-500">live</b> (mainnet) and <b className="text-yellow-500">test</b> (devnet — free SOL to practice).</p></div>
+              <div><h3 className="font-semibold text-gray-900 dark:text-white mb-1">Live vs Test mode</h3><p>The <b>Test | Live</b> switch in the header picks the network: <b className="text-green-500">Live</b> (mainnet) or <b className="text-yellow-500">Test</b> (devnet — free SOL to practice). In Test mode a banner shows a <b>Switch to Live</b> button.</p></div>
             </div>
           </div>
         </div>
