@@ -17,6 +17,16 @@ import {
 import { usdcMint } from "./usdc";
 import type { Network } from "./network";
 import { NATIVE_SOL_MINT, USDC_MAINNET, USDC_DEVNET } from "./wallet-tokens";
+import {
+  PNFT_GIFT_FUND_LAMPORTS,
+  PNFT_SWEEP_RENT_RESERVE_LAMPORTS,
+  buildPnftTransferV1Instruction,
+  inspectMintPnftMeta,
+  isNftTokenHolding,
+} from "./nft-gift";
+import { buildV1Transaction } from "./solana-v1-tx";
+
+export { PNFT_GIFT_FUND_LAMPORTS, PNFT_SWEEP_RENT_RESERVE_LAMPORTS };
 
 /** "SOL" | "USDC" | mint address */
 export type GiftToken = string;
@@ -159,6 +169,8 @@ export interface GiftTokenHolding {
   amount: bigint;
   decimals: number;
   programId: PublicKey;
+  isPnft?: boolean;
+  ruleSet?: string | null;
 }
 
 export interface GiftContents {
@@ -185,11 +197,22 @@ export async function inspectGift(
         const ta = info.tokenAmount as { amount: string; decimals: number };
         const amount = BigInt(ta.amount || "0");
         if (amount <= BigInt(0)) continue;
+        let isPnft = false;
+        let ruleSet: string | null = null;
+        if (isNftTokenHolding({ decimals: ta.decimals, amount })) {
+          const meta = await inspectMintPnftMeta(connection, new PublicKey(mint));
+          if (meta?.isPnft) {
+            isPnft = true;
+            ruleSet = meta.ruleSet;
+          }
+        }
         tokens.push({
           mint,
           amount,
           decimals: ta.decimals,
           programId,
+          isPnft,
+          ruleSet,
         });
       }
     } catch {
@@ -271,13 +294,38 @@ export function buildUsdcGiftInstructions(
   );
 }
 
+export function buildPnftGiftInstructions(
+  sender: PublicKey,
+  giftPubkey: PublicKey,
+  mint: PublicKey,
+  programId: PublicKey = TOKEN_PROGRAM_ID,
+  ruleSet?: string | null
+): TransactionInstruction[] {
+  return [
+    buildPnftTransferV1Instruction({
+      mint,
+      sourceOwner: sender,
+      destinationOwner: giftPubkey,
+      authority: sender,
+      payer: sender,
+      tokenProgramId: programId,
+      ruleSet: ruleSet ? new PublicKey(ruleSet) : null,
+    }),
+    SystemProgram.transfer({
+      fromPubkey: sender,
+      toPubkey: giftPubkey,
+      lamports: PNFT_GIFT_FUND_LAMPORTS,
+    }),
+  ];
+}
+
 export function buildGiftFundingInstructions(
   sender: PublicKey,
   giftPubkey: PublicKey,
   amountBase: number | bigint,
   token: GiftToken,
   network: Network,
-  opts?: { decimals?: number; programId?: string }
+  opts?: { decimals?: number; programId?: string; isPnft?: boolean; ruleSet?: string | null }
 ): TransactionInstruction[] {
   if (isNativeGiftToken(token)) {
     return buildSolGiftInstructions(sender, giftPubkey, Number(amountBase));
@@ -290,6 +338,15 @@ export function buildGiftFundingInstructions(
   const programId = opts?.programId
     ? new PublicKey(opts.programId)
     : TOKEN_PROGRAM_ID;
+  if (opts?.isPnft) {
+    return buildPnftGiftInstructions(
+      sender,
+      giftPubkey,
+      mint,
+      programId,
+      opts.ruleSet
+    );
+  }
   return buildSplGiftInstructions(
     sender,
     giftPubkey,
@@ -312,8 +369,12 @@ export async function sweepGift(
 ): Promise<{ signature: string; lamports: number; usdcBase: number; sponsored?: boolean }> {
   const contents = await inspectGift(connection, gift.publicKey, network);
   const ixs: TransactionInstruction[] = [];
-  const payer = opts?.feePayer || gift.publicKey;
-  const sponsored = Boolean(opts?.feePayer);
+  const pnftCount = contents.tokens.filter((t) => t.isPnft).length;
+  const hasPnft = pnftCount > 0;
+  // /api/sponsor allowlists plain SPL/System/ATA only; pNFT gifts carry their
+  // own PNFT_GIFT_FUND_LAMPORTS rent & fee float and self-pay via Solana v1 tx.
+  const sponsored = Boolean(opts?.feePayer) && !hasPnft;
+  const payer = sponsored ? opts!.feePayer! : gift.publicKey;
 
   for (const t of contents.tokens) {
     const mint = new PublicKey(t.mint);
@@ -323,6 +384,27 @@ export async function sweepGift(
       false,
       t.programId
     );
+    if (t.isPnft) {
+      ixs.push(
+        buildPnftTransferV1Instruction({
+          mint,
+          sourceOwner: gift.publicKey,
+          destinationOwner: destination,
+          authority: gift.publicKey,
+          payer,
+          tokenProgramId: t.programId,
+          ruleSet: t.ruleSet ? new PublicKey(t.ruleSet) : null,
+        }),
+        createCloseAccountInstruction(
+          giftAta,
+          destination,
+          gift.publicKey,
+          [],
+          t.programId
+        )
+      );
+      continue;
+    }
     const destAta = getAssociatedTokenAddressSync(
       mint,
       destination,
@@ -357,8 +439,10 @@ export async function sweepGift(
     );
   }
 
-  // Leave a fee only when gift pays for itself
-  const reserve = sponsored ? 0 : CLAIM_FEE_LAMPORTS;
+  // Leave a fee (+ pNFT CPI rent headroom for dest ATA & TokenRecord) when gift pays for itself
+  const priorityFeeLamports = hasPnft ? 1_000 : 0;
+  const pnftReserve = hasPnft ? pnftCount * PNFT_SWEEP_RENT_RESERVE_LAMPORTS : 0;
+  const reserve = sponsored ? 0 : CLAIM_FEE_LAMPORTS + priorityFeeLamports + pnftReserve;
   const lamports = contents.lamports - reserve;
   if (lamports <= 0 && contents.tokens.length === 0) {
     throw new Error("This gift is empty — it may have already been claimed.");
@@ -377,14 +461,14 @@ export async function sweepGift(
     throw new Error("Nothing to claim");
   }
 
-  const tx = new Transaction().add(...ixs);
   const { blockhash, lastValidBlockHeight } =
     await connection.getLatestBlockhash("confirmed");
-  tx.recentBlockhash = blockhash;
-  tx.feePayer = payer;
-  tx.partialSign(gift);
 
   if (sponsored) {
+    const tx = new Transaction().add(...ixs);
+    tx.recentBlockhash = blockhash;
+    tx.feePayer = payer;
+    tx.partialSign(gift);
     // Return unsigned-by-fee-payer tx for /api/sponsor
     return {
       signature: Buffer.from(
@@ -396,7 +480,21 @@ export async function sweepGift(
     };
   }
 
-  const signature = await connection.sendRawTransaction(tx.serialize(), {
+  // Unsponsored sweeps use Solana v1 transactions (SIMD-0385, 4,096-byte format)
+  const v1 = buildV1Transaction({
+    feePayer: payer,
+    recentBlockhash: blockhash,
+    instructions: ixs,
+    config: {
+      computeUnitLimit: hasPnft ? 280_000 : contents.tokens.length > 0 ? 150_000 : 50_000,
+      loadedAccountsDataSizeLimit: 4 * 1024 * 1024,
+      priorityFeeLamports,
+    },
+    signers: [{ publicKey: gift.publicKey, secretKey: gift.secretKey }],
+    requireAllSignatures: true,
+  });
+
+  const signature = await connection.sendRawTransaction(v1.raw, {
     skipPreflight: false,
     maxRetries: 3,
   });
@@ -423,6 +521,11 @@ export interface GiftLinkEntry {
   decimals?: number;
   /** Optional logo for unclaimed list */
   icon?: string;
+  /** Optional NFT metadata for unclaimed list & confirmation */
+  isNft?: boolean;
+  isPnft?: boolean;
+  nftName?: string;
+  nftImage?: string;
   network: Network;
   createdAt: string;
 }

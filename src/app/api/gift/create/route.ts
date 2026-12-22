@@ -8,6 +8,7 @@ import {
 import { rpcUrlFor } from "@/lib/rpc-server";
 import {
   CLAIM_FEE_LAMPORTS,
+  PNFT_GIFT_FUND_LAMPORTS,
   SPL_GIFT_FUND_LAMPORTS,
   buildGiftFundingInstructions,
   buildGiftUrl,
@@ -19,6 +20,8 @@ import {
 } from "@/lib/gift-link";
 import { redactRpcError } from "@/lib/redact-error";
 import { clientIpFrom, hitRateLimits } from "@/lib/rate-limit";
+import { inspectMintPnftMeta, isNftTokenHolding } from "@/lib/nft-gift";
+import { buildV1Transaction } from "@/lib/solana-v1-tx";
 
 export const dynamic = "force-dynamic";
 
@@ -162,6 +165,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Invalid amount" }, { status: 400 });
     }
 
+    const isNft =
+      !isNativeGiftToken(token) &&
+      token !== "USDC" &&
+      isNftTokenHolding({ decimals, amount: amountBase });
+    let isPnft = false;
+    let ruleSet: string | null = null;
+    if (isNft) {
+      const pnftMeta = await inspectMintPnftMeta(connection, new PublicKey(token));
+      if (pnftMeta?.isPnft) {
+        isPnft = true;
+        ruleSet = pnftMeta.ruleSet;
+      }
+    }
+
     const sender = new PublicKey(body.wallet);
     const { keypair: gift, secret } = createGiftKeypair();
     const ixs = buildGiftFundingInstructions(
@@ -170,11 +187,25 @@ export async function POST(req: NextRequest) {
       amountBase,
       token,
       network,
-      { decimals, programId }
+      { decimals, programId, isPnft, ruleSet }
     );
 
     const { blockhash, lastValidBlockHeight } =
       await connection.getLatestBlockhash("confirmed");
+
+    // Build unsigned Solana v1 transaction (SIMD-0385) alongside legacy for external wallets
+    const v1 = buildV1Transaction({
+      feePayer: sender,
+      recentBlockhash: blockhash,
+      instructions: ixs,
+      config: {
+        computeUnitLimit: isPnft ? 250_000 : isNativeGiftToken(token) ? 50_000 : 120_000,
+        loadedAccountsDataSizeLimit: 4 * 1024 * 1024,
+        priorityFeeLamports: 1_000,
+      },
+      signers: [],
+      requireAllSignatures: false,
+    });
 
     const tx = new Transaction().add(...ixs);
     tx.recentBlockhash = blockhash;
@@ -197,6 +228,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       ok: true,
       transaction: Buffer.from(serialized).toString("base64"),
+      v1Transaction: v1.base64,
       giftPubkey: gift.publicKey.toBase58(),
       secret,
       claimUrl,
@@ -206,12 +238,14 @@ export async function POST(req: NextRequest) {
       symbol: body.symbol || (token === "USDC" ? "USDC" : token === "SOL" ? "SOL" : undefined),
       decimals,
       programId,
+      isNft,
+      isPnft,
       network,
       blockhash,
       lastValidBlockHeight,
       fees: {
         claimFeeLamports: CLAIM_FEE_LAMPORTS,
-        splFundLamports: isSpl ? SPL_GIFT_FUND_LAMPORTS : 0,
+        splFundLamports: isSpl ? (isPnft ? PNFT_GIFT_FUND_LAMPORTS : SPL_GIFT_FUND_LAMPORTS) : 0,
       },
       register: {
         method: "POST",

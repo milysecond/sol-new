@@ -30,6 +30,7 @@ import {
   randomUrlSafeId,
 } from "@/lib/x-gifts-crypto";
 import { insertXGift } from "@/lib/x-gifts-db";
+import { inspectMintPnftMeta, isNftTokenHolding } from "@/lib/nft-gift";
 import type { Network } from "@/lib/network";
 
 export const dynamic = "force-dynamic";
@@ -184,6 +185,16 @@ export async function POST(req: NextRequest) {
     }
     const amountBase = BigInt(Math.round(amountBaseNum));
 
+    let isPnft = false;
+    let ruleSet: string | null = null;
+    if (mint && isNftTokenHolding({ decimals, amount: amountBase })) {
+      const pnftMeta = await inspectMintPnftMeta(connection, new PublicKey(mint));
+      if (pnftMeta?.isPnft) {
+        isPnft = true;
+        ruleSet = pnftMeta.ruleSet;
+      }
+    }
+
     // Create fresh escrow keypair and encrypt 32-byte seed with giftId as AAD
     const id = randomUrlSafeId(10);
     const seed = new Uint8Array(32);
@@ -214,6 +225,8 @@ export async function POST(req: NextRequest) {
       network,
       decimals,
       programId: programId ?? undefined,
+      isPnft,
+      ruleSet,
       recentBlockhash: blockhash,
     });
 
@@ -225,7 +238,7 @@ export async function POST(req: NextRequest) {
       amountBase,
       giftTokenArg,
       network,
-      { decimals, programId: programId ?? undefined },
+      { decimals, programId: programId ?? undefined, isPnft, ruleSet },
     );
     legacyIxs.push(buildMemoInstruction(xGiftFundMemo(id, recipientHandle)));
     const legacy = new Transaction({

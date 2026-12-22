@@ -15,10 +15,14 @@ import { signWalletAuthWithPasskey } from "@/lib/wallet-auth-client";
 import { walletAuthHeaders } from "@/lib/wallet-auth";
 import {
   CLAIM_FEE_LAMPORTS,
+  PNFT_GIFT_FUND_LAMPORTS,
   SPL_GIFT_FUND_LAMPORTS,
   isNativeGiftToken,
   type GiftToken,
 } from "@/lib/gift-link";
+import { SelectedNftGiftCard } from "@/components/nft-gift-card";
+import { NftGiftPickerGrid } from "@/components/nft-gift-picker";
+import type { GiftNftItem } from "@/lib/nft-gift";
 import {
   fetchWalletTokens,
   formatTokenUi,
@@ -66,6 +70,8 @@ export function XGiftSender() {
   const [message, setMessage] = useState("");
   const [holdings, setHoldings] = useState<WalletToken[]>([]);
   const [selected, setSelected] = useState<WalletToken | null>(null);
+  const [selectedNft, setSelectedNft] = useState<GiftNftItem | null>(null);
+  const [pickerTab, setPickerTab] = useState<"tokens" | "nfts">("tokens");
   const [pickerOpen, setPickerOpen] = useState(false);
 
   const [oauthConfigured, setOauthConfigured] = useState<boolean | null>(null);
@@ -80,16 +86,20 @@ export function XGiftSender() {
   } | null>(null);
   const [copied, setCopied] = useState(false);
 
-  const token: GiftToken = selected
-    ? selected.isNativeSol
-      ? "SOL"
-      : selected.symbol === "USDC"
+  const token: GiftToken = selectedNft
+    ? selectedNft.mint
+    : selected
+      ? selected.isNativeSol
+        ? "SOL"
+        : selected.symbol === "USDC"
+          ? "USDC"
+          : selected.mint
+      : defaultToken === "USDC"
         ? "USDC"
-        : selected.mint
-    : defaultToken === "USDC"
-      ? "USDC"
-      : "SOL";
-  const tokenSymbol = selected?.symbol || (token === "USDC" ? "USDC" : "SOL");
+        : "SOL";
+  const tokenSymbol = selectedNft
+    ? selectedNft.name
+    : selected?.symbol || (token === "USDC" ? "USDC" : "SOL");
 
   useEffect(() => {
     let cancelled = false;
@@ -191,11 +201,11 @@ export function XGiftSender() {
     }, 350);
     return () => clearTimeout(t);
   }, [normalizedHandle]);
-  const parsedAmount = Number(amount);
+  const parsedAmount = selectedNft ? 1 : Number(amount);
   const busy = status === "auth" || status === "sending" || status === "confirming";
 
   const handleSend = async () => {
-    if (!publicKey || !selected) return;
+    if (!publicKey || (!selected && !selectedNft)) return;
     setError(null);
 
     if (!normalizedHandle) {
@@ -208,13 +218,25 @@ export function XGiftSender() {
     }
 
     const balanceLamports = Math.round((balance ?? 0) * LAMPORTS_PER_SOL);
-    if (selected.isNativeSol) {
+    if (selectedNft) {
+      const minSol = selectedNft.isPnft
+        ? PNFT_GIFT_FUND_LAMPORTS + 4_000_000
+        : SPL_GIFT_SENDER_LAMPORTS + CLAIM_FEE_LAMPORTS;
+      if (balanceLamports < minSol) {
+        setError(
+          selectedNft.isPnft
+            ? "pNFT gifts need ~0.02 SOL for refundable rent and network fees"
+            : "NFT gifts need ~0.005 SOL for network rent and fees",
+        );
+        return;
+      }
+    } else if (selected?.isNativeSol) {
       const amountBase = Math.round(parsedAmount * LAMPORTS_PER_SOL);
       if (amountBase + CLAIM_FEE_LAMPORTS * 2 + 5_000 > balanceLamports) {
         setError(`Not enough SOL. Need gift amount + ~0.003 SOL for fees.`);
         return;
       }
-    } else {
+    } else if (selected) {
       if (parsedAmount > selected.uiAmount + 1e-12) {
         setError(
           `Not enough ${selected.symbol}. You have ${formatWithThousandsCommas(formatTokenUi(selected.uiAmount, selected.decimals))}`,
@@ -266,7 +288,7 @@ export function XGiftSender() {
           expirySec,
           amount: parsedAmount,
           token,
-          symbol: selected.symbol,
+          symbol: selectedNft ? selectedNft.name.slice(0, 16) : selected!.symbol,
           network,
           message: message.trim() || undefined,
         }),
@@ -345,9 +367,10 @@ export function XGiftSender() {
         throw new Error("Transaction sent, but confirmation timed out. Check /gift/x in a moment.");
       }
 
-      const amountLabel =
-        token === "USDC"
-          ? `$${formatWithThousandsCommas(amount)} USDC`
+      const amountLabel = selectedNft
+        ? `1 ${selectedNft.name}`
+        : token === "USDC"
+          ? `${formatWithThousandsCommas(amount)} USDC`
           : isNativeGiftToken(token)
             ? `${formatWithThousandsCommas(amount)} SOL`
             : `${formatWithThousandsCommas(amount)} ${tokenSymbol}`;
@@ -546,13 +569,13 @@ export function XGiftSender() {
           )}
         </div>
 
-        {/* Token + Amount */}
+        {/* Token / NFT + Amount */}
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <label className="text-xs font-medium uppercase tracking-wider text-gray-500 dark:text-white/50">
-              Amount
+              {selectedNft ? "NFT" : "Amount"}
             </label>
-            {selected && (
+            {!selectedNft && selected && (
               <button
                 type="button"
                 onClick={() => {
@@ -566,51 +589,85 @@ export function XGiftSender() {
             )}
           </div>
 
-          <div className="flex gap-2">
-            <input
-              type="number"
-              inputMode="decimal"
-              step="any"
-              min="0"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              placeholder="0.00"
-              disabled={busy}
-              className="flex-1 min-w-0 rounded-2xl border border-gray-200 dark:border-white/10 bg-white dark:bg-black/50 px-4 py-3 text-lg font-semibold outline-none focus:border-purple-500"
-            />
-            <button
-              type="button"
-              onClick={() => setPickerOpen(true)}
-              disabled={busy}
-              className="shrink-0 inline-flex items-center gap-2 rounded-2xl border border-gray-200 dark:border-white/10 bg-white dark:bg-black/50 px-3.5 py-2.5 text-sm font-semibold hover:bg-gray-100 dark:hover:bg-white/10"
-            >
-              <TokenIcon
-                token={{ symbol: tokenSymbol, icon: selected?.icon }}
-                size={20}
+          {selectedNft ? (
+            <>
+              <SelectedNftGiftCard
+                nft={selectedNft}
+                disabled={busy}
+                onChangeClick={() => {
+                  setPickerTab("nfts");
+                  setPickerOpen(true);
+                }}
               />
-              <span>{tokenSymbol}</span>
-              <ChevronDown className="h-4 w-4 opacity-60" />
-            </button>
-          </div>
-
-          {selected && parsedAmount > 0 && (
-            <AmountUsdHint amount={amount} priceUsd={selected.priceUsd} />
-          )}
-
-          {presets.length > 0 && (
-            <div className="flex gap-2 pt-1">
-              {presets.map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  onClick={() => setAmount(p)}
+              <p className="text-[11px] text-gray-500 dark:text-white/45 px-1">
+                {selectedNft.isPnft
+                  ? "pNFT escrow includes a ~0.016 SOL refundable rent buffer."
+                  : "NFT escrow includes a ~0.002 SOL refundable rent buffer."}
+              </p>
+            </>
+          ) : (
+            <>
+              <div className="flex gap-2">
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  step="any"
+                  min="0"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  placeholder="0.00"
                   disabled={busy}
-                  className="flex-1 rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 py-1.5 text-xs font-medium hover:bg-gray-100 dark:hover:bg-white/10"
+                  className="flex-1 min-w-0 rounded-2xl border border-gray-200 dark:border-white/10 bg-white dark:bg-black/50 px-4 py-3 text-lg font-semibold outline-none focus:border-purple-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPickerTab("tokens");
+                    setPickerOpen(true);
+                  }}
+                  disabled={busy}
+                  className="shrink-0 inline-flex items-center gap-2 rounded-2xl border border-gray-200 dark:border-white/10 bg-white dark:bg-black/50 px-3.5 py-2.5 text-sm font-semibold hover:bg-gray-100 dark:hover:bg-white/10 cursor-pointer"
                 >
-                  {token === "USDC" ? `$${p}` : `${p} SOL`}
+                  <TokenIcon
+                    token={{ symbol: tokenSymbol, icon: selected?.icon }}
+                    size={20}
+                  />
+                  <span>{tokenSymbol}</span>
+                  <ChevronDown className="h-4 w-4 opacity-60" />
                 </button>
-              ))}
-            </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPickerTab("nfts");
+                    setPickerOpen(true);
+                  }}
+                  disabled={busy}
+                  className="shrink-0 rounded-2xl border border-violet-500/30 bg-violet-500/10 hover:bg-violet-500/20 px-3 py-2.5 text-xs font-semibold text-violet-700 dark:text-violet-300 transition cursor-pointer"
+                >
+                  NFTs
+                </button>
+              </div>
+
+              {selected && parsedAmount > 0 && (
+                <AmountUsdHint amount={amount} priceUsd={selected.priceUsd} />
+              )}
+
+              {presets.length > 0 && (
+                <div className="flex gap-2 pt-1">
+                  {presets.map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => setAmount(p)}
+                      disabled={busy}
+                      className="flex-1 rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 py-1.5 text-xs font-medium hover:bg-gray-100 dark:hover:bg-white/10"
+                    >
+                      {token === "USDC" ? `${p}` : `${p} SOL`}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
           )}
         </div>
 
@@ -697,38 +754,80 @@ export function XGiftSender() {
         </div>
       </div>
 
-      {/* Token picker modal */}
+      {/* Token / NFT picker modal */}
       {pickerOpen && (
         <div className={SHEET_BACKDROP} onClick={() => setPickerOpen(false)}>
           <div className={SHEET_PANEL} onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between px-5 py-4 border-b border-gray-200 dark:border-white/10">
-              <h3 className="font-semibold">Pick a token</h3>
-              <button
-                type="button"
-                onClick={() => setPickerOpen(false)}
-                className="text-sm text-gray-500 hover:text-gray-900 dark:hover:text-white"
-              >
-                Close
-              </button>
+            <div className="px-5 py-4 border-b border-gray-200 dark:border-white/10 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="font-semibold">Choose what to gift</h3>
+                <button
+                  type="button"
+                  onClick={() => setPickerOpen(false)}
+                  className="text-sm text-gray-500 hover:text-gray-900 dark:hover:text-white cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+              <div className="grid grid-cols-2 rounded-xl bg-black/5 dark:bg-white/[0.06] p-1 border border-black/10 dark:border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setPickerTab("tokens")}
+                  className={`rounded-lg py-1.5 text-xs font-semibold transition cursor-pointer ${
+                    pickerTab === "tokens"
+                      ? "bg-white dark:bg-violet-600 text-gray-900 dark:text-white shadow-sm"
+                      : "text-gray-600 dark:text-white/60 hover:text-gray-900 dark:hover:text-white"
+                  }`}
+                >
+                  Tokens
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPickerTab("nfts")}
+                  className={`rounded-lg py-1.5 text-xs font-semibold transition cursor-pointer ${
+                    pickerTab === "nfts"
+                      ? "bg-white dark:bg-violet-600 text-gray-900 dark:text-white shadow-sm"
+                      : "text-gray-600 dark:text-white/60 hover:text-gray-900 dark:hover:text-white"
+                  }`}
+                >
+                  NFTs
+                </button>
+              </div>
             </div>
             <div className={SHEET_BODY}>
-              {holdings.map((t) => (
-                <button
-                  key={t.mint}
-                  type="button"
-                  onClick={() => {
-                    setSelected(t);
-                    setAmount("");
+              {pickerTab === "nfts" ? (
+                <NftGiftPickerGrid
+                  owner={publicKey}
+                  network={network}
+                  selectedMint={selectedNft?.mint}
+                  onSelect={(nft) => {
+                    setSelectedNft(nft);
+                    setAmount("1");
+                    setError(null);
                     setPickerOpen(false);
                   }}
-                  className="w-full flex items-center justify-between px-4 py-3 rounded-2xl hover:bg-gray-100 dark:hover:bg-white/5 text-left"
-                >
-                  <TokenMetaRow token={t} />
-                  <span className="text-sm font-mono">
-                    {formatWithThousandsCommas(formatTokenUi(t.uiAmount, t.decimals))}
-                  </span>
-                </button>
-              ))}
+                />
+              ) : (
+                holdings.map((t) => (
+                  <button
+                    key={t.mint}
+                    type="button"
+                    onClick={() => {
+                      setSelectedNft(null);
+                      setSelected(t);
+                      setAmount("");
+                      setError(null);
+                      setPickerOpen(false);
+                    }}
+                    className="w-full flex items-center justify-between px-4 py-3 rounded-2xl hover:bg-gray-100 dark:hover:bg-white/5 text-left"
+                  >
+                    <TokenMetaRow token={t} />
+                    <span className="text-sm font-mono">
+                      {formatWithThousandsCommas(formatTokenUi(t.uiAmount, t.decimals))}
+                    </span>
+                  </button>
+                ))
+              )}
             </div>
           </div>
         </div>

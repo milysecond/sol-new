@@ -28,6 +28,10 @@ import {
   type V1Signer,
 } from "@/lib/solana-v1-tx";
 import type { Network } from "@/lib/network";
+import {
+  PNFT_SWEEP_RENT_RESERVE_LAMPORTS,
+  buildPnftTransferV1Instruction,
+} from "@/lib/nft-gift";
 
 export const X_HANDLE_RE = /^[A-Za-z0-9_]{1,15}$/;
 export const X_GIFT_MIN_EXPIRY_SEC = 3_600; // 1 hour
@@ -308,6 +312,8 @@ export function buildXGiftFundingV1Tx(params: {
   network: Network;
   decimals: number;
   programId?: string;
+  isPnft?: boolean;
+  ruleSet?: string | null;
   recentBlockhash: string;
   priorityFeeLamports?: number;
 }): BuiltV1Transaction {
@@ -317,7 +323,12 @@ export function buildXGiftFundingV1Tx(params: {
     params.amountBase,
     params.token,
     params.network,
-    { decimals: params.decimals, programId: params.programId },
+    {
+      decimals: params.decimals,
+      programId: params.programId,
+      isPnft: params.isPnft,
+      ruleSet: params.ruleSet,
+    },
   );
   ixs.push(buildMemoInstruction(xGiftFundMemo(params.giftId, params.recipientHandle)));
 
@@ -326,7 +337,11 @@ export function buildXGiftFundingV1Tx(params: {
     recentBlockhash: params.recentBlockhash,
     instructions: ixs,
     config: {
-      computeUnitLimit: isNativeGiftToken(params.token) ? 50_000 : 120_000,
+      computeUnitLimit: params.isPnft
+        ? 250_000
+        : isNativeGiftToken(params.token)
+          ? 50_000
+          : 120_000,
       loadedAccountsDataSizeLimit: X_GIFT_V1_LOADED_ACCOUNTS_DATA_SIZE_LIMIT,
       priorityFeeLamports: params.priorityFeeLamports ?? 1_000,
     },
@@ -363,6 +378,8 @@ export interface SweepTokenBalance {
   amount: bigint;
   decimals: number;
   programId: string;
+  isPnft?: boolean;
+  ruleSet?: string | null;
 }
 
 /**
@@ -396,6 +413,8 @@ export function buildXGiftSweepV1Tx(params: {
   const payerPubkey = sponsored ? feePayerKeypair!.publicKey : giftKeypair.publicKey;
   const ixs: TransactionInstruction[] = [];
 
+  let hasPnft = false;
+  let giftPaidPnftReserve = 0;
   for (const t of tokens) {
     if (t.amount <= BigInt(0)) continue;
     const mint = new PublicKey(t.mint);
@@ -406,6 +425,36 @@ export function buildXGiftSweepV1Tx(params: {
       false,
       programId,
     );
+    if (t.isPnft) {
+      hasPnft = true;
+      // Prefer the escrow's own pNFT SOL float to pay dest ATA + TokenRecord rent
+      // so the sponsor fee payer only covers network fees.
+      const canGiftPayRent =
+        lamports - giftPaidPnftReserve >= PNFT_SWEEP_RENT_RESERVE_LAMPORTS + 10_000;
+      const transferPayer = canGiftPayRent ? giftKeypair.publicKey : payerPubkey;
+      if (canGiftPayRent) {
+        giftPaidPnftReserve += PNFT_SWEEP_RENT_RESERVE_LAMPORTS;
+      }
+      ixs.push(
+        buildPnftTransferV1Instruction({
+          mint,
+          sourceOwner: giftKeypair.publicKey,
+          destinationOwner: destination,
+          authority: giftKeypair.publicKey,
+          payer: transferPayer,
+          tokenProgramId: programId,
+          ruleSet: t.ruleSet ? new PublicKey(t.ruleSet) : null,
+        }),
+        createCloseAccountInstruction(
+          giftAta,
+          sponsored && !canGiftPayRent ? payerPubkey : destination,
+          giftKeypair.publicKey,
+          [],
+          programId,
+        ),
+      );
+      continue;
+    }
     const destAta = getAssociatedTokenAddressSync(
       mint,
       destination,
@@ -442,7 +491,7 @@ export function buildXGiftSweepV1Tx(params: {
 
   // Sweep SOL lamports from escrow
   const selfFeeReserve = sponsored ? 0 : 5_000 + priorityFeeLamports;
-  const sendLamports = Math.max(0, lamports - selfFeeReserve);
+  const sendLamports = Math.max(0, lamports - selfFeeReserve - giftPaidPnftReserve);
   if (sendLamports > 0) {
     ixs.push(
       SystemProgram.transfer({
@@ -477,7 +526,7 @@ export function buildXGiftSweepV1Tx(params: {
     recentBlockhash,
     instructions: ixs,
     config: {
-      computeUnitLimit: tokens.length > 0 ? 150_000 : 50_000,
+      computeUnitLimit: hasPnft ? 280_000 : tokens.length > 0 ? 150_000 : 50_000,
       loadedAccountsDataSizeLimit: X_GIFT_V1_LOADED_ACCOUNTS_DATA_SIZE_LIMIT,
       priorityFeeLamports,
     },
