@@ -23,6 +23,7 @@ const STATIC_ROUTES: {
   { path: "/token", priority: 0.9, freq: "daily" },
   { path: "/float", priority: 0.8, freq: "daily" },
   { path: "/nft", priority: 0.9, freq: "daily" },
+  { path: "/memes", priority: 0.8, freq: "weekly" },
   { path: "/multisig", priority: 0.8, freq: "weekly" },
   { path: "/wallet", priority: 0.8, freq: "weekly" },
   { path: "/wallet/get", priority: 0.7, freq: "weekly" },
