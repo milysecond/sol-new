@@ -21,6 +21,7 @@ import { DEEPLINK_SCRIPT, gaScript, SW_SCRIPT, THEME_SCRIPT } from "@/lib/csp";
 import { SolanaConnectorProvider } from "@/components/solana-connector-provider";
 import { ExternalWalletBridge } from "@/components/external-wallet-bridge";
 import { MotionProvider } from "@/components/motion-provider";
+import { HolidaySnow } from "@/components/holiday-snow";
 
 const bricolage = Bricolage_Grotesque({
   subsets: ["latin"],
@@ -166,6 +167,7 @@ export default function RootLayout({
         </ThemeProvider>
         <InstallPrompt />
         <PushPrompt />
+        <HolidaySnow />
         <DeepLinkGuard />
         <WalletPageGaGuard />
         <script

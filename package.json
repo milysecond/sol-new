@@ -45,7 +45,8 @@
     "test:nft-gift": "node scripts/test-nft-gift.mjs",
     "test:visitor-stats": "node scripts/test-visitor-stats.mjs",
     "test:telegram-photo": "node scripts/test-telegram-photo.mjs",
-    "test:whatsapp": "node scripts/test-whatsapp.mjs"
+    "test:whatsapp": "node scripts/test-whatsapp.mjs",
+    "test:holiday-season": "node scripts/test-holiday-season.mjs"
   },
   "dependencies": {
     "@bonfida/spl-name-service": "^3.0.23",
