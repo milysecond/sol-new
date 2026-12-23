@@ -10,12 +10,12 @@
  * invalidating the dev signature.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { Connection, Keypair, PublicKey, Transaction, VersionedTransaction } from "@solana/web3.js";
+import { Keypair, PublicKey, Transaction, VersionedTransaction } from "@solana/web3.js";
 import { MINT_SIZE } from "@solana/spl-token";
 import bs58 from "bs58";
 import nacl from "tweetnacl";
 import { sealCosignToken } from "@/lib/cosign-token";
-import { mainnetRpcUrl } from "@/lib/rpc-server";
+import { mainnetFailoverConnection } from "@/lib/rpc-server";
 import { clientIpFrom } from "@/lib/rate-limit";
 import { notifyEvent } from "@/lib/notify";
 import { DEV_ALERT_LAMPORTS, DEV_MIN_LAMPORTS, devWalletConfigured, loadDevWallet } from "@/lib/create-token/dev-wallet";
@@ -61,7 +61,7 @@ export async function POST(req: NextRequest) {
   const imageType = IMAGE_TYPES.has(String(body.imageContentType)) ? String(body.imageContentType) : "image/png";
 
   const dev = loadDevWallet();
-  const conn = new Connection(mainnetRpcUrl(), "confirmed");
+  const conn = mainnetFailoverConnection();
 
   let devBalance: number;
   try {

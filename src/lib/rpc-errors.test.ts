@@ -5,9 +5,10 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { NextRequest } from "next/server";
+import { PublicKey } from "@solana/web3.js";
 import { sanitizeErrorMessage, redactRpcError } from "./redact-error";
 import { parseTxSendBody, txSendRateRules, TX_SEND_MAX_B64 } from "./tx-send-input";
-import { mainnetRpcCall } from "./rpc-server";
+import { mainnetRpcCall, mainnetFailoverConnection, mainnetRpcEndpoints } from "./rpc-server";
 import { POST as txSend } from "../app/api/tx/send/route";
 // The runner aliases @/lib/rate-limit to this same stub (no DB in tests).
 import { stub } from "../../scripts/stubs/rate-limit-stub";
@@ -178,6 +179,80 @@ test("POST /api/tx/send: rate-limit DB outage fails open without leaking", async
     assert.ok(logged.length > 0 && logged.every((l) => !/https?:\/\/|SECRET/.test(l)), logged.join("|"));
   } finally {
     console.error = origErr;
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("mainnetFailoverConnection: 429 on primary + 403 on secondary falls over to a healthy endpoint", async () => {
+  const realFetch = globalThis.fetch;
+  const eps = mainnetRpcEndpoints();
+  const seen: string[] = [];
+  try {
+    globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+      const u = String(url);
+      seen.push(u);
+      if (u === eps[0]) return new Response("max usage reached", { status: 429 });
+      if (u === eps[1]) return new Response("Secure URLs are not available on your current plan", { status: 403 });
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: JSON.parse(String(init?.body)).id, result: { context: { slot: 1 }, value: 12345 } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+    const bal = await mainnetFailoverConnection().getBalance(PublicKey.default, "confirmed");
+    assert.equal(bal, 12345);
+    assert.deepEqual(seen.slice(0, 3), eps.slice(0, 3));
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("mainnetFailoverConnection: endpoint-level JSON-RPC quota error in a 200 body falls over", async () => {
+  const realFetch = globalThis.fetch;
+  const eps = mainnetRpcEndpoints();
+  try {
+    globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+      const body =
+        String(url) === eps[0]
+          ? { jsonrpc: "2.0", id: JSON.parse(String(init?.body)).id, error: { code: 429, message: "max usage reached" } }
+          : { jsonrpc: "2.0", id: JSON.parse(String(init?.body)).id, result: { context: { slot: 1 }, value: 777 } };
+      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+    assert.equal(await mainnetFailoverConnection().getBalance(PublicKey.default, "confirmed"), 777);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("mainnetFailoverConnection: request-specific JSON-RPC error is returned, not retried elsewhere", async () => {
+  const realFetch = globalThis.fetch;
+  const seen: string[] = [];
+  try {
+    globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+      seen.push(String(url));
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: JSON.parse(String(init?.body)).id, error: { code: -32602, message: "Invalid param: WrongSize" } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+    await assert.rejects(() => mainnetFailoverConnection().getBalance(PublicKey.default, "confirmed"));
+    assert.equal(seen.length, 1);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("mainnetFailoverConnection: every endpoint failing rejects without leaking endpoint URLs", async () => {
+  const realFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () => new Response("max usage reached", { status: 429 })) as typeof fetch;
+    await assert.rejects(
+      () => mainnetFailoverConnection().getBalance(PublicKey.default, "confirmed"),
+      (e: Error) => {
+        assert.ok(!/helius-rpc\.com|publicnode\.com|aex402/i.test(e.message), e.message);
+        return true;
+      },
+    );
+  } finally {
     globalThis.fetch = realFetch;
   }
 });

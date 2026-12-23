@@ -11,6 +11,7 @@
  *   7. aex402 (x402 paywalled — last resort only)
  *   8. MAINNET_RPC override (primary when set)
  */
+import { Connection } from "@solana/web3.js";
 import { redactRpcError } from "@/lib/redact-error";
 
 export const AEX402_MAINNET = "https://rpc.aex402.com";
@@ -64,6 +65,70 @@ export function mainnetRpcEndpoints(): string[] {
 /** Primary mainnet RPC (first in the paid pool). */
 export function mainnetRpcUrl(): string {
   return mainnetRpcEndpoints()[0];
+}
+
+/**
+ * fetch for a web3.js Connection that replays the same JSON-RPC request against
+ * each mainnet endpoint in order. Moves on for network errors, timeouts,
+ * 401/402/403/408/429/5xx, and endpoint-level JSON-RPC rejections (quota,
+ * rate limit, plan). Request-specific JSON-RPC errors are returned as-is.
+ * Endpoint URLs are never thrown or logged.
+ */
+export const mainnetFailoverFetch: typeof fetch = async (_input, init) => {
+  const endpoints = mainnetRpcEndpoints();
+  let last: Response | null = null;
+  for (let i = 0; i < endpoints.length; i++) {
+    const hasNext = i < endpoints.length - 1;
+    try {
+      const res = await fetch(endpoints[i], {
+        ...init,
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!res.ok) {
+        last = res;
+        if (hasNext) continue;
+        return res;
+      }
+      const text = await res.text();
+      const json = () =>
+        new Response(text, { status: 200, headers: { "content-type": "application/json" } });
+      if (hasNext && /"error"\s*:/.test(text)) {
+        try {
+          const parsed = JSON.parse(text) as
+            | { error?: { message?: string; code?: number } }
+            | { error?: { message?: string; code?: number } }[];
+          const errs = (Array.isArray(parsed) ? parsed : [parsed]).map((p) => p?.error).filter(Boolean);
+          if (
+            errs.some(
+              (e) =>
+                isRateLimitedMessage(String(e?.message ?? "")) ||
+                e?.code === 429 ||
+                e?.code === -32099,
+            )
+          ) {
+            last = json();
+            continue;
+          }
+        } catch {
+          /* not JSON: hand back as-is */
+        }
+      }
+      return json();
+    } catch {
+      last = null;
+    }
+  }
+  if (last) return last;
+  throw new Error("All mainnet RPC endpoints failed");
+};
+
+/** Mainnet Connection that fails over across the whole mainnet RPC pool. */
+export function mainnetFailoverConnection(): Connection {
+  return new Connection(mainnetRpcUrl(), {
+    commitment: "confirmed",
+    disableRetryOnRateLimit: true,
+    fetch: mainnetFailoverFetch,
+  });
 }
 
 export const PUBLIC_DEVNET_RPCPOOL = "https://devnet.rpcpool.com";
