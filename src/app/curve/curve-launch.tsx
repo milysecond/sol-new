@@ -25,6 +25,14 @@ import { shareOrCopy, tokenLaunchSharePayload } from "@/lib/share-copy";
 import { IMAGE_TYPES, uploadTokenImage } from "@/lib/create-token/image";
 import { NAME_MAX_BYTES, SYMBOL_MAX_BYTES } from "@/lib/create-token/token";
 import {
+  CURVE_SELF_FUNDED_RENT_LAMPORTS,
+  computeShortfall,
+  curveSelfFundedRequired,
+  insufficientSolMessage,
+  rentSolLabel,
+  selfFundedBannerCopy,
+} from "@/lib/self-funded-launch";
+import {
   CURVE_ANTI_SNIPER_DURATION_SEC,
   CURVE_ANTI_SNIPER_START_FEE_PCT,
   CURVE_CREATOR_VEST_CLIFF_DAYS,
@@ -93,6 +101,45 @@ export function CurveLaunchPage() {
   const [done, setDone] = useState<Done | null>(null);
   const [shared, setShared] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const [funding, setFunding] = useState<{
+    selfFunded: boolean;
+    estimatedRentLamports: number;
+    balanceLamports: number | null;
+  }>({
+    selfFunded: false,
+    estimatedRentLamports: CURVE_SELF_FUNDED_RENT_LAMPORTS,
+    balanceLamports: null,
+  });
+
+  useEffect(() => {
+    let alive = true;
+    const q = publicKey ? "?owner=" + encodeURIComponent(publicKey) : "";
+    fetch("/api/curve/build" + q, { cache: "no-store" })
+      .then(
+        (r) =>
+          r.json() as Promise<{
+            ok?: boolean;
+            selfFunded?: boolean;
+            estimatedRentLamports?: number;
+            balanceLamports?: number;
+          }>,
+      )
+      .then((d) => {
+        if (!alive || !d.ok) return;
+        setFunding({
+          selfFunded: d.selfFunded === true,
+          estimatedRentLamports:
+            typeof d.estimatedRentLamports === "number" ? d.estimatedRentLamports : CURVE_SELF_FUNDED_RENT_LAMPORTS,
+          balanceLamports: typeof d.balanceLamports === "number" ? d.balanceLamports : null,
+        });
+      })
+      .catch(() => {
+        /* keep default until build runs */
+      });
+    return () => {
+      alive = false;
+    };
+  }, [publicKey, done]);
 
   useEffect(() => () => {
     if (imagePreview) URL.revokeObjectURL(imagePreview);
@@ -192,14 +239,39 @@ export function CurveLaunchPage() {
         metadataUri?: string;
         blockhash?: string;
         lastValidBlockHeight?: number;
+        selfFunded?: boolean;
+        estimatedRentLamports?: number;
       };
+      if (built.selfFunded === true) {
+        setFunding((prev) => ({
+          ...prev,
+          selfFunded: true,
+          estimatedRentLamports:
+            typeof built.estimatedRentLamports === "number"
+              ? built.estimatedRentLamports
+              : prev.estimatedRentLamports,
+        }));
+      }
       if (!res.ok || !built.ok || !built.transaction || !built.mint || !built.pool) {
         throw new Error(built.error || "Could not prepare launch");
+      }
+      const isSelfFunded = built.selfFunded === true;
+      if (isSelfFunded && !funding.selfFunded && passkey) {
+        const rent = rentSolLabel(built.estimatedRentLamports ?? funding.estimatedRentLamports);
+        throw new Error(
+          `Free launch treasury just ran low — you'll pay ${rent} network rent directly. Tap Launch again to confirm.`,
+        );
       }
 
       const tx = Transaction.from(Buffer.from(built.transaction, "base64"));
       // Never sign a server-built tx we have not checked.
-      verifyCurveTx(tx, { user: publicKey, mint: built.mint, pool: built.pool, config: DBC_PARTNER_CONFIG_MAINNET });
+      verifyCurveTx(tx, {
+        user: publicKey,
+        mint: built.mint,
+        pool: built.pool,
+        config: DBC_PARTNER_CONFIG_MAINNET,
+        selfFunded: isSelfFunded,
+      });
       let signed: Transaction;
       if (passkey) {
         tx.partialSign(passkey);
@@ -359,11 +431,22 @@ export function CurveLaunchPage() {
               <AnimatedIcon icon={TrendingUp} size={26} className="text-orange-500" />
               <h1 className="text-2xl font-bold tracking-tight">Launch on a curve</h1>
               <p className="text-xs sm:text-sm text-gray-500 dark:text-white/50" data-testid="curve-explainer">
-                Tradable instantly · graduates at {CURVE_GRADUATION_SOL} SOL · free, sol.new pays
+                {funding.selfFunded
+                  ? `Tradable instantly · graduates at ${CURVE_GRADUATION_SOL} SOL · you pay ${rentSolLabel(funding.estimatedRentLamports)} rent`
+                  : `Tradable instantly · graduates at ${CURVE_GRADUATION_SOL} SOL · free, sol.new pays`}
               </p>
             </div>
 
             <LaunchTypeChoice active="curve" />
+
+            {funding.selfFunded && (
+              <div
+                data-testid="curve-self-funded-banner"
+                className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs font-medium text-amber-700 dark:text-amber-300"
+              >
+                {selfFundedBannerCopy("curve", funding.estimatedRentLamports)}
+              </div>
+            )}
 
             {fromMeme && (
               <div data-testid="from-meme-note" className="flex items-center gap-2 rounded-xl border border-violet-500/30 bg-violet-500/10 px-3 py-2 text-xs font-medium text-violet-700 dark:text-violet-300">
@@ -456,7 +539,11 @@ export function CurveLaunchPage() {
             <ul className="text-xs text-gray-500 dark:text-white/50 space-y-1 rounded-2xl border border-black/10 dark:border-white/10 p-3">
               <li>1B fixed supply on a Meteora bonding curve. Buyers set the price.</li>
               <li>At {CURVE_GRADUATION_SOL} SOL it graduates to a Meteora DAMM v2 pool with locked liquidity ({CURVE_MIGRATION_FEE_PCT}% migration fee).</li>
-              <li>Free to launch: sol.new pays the on-chain rent (~{CURVE_SPONSOR_COST_SOL} SOL). You just sign.</li>
+              <li>
+                {funding.selfFunded
+                  ? `Self-funded launch: you pay the on-chain rent (${rentSolLabel(funding.estimatedRentLamports)}) directly from your wallet.`
+                  : `Free to launch: sol.new pays the on-chain rent (~${CURVE_SPONSOR_COST_SOL} SOL). You just sign.`}
+              </li>
               <li>
                 Anti-sniper fee: {CURVE_ANTI_SNIPER_START_FEE_PCT}% → {CURVE_TRADING_FEE_PCT}% over {CURVE_ANTI_SNIPER_DURATION_SEC}s, then {CURVE_TRADING_FEE_PCT}% trading fee (100% to sol.new).
               </li>
@@ -464,6 +551,21 @@ export function CurveLaunchPage() {
                 Creator allocation: 69M tokens (6.9%) with a {CURVE_CREATOR_VEST_CLIFF_DAYS}-day cliff, then 69-day linear vest.
               </li>
             </ul>
+
+            {funding.selfFunded &&
+              publicKey &&
+              funding.balanceLamports !== null &&
+              (() => {
+                const short = computeShortfall(
+                  curveSelfFundedRequired(funding.estimatedRentLamports),
+                  funding.balanceLamports,
+                );
+                return short ? (
+                  <p className="text-center text-xs text-amber-600 dark:text-amber-400" data-testid="curve-rent-insufficient">
+                    {insufficientSolMessage("curve", short)}
+                  </p>
+                ) : null;
+              })()}
 
             {error && (
               <div role="alert" className="bg-red-500/10 border border-red-500/20 rounded-xl px-4 py-3 text-red-500 text-sm">{error}</div>

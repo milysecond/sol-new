@@ -235,13 +235,30 @@ export type CreateExpect = {
   feeLamports?: number;
   /** Live fee quote (lamports) shown to the user; the fee may be at most 2x this (price drift). */
   quotedFeeLamports?: number | null;
+  /**
+   * Self-funded fallback (sponsored launches paused): YOUR wallet is fee payer
+   * and pays the mint / metadata / token-account rent itself, plus the $1 fee.
+   */
+  selfFunded?: boolean;
 };
+
+/** Fee payer for a Flat create: your own wallet when self-funded, otherwise a sponsor that is not you. */
+function createFeePayer(fp: PublicKey | undefined, user: PublicKey, selfFunded: boolean): PublicKey {
+  if (!fp) bad("it has no fee payer.");
+  if (selfFunded) {
+    if (!fp.equals(user)) bad("the fee payer is not your wallet.");
+    return fp;
+  }
+  if (fp.equals(user)) bad("it would charge the network fee to your wallet instead of the free sponsor.");
+  return fp;
+}
 
 function verifyCreateInstructions(
   sponsor: PublicKey,
   rest: TransactionInstruction[],
   expect: CreateExpect,
 ): void {
+  const selfFunded = expect.selfFunded === true;
   const user = pk(expect.user);
   const mint = pk(expect.mint);
   const seen = { create: 0, init: 0, meta: 0, ata: 0, mintTo: 0, setAuth: 0, fee: 0 };
@@ -276,7 +293,7 @@ function verifyCreateInstructions(
       }
       if (t !== "Create") bad(`it has a system "${t}" instruction that token creation never uses.`);
       const c = SystemInstruction.decodeCreateAccount(ix);
-      if (c.fromPubkey.equals(user)) bad("it would take SOL from your wallet.");
+      if (!selfFunded && c.fromPubkey.equals(user)) bad("it would take SOL from your wallet.");
       if (!c.fromPubkey.equals(sponsor)) bad("it is funded by an unexpected account.");
       if (!c.newAccountPubkey.equals(mint)) bad("it creates an account other than the new token mint.");
       if (!c.programId.equals(TOKEN_PROGRAM_ID) || c.space !== MINT_ACCOUNT_SIZE) bad("it creates an account that is not a plain token mint.");
@@ -305,7 +322,7 @@ function verifyCreateInstructions(
         seen.setAuth++;
       } else bad(`it contains a ${tokenIxName(d)} instruction that token creation never uses.`);
     } else if (ix.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID)) {
-      const r = checkAta(ix, sponsor, user, mint, user);
+      const r = checkAta(ix, sponsor, user, mint, user, selfFunded);
       if (!r.tokenProgram.equals(TOKEN_PROGRAM_ID)) bad("it creates a token account under a different token program.");
       seen.ata++;
     } else if (ix.programId.equals(METADATA_PROGRAM_ID)) {
@@ -342,8 +359,7 @@ export function verifyCreateV1Tx(rawOrBase64: Uint8Array | string, expect: Creat
   const user = pk(expect.user);
   const feePayerStr = parsed.accountKeys[0];
   if (!feePayerStr) bad("it has no fee payer.");
-  const sponsor = new PublicKey(feePayerStr);
-  if (sponsor.equals(user)) bad("it would charge the network fee to your wallet instead of the free sponsor.");
+  const sponsor = createFeePayer(new PublicKey(feePayerStr), user, expect.selfFunded === true);
   if (parsed.config.computeUnitLimit !== undefined && parsed.config.computeUnitLimit > MAX_CU_LIMIT) {
     bad("it asks for too much compute.");
   }
@@ -353,6 +369,13 @@ export function verifyCreateV1Tx(rawOrBase64: Uint8Array | string, expect: Creat
   for (const ix of ixs) {
     if (!allowed.some((a) => a.equals(ix.programId))) {
       bad(`it calls a program that token creation never uses (${ix.programId.toBase58().slice(0, 4)}…${ix.programId.toBase58().slice(-4)}).`);
+    }
+  }
+  if (expect.selfFunded === true) {
+    const mint = pk(expect.mint);
+    const signers = parsed.accountKeys.slice(0, parsed.numRequiredSignatures);
+    if (signers.length !== 2 || signers[0] !== user.toBase58() || !signers.includes(mint.toBase58())) {
+      bad("it needs signatures from accounts other than your wallet and the new token.");
     }
   }
   verifyCreateInstructions(sponsor, ixs, expect);
@@ -367,13 +390,21 @@ export function verifyCreateTx(tx: Transaction | Uint8Array | string, expect: Cr
     tx = Transaction.from(raw);
   }
   const user = pk(expect.user);
-  const sponsor = requireSponsored(tx, user);
+  const sponsor = createFeePayer(tx.feePayer, user, expect.selfFunded === true);
   const { budget, rest } = splitAndCheckPrograms(
     tx,
     [COMPUTE_BUDGET_PROGRAM_ID, SystemProgram.programId, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID, METADATA_PROGRAM_ID],
     "token creation",
   );
   checkComputeBudget(budget);
+  if (expect.selfFunded === true) {
+    const mint = pk(expect.mint);
+    const msg = tx.compileMessage();
+    const signers = msg.accountKeys.slice(0, msg.header.numRequiredSignatures);
+    if (signers.length !== 2 || !signers[0]!.equals(user) || !signers.some((s) => s.equals(mint))) {
+      bad("it needs signatures from accounts other than your wallet and the new token.");
+    }
+  }
   verifyCreateInstructions(sponsor, rest, expect);
 }
 
