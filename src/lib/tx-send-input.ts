@@ -1,8 +1,8 @@
 /** Input validation + rate rules for POST /api/tx/send (audit H-2). */
 import type { RateRule } from "@/lib/rate-limit";
 
-/** A Solana tx is ≤1232 bytes ≈ 1644 base64 chars; leave modest headroom. */
-export const TX_SEND_MAX_B64 = 2048;
+/** A Solana v1 (SIMD-0385) tx is ≤4,096 bytes ≈ 5,464 base64 chars; leave modest headroom. */
+export const TX_SEND_MAX_B64 = 6144;
 export const TX_SEND_MIN_B64 = 32;
 
 const B64_RE = /^[A-Za-z0-9+/]+={0,2}$/;

@@ -40,7 +40,9 @@ import {
   verifyManageTx,
   verifyPoolTx,
   type ManageActionName,
+  verifyCreateV1Tx,
 } from "./verify-tx";
+import { buildV1Transaction } from "./solana-v1-tx";
 
 import { FLAT_LAUNCH_FEE_MAX_LAMPORTS, FLAT_LAUNCH_FEE_RECIPIENT, buildFlatLaunchFeeInstruction } from "./flat-launch-fee";
 const FEE = 8_000_000;
@@ -422,4 +424,98 @@ test("/create: $1 Flat launch fee must be present exactly once, from the creator
   // extra drain on top of the legit fee
   blocked(() => verifyCreateTx(mk(sponsor, [...ixs, SystemProgram.transfer({ fromPubkey: user, toPubkey: treasury, lamports: FEE })]), { user, mint }), /more than once/);
   blocked(() => verifyCreateTx(mk(sponsor, [...ixs, SystemProgram.transfer({ fromPubkey: user, toPubkey: kp(), lamports: FEE })]), { user, mint }), /unexpected address/);
+});
+
+test("/create (Solana v1 / SIMD-0385): verifies valid v1 Flat launch tx with $1 fee and blocks tampered variants", () => {
+  const { sponsor, user, mint, ixs, r } = createTx();
+  const v1Ixs = ixs.filter((ix) => !ix.programId.equals(ComputeBudgetProgram.programId));
+  const v1Config = {
+    computeUnitLimit: 200_000,
+    priorityFeeLamports: 10_000,
+    loadedAccountsDataSizeLimit: 4 * 1024 * 1024,
+  };
+  const BH = "11111111111111111111111111111111";
+  const builtV1 = buildV1Transaction({
+    feePayer: sponsor,
+    recentBlockhash: BH,
+    instructions: v1Ixs,
+    config: v1Config,
+    signers: [],
+    requireAllSignatures: false,
+  });
+
+  // Happy paths: raw bytes, base64 string, and explicit verifyCreateV1Tx
+  const expect = {
+    user,
+    mint,
+    decimals: 6,
+    rawSupply: r.ok ? r.rawAmount : undefined,
+    revokeMint: false,
+    revokeFreeze: true,
+    lockMetadata: false,
+    feeLamports: FEE,
+    quotedFeeLamports: FEE,
+  };
+  verifyCreateTx(builtV1.raw, expect);
+  verifyCreateTx(builtV1.base64, expect);
+  verifyCreateV1Tx(builtV1.raw, expect);
+
+  // Missing $1 fee
+  const noFeeIxs = v1Ixs.filter((ix) => !(ix.programId.equals(SystemProgram.programId) && ix.data[0] === 2));
+  const noFeeV1 = buildV1Transaction({
+    feePayer: sponsor,
+    recentBlockhash: BH,
+    instructions: noFeeIxs,
+    config: v1Config,
+    signers: [],
+    requireAllSignatures: false,
+  });
+  blocked(() => verifyCreateTx(noFeeV1.raw, { user, mint }), /missing the \$1 Flat launch fee/);
+
+  // Fee redirected to attacker
+  const badRecipientV1 = buildV1Transaction({
+    feePayer: sponsor,
+    recentBlockhash: BH,
+    instructions: [...noFeeIxs, SystemProgram.transfer({ fromPubkey: user, toPubkey: kp(), lamports: FEE })],
+    config: v1Config,
+    signers: [],
+    requireAllSignatures: false,
+  });
+  blocked(() => verifyCreateTx(badRecipientV1.raw, { user, mint }), /unexpected address/);
+
+  // User as fee payer instead of sponsor
+  const userPayerV1 = buildV1Transaction({
+    feePayer: user,
+    recentBlockhash: BH,
+    instructions: v1Ixs,
+    config: v1Config,
+    signers: [],
+    requireAllSignatures: false,
+  });
+  blocked(() => verifyCreateTx(userPayerV1.raw, { user, mint }), /free sponsor/);
+
+  // Excessive compute unit limit in v1 config
+  const hugeCuV1 = buildV1Transaction({
+    feePayer: sponsor,
+    recentBlockhash: BH,
+    instructions: v1Ixs,
+    config: { ...v1Config, computeUnitLimit: 2_000_000 },
+    signers: [],
+    requireAllSignatures: false,
+  });
+  blocked(() => verifyCreateTx(hugeCuV1.raw, { user, mint }), /too much compute/);
+
+  // Unknown program injected
+  const badProgV1 = buildV1Transaction({
+    feePayer: sponsor,
+    recentBlockhash: BH,
+    instructions: [
+      ...v1Ixs,
+      new TransactionInstruction({ programId: kp(), keys: [], data: Buffer.from([1]) }),
+    ],
+    config: v1Config,
+    signers: [],
+    requireAllSignatures: false,
+  });
+  blocked(() => verifyCreateTx(badProgV1.raw, { user, mint }), /never uses/);
 });

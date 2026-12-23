@@ -10,7 +10,20 @@ import {
 import bs58 from "bs58";
 import nacl from "tweetnacl";
 import { PublicKey } from "@solana/web3.js";
-import { CosignError, LIGHTHOUSE_PROGRAM_ID, cosignUserSignedTx, sealCosignToken } from "./cosign-token";
+import {
+  CosignError,
+  LIGHTHOUSE_PROGRAM_ID,
+  MAX_V1_PRIORITY_FEE_LAMPORTS,
+  cosignUserSignedTx,
+  sealCosignToken,
+} from "./cosign-token";
+import {
+  SOLANA_V1_VERSION_BYTE,
+  buildV1Transaction,
+  parseV1Transaction,
+  signV1Transaction,
+  verifyV1TransactionSignatures,
+} from "./solana-v1-tx";
 
 process.env.COSIGN_SECRET = "test-cosign-secret-for-unit-tests-only-32bytes";
 
@@ -78,7 +91,7 @@ describe("cosign-token (Phantom sign-first flow)", () => {
     });
 
     assert.equal(res.signature, expectedSig);
-    assert.equal(res.signedTx.verifySignatures(true), true);
+    assert.equal(res.signedTx!.verifySignatures(true), true);
     const roundTrip = Transaction.from(Buffer.from(res.signedBase64, "base64"));
     assert.equal(roundTrip.verifySignatures(true), true);
   });
@@ -112,7 +125,7 @@ describe("cosign-token (Phantom sign-first flow)", () => {
       .toString("base64");
 
     const res = await cosignUserSignedTx({ txBase64: userSignedB64, cosignToken });
-    assert.equal(res.signedTx.verifySignatures(true), true);
+    assert.equal(res.signedTx!.verifySignatures(true), true);
   });
 
   it("rejects tampered transaction message (extra transfer draining sponsor)", async () => {
@@ -293,7 +306,7 @@ describe("cosign-token (Phantom sign-first flow)", () => {
       loadSponsor: () => sponsor,
     });
 
-    assert.equal(res.signedTx.verifySignatures(true), true);
+    assert.equal(res.signedTx!.verifySignatures(true), true);
   });
 
   it("rejects writable Lighthouse instructions and excessive ComputeBudget priority fees", async () => {
@@ -346,6 +359,288 @@ describe("cosign-token (Phantom sign-first flow)", () => {
           txBase64: badFee
             .serialize({ requireAllSignatures: false, verifySignatures: false })
             .toString("base64"),
+          cosignToken,
+          loadSponsor: () => sponsor,
+        }),
+      (err: unknown) => err instanceof CosignError && /modified after build/i.test(err.message),
+    );
+  });
+});
+
+describe("cosign-token (Solana v1 / SIMD-0385)", () => {
+  const BLOCKHASH = "11111111111111111111111111111111";
+  const V1_CONFIG = {
+    computeUnitLimit: 200_000,
+    priorityFeeLamports: 10_000,
+    loadedAccountsDataSizeLimit: 4 * 1024 * 1024,
+  };
+
+  function buildV1SponsoredMintIxs(sponsor: Keypair, user: Keypair, mint: Keypair) {
+    return [
+      SystemProgram.createAccount({
+        fromPubkey: sponsor.publicKey,
+        newAccountPubkey: mint.publicKey,
+        lamports: 1_461_600,
+        space: 82,
+        programId: SystemProgram.programId,
+      }),
+      SystemProgram.transfer({
+        fromPubkey: user.publicKey,
+        toPubkey: sponsor.publicKey,
+        lamports: 1_000,
+      }),
+    ];
+  }
+
+  it("seals and co-signs a Solana v1 (SIMD-0385) sponsored + ephemeral tx", async () => {
+    const sponsor = Keypair.generate();
+    const user = Keypair.generate();
+    const mint = Keypair.generate();
+
+    const unsigned = buildV1Transaction({
+      feePayer: sponsor.publicKey,
+      recentBlockhash: BLOCKHASH,
+      instructions: buildV1SponsoredMintIxs(sponsor, user, mint),
+      config: V1_CONFIG,
+      signers: [],
+      requireAllSignatures: false,
+    });
+    assert.equal(unsigned.raw[0], SOLANA_V1_VERSION_BYTE);
+
+    const cosignToken = await sealCosignToken({
+      v1Tx: unsigned,
+      userPubkey: user.publicKey.toBase58(),
+      sponsorPubkey: sponsor.publicKey.toBase58(),
+      ephemeralKeypairs: [mint],
+    });
+
+    const userSigned = signV1Transaction(unsigned.raw, user);
+    const res = await cosignUserSignedTx({
+      txBase64: Buffer.from(userSigned).toString("base64"),
+      cosignToken,
+      loadSponsor: () => sponsor,
+    });
+
+    assert.equal(res.txVersion, "v1");
+    assert.equal(res.signedRaw[0], SOLANA_V1_VERSION_BYTE);
+    assert.equal(verifyV1TransactionSignatures(res.signedRaw), true);
+    const parsed = parseV1Transaction(res.signedRaw);
+    assert.equal(parsed.numRequiredSignatures, 3);
+    assert.equal(res.signature.length > 40, true);
+  });
+
+  it("rejects tampered Solana v1 transaction message bytes", async () => {
+    const sponsor = Keypair.generate();
+    const user = Keypair.generate();
+    const mint = Keypair.generate();
+    const attacker = Keypair.generate();
+
+    const unsigned = buildV1Transaction({
+      feePayer: sponsor.publicKey,
+      recentBlockhash: BLOCKHASH,
+      instructions: buildV1SponsoredMintIxs(sponsor, user, mint),
+      config: V1_CONFIG,
+      signers: [],
+      requireAllSignatures: false,
+    });
+    const cosignToken = await sealCosignToken({
+      v1Tx: unsigned,
+      userPubkey: user.publicKey.toBase58(),
+      sponsorPubkey: sponsor.publicKey.toBase58(),
+      ephemeralKeypairs: [mint],
+    });
+
+    const tampered = buildV1Transaction({
+      feePayer: sponsor.publicKey,
+      recentBlockhash: BLOCKHASH,
+      instructions: [
+        ...buildV1SponsoredMintIxs(sponsor, user, mint),
+        SystemProgram.transfer({
+          fromPubkey: sponsor.publicKey,
+          toPubkey: attacker.publicKey,
+          lamports: 1_000_000_000,
+        }),
+      ],
+      config: V1_CONFIG,
+      signers: [user],
+      requireAllSignatures: false,
+    });
+
+    await assert.rejects(
+      () =>
+        cosignUserSignedTx({
+          txBase64: tampered.base64,
+          cosignToken,
+          loadSponsor: () => sponsor,
+        }),
+      (err: unknown) => err instanceof CosignError && /modified after build/i.test(err.message),
+    );
+  });
+
+  it("rejects missing or forged user signature on Solana v1 transaction", async () => {
+    const sponsor = Keypair.generate();
+    const user = Keypair.generate();
+    const mint = Keypair.generate();
+    const imposter = Keypair.generate();
+
+    const unsigned = buildV1Transaction({
+      feePayer: sponsor.publicKey,
+      recentBlockhash: BLOCKHASH,
+      instructions: buildV1SponsoredMintIxs(sponsor, user, mint),
+      config: V1_CONFIG,
+      signers: [],
+      requireAllSignatures: false,
+    });
+    const cosignToken = await sealCosignToken({
+      v1Tx: unsigned,
+      userPubkey: user.publicKey.toBase58(),
+      sponsorPubkey: sponsor.publicKey.toBase58(),
+      ephemeralKeypairs: [mint],
+    });
+
+    // Unsigned
+    await assert.rejects(
+      () =>
+        cosignUserSignedTx({
+          txBase64: unsigned.base64,
+          cosignToken,
+          loadSponsor: () => sponsor,
+        }),
+      (err: unknown) => err instanceof CosignError && /signature/i.test(err.message),
+    );
+
+    // Forged signature in user's slot
+    const parsed = parseV1Transaction(unsigned.raw);
+    const userIdx = parsed.accountKeys.slice(0, parsed.numRequiredSignatures).indexOf(user.publicKey.toBase58());
+    const forged = new Uint8Array(unsigned.raw);
+    const fakeSig = nacl.sign.detached(parsed.messageBytes, imposter.secretKey);
+    forged.set(fakeSig, parsed.messageBytes.length + userIdx * 64);
+
+    await assert.rejects(
+      () =>
+        cosignUserSignedTx({
+          txBase64: Buffer.from(forged).toString("base64"),
+          cosignToken,
+          loadSponsor: () => sponsor,
+        }),
+      (err: unknown) => err instanceof CosignError && /signature/i.test(err.message),
+    );
+  });
+
+  it("rejects cross-format confusion between legacy and Solana v1 tokens", async () => {
+    const sponsor = Keypair.generate();
+    const user = Keypair.generate();
+    const mint = Keypair.generate();
+
+    const legacyBuilt = buildSponsoredMintTx(sponsor, user, mint);
+    const legacyToken = await sealCosignToken({
+      tx: legacyBuilt,
+      userPubkey: user.publicKey.toBase58(),
+      sponsorPubkey: sponsor.publicKey.toBase58(),
+      ephemeralKeypairs: [mint],
+    });
+
+    const v1Unsigned = buildV1Transaction({
+      feePayer: sponsor.publicKey,
+      recentBlockhash: BLOCKHASH,
+      instructions: buildV1SponsoredMintIxs(sponsor, user, mint),
+      config: V1_CONFIG,
+      signers: [user],
+      requireAllSignatures: false,
+    });
+    const v1Token = await sealCosignToken({
+      v1Tx: v1Unsigned,
+      userPubkey: user.publicKey.toBase58(),
+      sponsorPubkey: sponsor.publicKey.toBase58(),
+      ephemeralKeypairs: [mint],
+    });
+
+    // v1 tx against legacy token -> rejected
+    await assert.rejects(
+      () =>
+        cosignUserSignedTx({
+          txBase64: v1Unsigned.base64,
+          cosignToken: legacyToken,
+          loadSponsor: () => sponsor,
+        }),
+      (err: unknown) => err instanceof CosignError && /encoding/i.test(err.message),
+    );
+
+    // legacy tx against v1 token -> rejected
+    legacyBuilt.partialSign(user);
+    await assert.rejects(
+      () =>
+        cosignUserSignedTx({
+          txBase64: legacyBuilt
+            .serialize({ requireAllSignatures: false, verifySignatures: false })
+            .toString("base64"),
+          cosignToken: v1Token,
+          loadSponsor: () => sponsor,
+        }),
+      (err: unknown) => err instanceof CosignError && /encoding/i.test(err.message),
+    );
+  });
+
+  it("allows safe read-only Lighthouse + capped priority fee on v1, rejects excessive priority fee", async () => {
+    const sponsor = Keypair.generate();
+    const user = Keypair.generate();
+    const mint = Keypair.generate();
+
+    const unsigned = buildV1Transaction({
+      feePayer: sponsor.publicKey,
+      recentBlockhash: BLOCKHASH,
+      instructions: buildV1SponsoredMintIxs(sponsor, user, mint),
+      config: V1_CONFIG,
+      signers: [],
+      requireAllSignatures: false,
+    });
+    const cosignToken = await sealCosignToken({
+      v1Tx: unsigned,
+      userPubkey: user.publicKey.toBase58(),
+      sponsorPubkey: sponsor.publicKey.toBase58(),
+      ephemeralKeypairs: [mint],
+    });
+
+    // Safe read-only Lighthouse guard + bumped priority fee within cap
+    const withGuard = buildV1Transaction({
+      feePayer: sponsor.publicKey,
+      recentBlockhash: BLOCKHASH,
+      instructions: [
+        ...buildV1SponsoredMintIxs(sponsor, user, mint),
+        new TransactionInstruction({
+          programId: new PublicKey(LIGHTHOUSE_PROGRAM_ID),
+          keys: [{ pubkey: user.publicKey, isSigner: false, isWritable: false }],
+          data: Buffer.from([0x01, 0x02]),
+        }),
+      ],
+      config: { ...V1_CONFIG, priorityFeeLamports: 25_000 },
+      signers: [user],
+      requireAllSignatures: false,
+    });
+
+    const res = await cosignUserSignedTx({
+      txBase64: withGuard.base64,
+      cosignToken,
+      loadSponsor: () => sponsor,
+    });
+    assert.equal(verifyV1TransactionSignatures(res.signedRaw), true);
+
+    // Excessive priority fee (> MAX_V1_PRIORITY_FEE_LAMPORTS) -> rejected
+    const badFee = buildV1Transaction({
+      feePayer: sponsor.publicKey,
+      recentBlockhash: BLOCKHASH,
+      instructions: buildV1SponsoredMintIxs(sponsor, user, mint),
+      config: {
+        ...V1_CONFIG,
+        priorityFeeLamports: MAX_V1_PRIORITY_FEE_LAMPORTS + BigInt(1),
+      },
+      signers: [user],
+      requireAllSignatures: false,
+    });
+    await assert.rejects(
+      () =>
+        cosignUserSignedTx({
+          txBase64: badFee.base64,
           cosignToken,
           loadSponsor: () => sponsor,
         }),

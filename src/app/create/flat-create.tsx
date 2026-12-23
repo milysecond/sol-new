@@ -15,6 +15,7 @@ import { ImageDropZone } from "@/components/image-drop";
 import { getPasskeyKeypair } from "@/lib/passkey-wallet";
 import { broadcastSignedTx, cosignAndBroadcastTx } from "@/lib/broadcast-tx";
 import { verifyCreateTx } from "@/lib/verify-tx";
+import { isV1TransactionBytes, signV1Transaction } from "@/lib/solana-v1-tx";
 import { friendlyError } from "@/lib/friendly-errors";
 import { jupiterBuyUrl, sendTokenHref } from "@/lib/manage-token/links";
 import {
@@ -299,6 +300,7 @@ export function FlatCreatePage() {
         ok?: boolean;
         error?: string;
         transaction?: string;
+        txVersion?: "v1" | "legacy";
         cosignToken?: string;
         mint?: string;
         signature?: string;
@@ -309,9 +311,7 @@ export function FlatCreatePage() {
       };
       if (!res.ok || !built.ok || !built.transaction || !built.mint) throw new Error(built.error || "Could not prepare token");
 
-      const tx = Transaction.from(Buffer.from(built.transaction, "base64"));
-      // Never sign a server-built tx we have not checked against what the user asked for.
-      verifyCreateTx(tx, {
+      const verifyExpect = {
         user: publicKey,
         mint: built.mint,
         decimals: Number(decimals),
@@ -321,25 +321,43 @@ export function FlatCreatePage() {
         lockMetadata,
         feeLamports: typeof built.feeLamports === "number" ? built.feeLamports : undefined,
         quotedFeeLamports: feeQuote?.lamports ?? null,
-      });
-      let signed: Transaction;
-      if (passkey) {
-        tx.partialSign(passkey);
-        signed = tx;
-      } else {
-        setStatus("signing");
-        const { signTransactionWithInjected } = await import("@/lib/external-wallet");
-        signed = await signTransactionWithInjected(tx);
-      }
+      };
 
-      setStatus("sending");
-      const signature =
-        !passkey && built.cosignToken
-          ? await cosignAndBroadcastTx(signed, built.cosignToken)
-          : await broadcastSignedTx(
-              signed.serialize({ requireAllSignatures: true, verifySignatures: false }),
-              { rpc, rotateMainnetRpc, skipPreflight: false },
-            );
+      const rawBytes = Uint8Array.from(Buffer.from(built.transaction, "base64"));
+      const isV1 = built.txVersion === "v1" || isV1TransactionBytes(rawBytes);
+
+      let signature: string;
+      if (isV1 && passkey) {
+        // Never sign a server-built Solana v1 tx we have not checked against what the user asked for.
+        verifyCreateTx(rawBytes, verifyExpect);
+        const signedV1 = signV1Transaction(rawBytes, passkey);
+        setStatus("sending");
+        signature = built.cosignToken
+          ? await cosignAndBroadcastTx(signedV1, built.cosignToken)
+          : await broadcastSignedTx(signedV1, { rpc, rotateMainnetRpc, skipPreflight: false });
+      } else {
+        const tx = Transaction.from(rawBytes);
+        // Never sign a server-built tx we have not checked against what the user asked for.
+        verifyCreateTx(tx, verifyExpect);
+        let signed: Transaction;
+        if (passkey) {
+          tx.partialSign(passkey);
+          signed = tx;
+        } else {
+          setStatus("signing");
+          const { signTransactionWithInjected } = await import("@/lib/external-wallet");
+          signed = await signTransactionWithInjected(tx);
+        }
+
+        setStatus("sending");
+        signature =
+          !passkey && built.cosignToken
+            ? await cosignAndBroadcastTx(signed, built.cosignToken)
+            : await broadcastSignedTx(
+                signed.serialize({ requireAllSignatures: true, verifySignatures: false }),
+                { rpc, rotateMainnetRpc, skipPreflight: false },
+              );
+      }
 
       setStatus("confirming");
       const connection = new Connection(rpc, "confirmed");

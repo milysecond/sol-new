@@ -17,7 +17,7 @@
  *
  * Each signature signs the exact message bytes preceding Signatures (starting at 0x81).
  */
-import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
+import { PublicKey, TransactionInstruction } from "@solana/web3.js";
 import bs58 from "bs58";
 import nacl from "tweetnacl";
 
@@ -545,6 +545,76 @@ export function parseV1Transaction(raw: Uint8Array): ParsedV1Transaction {
  * Verify every Ed25519 signature in a serialized v1 transaction against its
  * corresponding required signer public key and the exact v1 message bytes.
  */
+/** Returns true if raw wire bytes begin with the SIMD-0385 v1 version byte (0x81). */
+export function isV1TransactionBytes(raw: Uint8Array): boolean {
+  return raw.length > 0 && raw[0] === SOLANA_V1_VERSION_BYTE;
+}
+
+/**
+ * Reconstruct TransactionInstruction objects from a parsed v1 transaction,
+ * preserving message-level signer and writable privileges for each account.
+ */
+export function v1ParsedToInstructions(parsed: ParsedV1Transaction): TransactionInstruction[] {
+  const {
+    accountKeys,
+    numRequiredSignatures,
+    numReadonlySignedAccounts,
+    numReadonlyUnsignedAccounts,
+    instructions,
+  } = parsed;
+  const numWritableSigned = numRequiredSignatures - numReadonlySignedAccounts;
+  const numWritableUnsignedEnd = accountKeys.length - numReadonlyUnsignedAccounts;
+  const pubkeys = accountKeys.map((k) => new PublicKey(k));
+
+  return instructions.map((ix) => {
+    const programId = pubkeys[ix.programIdIndex];
+    if (!programId) {
+      throw new Error(`v1 instruction programIdIndex out of range: ${ix.programIdIndex}`);
+    }
+    const keys = ix.accountKeyIndexes.map((idx) => {
+      const pubkey = pubkeys[idx];
+      if (!pubkey) {
+        throw new Error(`v1 instruction account index out of range: ${idx}`);
+      }
+      const isSigner = idx < numRequiredSignatures;
+      const isWritable = isSigner
+        ? idx < numWritableSigned
+        : idx < numWritableUnsignedEnd;
+      return { pubkey, isSigner, isWritable };
+    });
+    return new TransactionInstruction({
+      programId,
+      keys,
+      data: Buffer.from(ix.data),
+    });
+  });
+}
+
+/**
+ * Splice one or more Ed25519 signatures into their matching required-signer
+ * slots on a serialized Solana v1 transaction (SIMD-0385).
+ */
+export function partialSignV1Transaction(raw: Uint8Array, signers: V1Signer[]): Uint8Array {
+  const parsed = parseV1Transaction(raw);
+  const required = parsed.accountKeys.slice(0, parsed.numRequiredSignatures);
+  const out = new Uint8Array(raw);
+  for (const signer of signers) {
+    const pubkeyStr = toPubkeyString(signer.publicKey);
+    const idx = required.indexOf(pubkeyStr);
+    if (idx < 0) {
+      throw new Error(`Signer ${pubkeyStr} is not a required signer on this v1 transaction`);
+    }
+    const sig = nacl.sign.detached(parsed.messageBytes, signer.secretKey);
+    out.set(sig, parsed.messageBytes.length + idx * 64);
+  }
+  return out;
+}
+
+/** Sign a serialized Solana v1 transaction with a single signer. */
+export function signV1Transaction(raw: Uint8Array, signer: V1Signer): Uint8Array {
+  return partialSignV1Transaction(raw, [signer]);
+}
+
 export function verifyV1TransactionSignatures(raw: Uint8Array): boolean {
   const parsed = parseV1Transaction(raw);
   for (let i = 0; i < parsed.numRequiredSignatures; i++) {
