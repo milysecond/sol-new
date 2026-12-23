@@ -21,13 +21,21 @@ import { MINT_SIZE } from "@solana/spl-token";
 import bs58 from "bs58";
 import nacl from "tweetnacl";
 import { sealCosignToken } from "@/lib/cosign-token";
-import { mainnetFailoverConnection } from "@/lib/rpc-server";
+import { mainnetFailoverConnection, mainnetRpcCall } from "@/lib/rpc-server";
+import { COMPUTE_BUDGET_PROGRAM_ID, buildV1Transaction } from "@/lib/solana-v1-tx";
 import { clientIpFrom } from "@/lib/rate-limit";
 import { notifyEvent } from "@/lib/notify";
 import { DEV_ALERT_LAMPORTS, DEV_MIN_LAMPORTS, devWalletConfigured, loadDevWallet } from "@/lib/create-token/dev-wallet";
 import { IrysBalanceError, isIrysGatewayUrl, uploadToIrys } from "@/lib/create-token/irys";
 import { MintLimitError, attachMintTx, releaseMint, reserveMint } from "@/lib/create-token/limits";
-import { buildCreateTokenInstructions, buildMetadataJson, validateCreateInput } from "@/lib/create-token/token";
+import {
+  CREATE_CU_LIMIT,
+  CREATE_V1_LOADED_ACCOUNTS_DATA_SIZE_LIMIT,
+  CREATE_V1_PRIORITY_FEE_LAMPORTS,
+  buildCreateTokenInstructions,
+  buildMetadataJson,
+  validateCreateInput,
+} from "@/lib/create-token/token";
 import { alertOncePerHour } from "@/lib/create-token/alerts";
 import {
   FLAT_LAUNCH_FEE_RECIPIENT,
@@ -191,11 +199,7 @@ export async function POST(req: NextRequest) {
       conn.getMinimumBalanceForRentExemption(MINT_SIZE),
       conn.getLatestBlockhash("confirmed"),
     ]);
-    const tx = new Transaction({
-      feePayer: dev.publicKey,
-      blockhash: latest.blockhash,
-      lastValidBlockHeight: latest.lastValidBlockHeight,
-    }).add(
+    const allIxs = [
       ...buildCreateTokenInstructions({
         payer: dev.publicKey,
         owner,
@@ -205,35 +209,117 @@ export async function POST(req: NextRequest) {
         metadataUri,
         mintRentLamports: mintRent,
       }),
-    );
-    // $1 Flat launch fee, paid atomically by the creator in the same tx.
-    tx.add(buildFlatLaunchFeeInstruction(owner, feeLamports));
-
-    // Backstop: the tx must succeed and cost the dev wallet no more than expected.
-    const sim = await conn.simulateTransaction(
-      new VersionedTransaction(tx.compileMessage()),
-      {
-        sigVerify: false,
-        replaceRecentBlockhash: false,
-        commitment: "confirmed",
-        accounts: { encoding: "base64", addresses: [dev.publicKey.toBase58()] },
-      },
-    );
-    if (sim.value.err) {
-      const logs = (sim.value.logs ?? []).join("\n");
-      if (/insufficient (lamports|funds)/i.test(logs)) {
-        throw new UserFacing(flatLaunchFeeInsufficientMessage(feeLamports, ownerBalance));
-      }
-      throw new UserFacing("Could not prepare this token. Check the details and try again.");
-    }
-    const post = sim.value.accounts?.[0]?.lamports;
-    const spend = typeof post === "number" ? devBalance - post : Number.POSITIVE_INFINITY;
-    if (!(spend <= MAX_DEV_SPEND_LAMPORTS)) throw new UserFacing("Could not prepare this token. Try again.");
+      // $1 Flat launch fee, paid atomically by the creator in the same tx.
+      buildFlatLaunchFeeInstruction(owner, feeLamports),
+    ];
 
     const signFirst = Boolean(body.signFirst || body.walletKind === "external");
+    // Default to Solana v1 (SIMD-0385, 4,096-byte format). External browser wallets
+    // (Phantom/Solflare/Backpack) currently require legacy wire format unless the
+    // caller explicitly requests txVersion: "v1".
+    const useV1 = !signFirst || body.txVersion === "v1";
+
+    let txBase64: string;
+    let txVersion: "v1" | "legacy";
+    let spend: number;
     let signature: string;
     let cosignToken: string | undefined;
-    if (signFirst) {
+
+    if (useV1) {
+      txVersion = "v1";
+      const v1Ixs = allIxs.filter((ix) => ix.programId.toBase58() !== COMPUTE_BUDGET_PROGRAM_ID);
+      const v1Config = {
+        computeUnitLimit: CREATE_CU_LIMIT,
+        priorityFeeLamports: CREATE_V1_PRIORITY_FEE_LAMPORTS,
+        loadedAccountsDataSizeLimit: CREATE_V1_LOADED_ACCOUNTS_DATA_SIZE_LIMIT,
+      };
+      const v1Unsigned = buildV1Transaction({
+        feePayer: dev.publicKey,
+        recentBlockhash: latest.blockhash,
+        instructions: v1Ixs,
+        config: v1Config,
+        signers: [],
+        requireAllSignatures: false,
+      });
+
+      // Backstop: the v1 tx must succeed and cost the dev wallet no more than expected.
+      const sim = await mainnetRpcCall<{
+        value: {
+          err: unknown;
+          logs?: string[] | null;
+          accounts?: Array<{ lamports?: number } | null> | null;
+        };
+      }>("simulateTransaction", [
+        v1Unsigned.base64,
+        {
+          encoding: "base64",
+          sigVerify: false,
+          replaceRecentBlockhash: false,
+          commitment: "confirmed",
+          accounts: { encoding: "base64", addresses: [dev.publicKey.toBase58()] },
+        },
+      ]);
+      if (sim.value.err) {
+        const logs = (sim.value.logs ?? []).join("\n");
+        if (/insufficient (lamports|funds)/i.test(logs)) {
+          throw new UserFacing(flatLaunchFeeInsufficientMessage(feeLamports, ownerBalance));
+        }
+        throw new UserFacing("Could not prepare this token. Check the details and try again.");
+      }
+      const post = sim.value.accounts?.[0]?.lamports;
+      spend = typeof post === "number" ? devBalance - post : Number.POSITIVE_INFINITY;
+      if (!(spend <= MAX_DEV_SPEND_LAMPORTS)) throw new UserFacing("Could not prepare this token. Try again.");
+
+      if (signFirst) {
+        signature = bs58.encode(nacl.sign.detached(v1Unsigned.messageBytes, dev.secretKey));
+        cosignToken = await sealCosignToken({
+          v1Tx: v1Unsigned,
+          userPubkey: owner.toBase58(),
+          sponsorPubkey: dev.publicKey.toBase58(),
+          ephemeralKeypairs: [mint],
+        });
+        txBase64 = v1Unsigned.base64;
+      } else {
+        const v1Partial = buildV1Transaction({
+          feePayer: dev.publicKey,
+          recentBlockhash: latest.blockhash,
+          instructions: v1Ixs,
+          config: v1Config,
+          signers: [dev, mint],
+          requireAllSignatures: false,
+        });
+        signature = v1Partial.signature;
+        txBase64 = v1Partial.base64;
+      }
+    } else {
+      txVersion = "legacy";
+      const tx = new Transaction({
+        feePayer: dev.publicKey,
+        blockhash: latest.blockhash,
+        lastValidBlockHeight: latest.lastValidBlockHeight,
+      }).add(...allIxs);
+
+      // Backstop: the tx must succeed and cost the dev wallet no more than expected.
+      const sim = await conn.simulateTransaction(
+        new VersionedTransaction(tx.compileMessage()),
+        {
+          sigVerify: false,
+          replaceRecentBlockhash: false,
+          commitment: "confirmed",
+          accounts: { encoding: "base64", addresses: [dev.publicKey.toBase58()] },
+        },
+      );
+      if (sim.value.err) {
+        const logs = (sim.value.logs ?? []).join("\n");
+        if (/insufficient (lamports|funds)/i.test(logs)) {
+          throw new UserFacing(flatLaunchFeeInsufficientMessage(feeLamports, ownerBalance));
+        }
+        throw new UserFacing("Could not prepare this token. Check the details and try again.");
+      }
+      const post = sim.value.accounts?.[0]?.lamports;
+      spend = typeof post === "number" ? devBalance - post : Number.POSITIVE_INFINITY;
+      if (!(spend <= MAX_DEV_SPEND_LAMPORTS)) throw new UserFacing("Could not prepare this token. Try again.");
+
       signature = bs58.encode(nacl.sign.detached(tx.serializeMessage(), dev.secretKey));
       cosignToken = await sealCosignToken({
         tx,
@@ -241,9 +327,7 @@ export async function POST(req: NextRequest) {
         sponsorPubkey: dev.publicKey.toBase58(),
         ephemeralKeypairs: [mint],
       });
-    } else {
-      tx.partialSign(dev, mint);
-      signature = bs58.encode(tx.signatures[0]!.signature!);
+      txBase64 = tx.serialize({ requireAllSignatures: false, verifySignatures: false }).toString("base64");
     }
     await attachMintTx(reservation, mint.publicKey.toBase58(), signature);
 
@@ -266,7 +350,9 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       ok: true,
-      transaction: tx.serialize({ requireAllSignatures: false, verifySignatures: false }).toString("base64"),
+      transaction: txBase64,
+      txVersion,
+      ...(txVersion === "v1" ? { v1Transaction: txBase64 } : {}),
       ...(cosignToken ? { cosignToken } : {}),
       mint: mint.publicKey.toBase58(),
       signature,

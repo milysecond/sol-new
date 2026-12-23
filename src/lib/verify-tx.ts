@@ -16,6 +16,7 @@
 import { PublicKey, SystemInstruction, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
 import { FLAT_LAUNCH_FEE_MAX_LAMPORTS, FLAT_LAUNCH_FEE_MIN_LAMPORTS, FLAT_LAUNCH_FEE_RECIPIENT } from "@/lib/flat-launch-fee";
 import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { isV1TransactionBytes, parseV1Transaction, v1ParsedToInstructions } from "@/lib/solana-v1-tx";
 
 export const COMPUTE_BUDGET_PROGRAM_ID = new PublicKey("ComputeBudget111111111111111111111111111111");
 export const METADATA_PROGRAM_ID = new PublicKey("metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s");
@@ -236,17 +237,13 @@ export type CreateExpect = {
   quotedFeeLamports?: number | null;
 };
 
-export function verifyCreateTx(tx: Transaction, expect: CreateExpect): void {
+function verifyCreateInstructions(
+  sponsor: PublicKey,
+  rest: TransactionInstruction[],
+  expect: CreateExpect,
+): void {
   const user = pk(expect.user);
   const mint = pk(expect.mint);
-  const sponsor = requireSponsored(tx, user);
-  const { budget, rest } = splitAndCheckPrograms(
-    tx,
-    [COMPUTE_BUDGET_PROGRAM_ID, SystemProgram.programId, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID, METADATA_PROGRAM_ID],
-    "token creation",
-  );
-  checkComputeBudget(budget);
-
   const seen = { create: 0, init: 0, meta: 0, ata: 0, mintTo: 0, setAuth: 0, fee: 0 };
   const ata = ataFor(mint, user, TOKEN_PROGRAM_ID);
   let mutable: boolean | null = null;
@@ -328,6 +325,56 @@ export function verifyCreateTx(tx: Transaction, expect: CreateExpect): void {
   if (expect.revokeMint !== undefined && (seen.setAuth === 1) !== expect.revokeMint) bad("the mint-authority setting differs from what you chose.");
   if (expect.revokeFreeze !== undefined && freezeNull !== expect.revokeFreeze) bad("the freeze-authority setting differs from what you chose.");
   if (expect.lockMetadata !== undefined && mutable === expect.lockMetadata) bad("the metadata lock setting differs from what you chose.");
+}
+
+/** Verify a Solana v1 (SIMD-0385) Flat token creation transaction before signing. */
+export function verifyCreateV1Tx(rawOrBase64: Uint8Array | string, expect: CreateExpect): void {
+  const raw =
+    typeof rawOrBase64 === "string"
+      ? Uint8Array.from(Buffer.from(rawOrBase64, "base64"))
+      : rawOrBase64;
+  let parsed;
+  try {
+    parsed = parseV1Transaction(raw);
+  } catch {
+    bad("it is not a valid Solana v1 transaction.");
+  }
+  const user = pk(expect.user);
+  const feePayerStr = parsed.accountKeys[0];
+  if (!feePayerStr) bad("it has no fee payer.");
+  const sponsor = new PublicKey(feePayerStr);
+  if (sponsor.equals(user)) bad("it would charge the network fee to your wallet instead of the free sponsor.");
+  if (parsed.config.computeUnitLimit !== undefined && parsed.config.computeUnitLimit > MAX_CU_LIMIT) {
+    bad("it asks for too much compute.");
+  }
+  const ixs = v1ParsedToInstructions(parsed);
+  if (ixs.length === 0) bad("it has no instructions.");
+  const allowed = [SystemProgram.programId, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID, METADATA_PROGRAM_ID];
+  for (const ix of ixs) {
+    if (!allowed.some((a) => a.equals(ix.programId))) {
+      bad(`it calls a program that token creation never uses (${ix.programId.toBase58().slice(0, 4)}…${ix.programId.toBase58().slice(-4)}).`);
+    }
+  }
+  verifyCreateInstructions(sponsor, ixs, expect);
+}
+
+export function verifyCreateTx(tx: Transaction | Uint8Array | string, expect: CreateExpect): void {
+  if (typeof tx === "string" || tx instanceof Uint8Array) {
+    const raw = typeof tx === "string" ? Uint8Array.from(Buffer.from(tx, "base64")) : tx;
+    if (isV1TransactionBytes(raw)) {
+      return verifyCreateV1Tx(raw, expect);
+    }
+    tx = Transaction.from(raw);
+  }
+  const user = pk(expect.user);
+  const sponsor = requireSponsored(tx, user);
+  const { budget, rest } = splitAndCheckPrograms(
+    tx,
+    [COMPUTE_BUDGET_PROGRAM_ID, SystemProgram.programId, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID, METADATA_PROGRAM_ID],
+    "token creation",
+  );
+  checkComputeBudget(budget);
+  verifyCreateInstructions(sponsor, rest, expect);
 }
 
 /* ------------------------------------------------------------------ */

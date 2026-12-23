@@ -22,6 +22,15 @@
  * Only then does it add the sponsor / ephemeral signatures and broadcast.
  */
 import { Keypair, PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
+import {
+  type BuiltV1Transaction,
+  type ParsedV1Transaction,
+  isV1TransactionBytes,
+  parseV1Transaction,
+  partialSignV1Transaction,
+  v1ParsedToInstructions,
+  verifyV1TransactionSignatures,
+} from "@/lib/solana-v1-tx";
 import bs58 from "bs58";
 import nacl from "tweetnacl";
 import { loadDevWallet } from "@/lib/create-token/dev-wallet";
@@ -38,6 +47,7 @@ const MAX_COMPUTE_UNIT_LIMIT = 1_400_000;
 const MAX_COMPUTE_UNIT_PRICE_MICRO_LAMPORTS = BigInt(1_000_000);
 const MAX_HEAP_FRAME_BYTES = 256 * 1024;
 const MAX_WALLET_GUARD_INSTRUCTIONS = 8;
+export const MAX_V1_PRIORITY_FEE_LAMPORTS = BigInt(1_000_000);
 
 export class CosignError extends Error {
   status: number;
@@ -48,8 +58,11 @@ export class CosignError extends Error {
   }
 }
 
+export type CosignTxVersion = "legacy" | "v1";
+
 export type CosignPayload = {
   v: 1;
+  txVersion?: CosignTxVersion;
   msgHash: string;
   coreHash?: string;
   userPubkey: string;
@@ -204,28 +217,87 @@ export async function computeCoreTxHash(tx: Transaction): Promise<string> {
   return sha256Hex(new TextEncoder().encode(canonical));
 }
 
+/** Canonical SHA-256 of v1 feePayer + blockhash + non-guard instructions. */
+export async function computeCoreV1TxHash(parsed: ParsedV1Transaction): Promise<string> {
+  const coreIxs = v1ParsedToInstructions(parsed)
+    .filter((ix) => !isWalletGuardProgram(ix))
+    .map((ix) => ({
+      p: ix.programId.toBase58(),
+      k: ix.keys.map((k) => [k.pubkey.toBase58(), k.isSigner ? 1 : 0, k.isWritable ? 1 : 0]),
+      d: Buffer.from(ix.data).toString("base64"),
+    }));
+  const canonical = JSON.stringify({
+    txVersion: "v1",
+    feePayer: parsed.accountKeys[0] ?? "",
+    recentBlockhash: parsed.recentBlockhash,
+    ixs: coreIxs,
+  });
+  return sha256Hex(new TextEncoder().encode(canonical));
+}
+
+function isSafeV1Config(config: ParsedV1Transaction["config"]): boolean {
+  if (config.priorityFeeLamports !== undefined && BigInt(config.priorityFeeLamports) > MAX_V1_PRIORITY_FEE_LAMPORTS) {
+    return false;
+  }
+  if (
+    config.computeUnitLimit !== undefined &&
+    (config.computeUnitLimit <= 0 || config.computeUnitLimit > MAX_COMPUTE_UNIT_LIMIT)
+  ) {
+    return false;
+  }
+  if (
+    config.heapSize !== undefined &&
+    (config.heapSize <= 0 || config.heapSize > MAX_HEAP_FRAME_BYTES)
+  ) {
+    return false;
+  }
+  return true;
+}
+
 /**
- * Seal an unsigned server-built transaction into a short-lived AES-GCM token.
- * The returned token binds the exact message bytes (plus canonical core hash
- * for Phantom Lighthouse / ComputeBudget tolerance) to the user signer and any
- * server signers (sponsor and/or ephemeral keypairs).
+ * Seal an unsigned server-built transaction (legacy or Solana v1 SIMD-0385)
+ * into a short-lived AES-GCM token. The returned token binds the exact message
+ * bytes (plus canonical core hash for Phantom Lighthouse / ComputeBudget
+ * tolerance) to the user signer and any server signers (sponsor and/or
+ * ephemeral keypairs).
  */
-export async function sealCosignToken(opts: {
-  tx: Transaction;
-  userPubkey: string;
-  sponsorPubkey?: string;
-  ephemeralKeypairs?: Keypair[];
-  ttlMs?: number;
-  nowMs?: number;
-}): Promise<string> {
-  const msgBytes = opts.tx.serializeMessage();
-  const [msgHash, coreHash] = await Promise.all([
-    sha256Hex(msgBytes),
-    computeCoreTxHash(opts.tx),
-  ]);
+export async function sealCosignToken(
+  opts: (
+    | { tx: Transaction; v1Tx?: undefined }
+    | { v1Tx: BuiltV1Transaction | Uint8Array; tx?: undefined }
+  ) & {
+    userPubkey: string;
+    sponsorPubkey?: string;
+    ephemeralKeypairs?: Keypair[];
+    ttlMs?: number;
+    nowMs?: number;
+  },
+): Promise<string> {
+  let txVersion: CosignTxVersion;
+  let msgHash: string;
+  let coreHash: string;
+
+  if (opts.v1Tx !== undefined) {
+    txVersion = "v1";
+    const raw = opts.v1Tx instanceof Uint8Array ? opts.v1Tx : opts.v1Tx.raw;
+    const parsed = parseV1Transaction(raw);
+    [msgHash, coreHash] = await Promise.all([
+      sha256Hex(parsed.messageBytes),
+      computeCoreV1TxHash(parsed),
+    ]);
+  } else {
+    txVersion = "legacy";
+    const msgBytes = opts.tx.serializeMessage();
+    [msgHash, coreHash] = await Promise.all([
+      sha256Hex(msgBytes),
+      computeCoreTxHash(opts.tx),
+    ]);
+  }
+
   const now = opts.nowMs ?? Date.now();
   const payload: CosignPayload = {
     v: 1,
+    txVersion,
     msgHash,
     coreHash,
     userPubkey: opts.userPubkey,
@@ -287,6 +359,7 @@ export async function openCosignToken(token: string, nowMs?: number): Promise<Co
   const p = payload as Partial<CosignPayload>;
   if (
     p.v !== 1 ||
+    (p.txVersion !== undefined && p.txVersion !== "legacy" && p.txVersion !== "v1") ||
     typeof p.msgHash !== "string" ||
     !/^[0-9a-f]{64}$/.test(p.msgHash) ||
     (p.coreHash !== undefined && (typeof p.coreHash !== "string" || !/^[0-9a-f]{64}$/.test(p.coreHash))) ||
@@ -304,10 +377,128 @@ export async function openCosignToken(token: string, nowMs?: number): Promise<Co
   return p as CosignPayload;
 }
 
+async function cosignV1UserSignedTx(
+  raw: Uint8Array,
+  payload: CosignPayload,
+  loadSponsor?: () => Keypair,
+): Promise<{
+  signedTx?: undefined;
+  signedRaw: Uint8Array;
+  signedBase64: string;
+  signature: string;
+  txVersion: "v1";
+}> {
+  if (!isV1TransactionBytes(raw)) {
+    throw new CosignError("Invalid transaction encoding", 400);
+  }
+  let parsed: ParsedV1Transaction;
+  try {
+    parsed = parseV1Transaction(raw);
+  } catch {
+    throw new CosignError("Invalid transaction encoding", 400);
+  }
+
+  // 1. Verify message integrity: exact match, or safe wallet-injected guards
+  // (read-only Phantom Lighthouse assertions + capped v1 config) around
+  // identical feePayer, blockhash, and core instructions.
+  const actualHash = await sha256Hex(parsed.messageBytes);
+  if (!timingSafeEqualHex(actualHash, payload.msgHash)) {
+    if (!payload.coreHash || !isSafeV1Config(parsed.config)) {
+      throw new CosignError("Transaction was modified after build", 400);
+    }
+    const allIxs = v1ParsedToInstructions(parsed);
+    const coreIxs = allIxs.filter((ix) => !isWalletGuardProgram(ix));
+    const feePayer = parsed.accountKeys[0];
+    const coreSigners = new Set<string>(feePayer ? [feePayer] : []);
+    const coreWritables = new Set<string>(feePayer ? [feePayer] : []);
+    for (const ix of coreIxs) {
+      for (const k of ix.keys) {
+        if (k.isSigner) coreSigners.add(k.pubkey.toBase58());
+        if (k.isWritable) coreWritables.add(k.pubkey.toBase58());
+      }
+    }
+    const guardIxs = allIxs.filter(isWalletGuardProgram);
+    // SIMD-0385 v1 forbids ComputeBudget instructions; only safe Lighthouse guards are allowed.
+    if (
+      guardIxs.length > MAX_WALLET_GUARD_INSTRUCTIONS ||
+      guardIxs.some((ix) => ix.programId.toBase58() !== LIGHTHOUSE_PROGRAM_ID) ||
+      !guardIxs.every((ix) => isSafeWalletGuardInstruction(ix, coreSigners, coreWritables))
+    ) {
+      throw new CosignError("Transaction was modified after build", 400);
+    }
+    const actualCoreHash = await computeCoreV1TxHash(parsed);
+    if (!timingSafeEqualHex(actualCoreHash, payload.coreHash)) {
+      throw new CosignError("Transaction was modified after build", 400);
+    }
+  }
+
+  // 2. Verify the user's wallet signature is present and cryptographically valid.
+  let userPk: PublicKey;
+  try {
+    userPk = new PublicKey(payload.userPubkey);
+  } catch {
+    throw new CosignError("Invalid co-sign token", 400);
+  }
+  const requiredSigners = parsed.accountKeys.slice(0, parsed.numRequiredSignatures);
+  const userIdx = requiredSigners.indexOf(userPk.toBase58());
+  const userSig = userIdx >= 0 ? parsed.signatures[userIdx] : undefined;
+  if (
+    !userSig ||
+    userSig.length !== 64 ||
+    userSig.every((b) => b === 0) ||
+    !nacl.sign.detached.verify(parsed.messageBytes, userSig, userPk.toBytes())
+  ) {
+    throw new CosignError("Missing or invalid wallet signature", 400);
+  }
+
+  // 3. Add authorized server signatures.
+  const serverSigners: Keypair[] = [];
+  if (payload.sponsorPubkey) {
+    const sponsor = (loadSponsor ?? loadDevWallet)();
+    if (sponsor.publicKey.toBase58() !== payload.sponsorPubkey) {
+      throw new CosignError("Sponsor wallet mismatch", 503);
+    }
+    serverSigners.push(sponsor);
+  }
+  for (const secretB64 of payload.ephemeralSecrets ?? []) {
+    let kp: Keypair;
+    try {
+      kp = Keypair.fromSecretKey(Uint8Array.from(Buffer.from(secretB64, "base64")));
+    } catch {
+      throw new CosignError("Invalid co-sign token", 400);
+    }
+    serverSigners.push(kp);
+  }
+
+  let signedRaw: Uint8Array;
+  try {
+    signedRaw = partialSignV1Transaction(raw, serverSigners);
+  } catch {
+    throw new CosignError("Transaction is missing required signatures", 400);
+  }
+
+  // 4. Verify all required signatures are present and valid.
+  if (!verifyV1TransactionSignatures(signedRaw)) {
+    throw new CosignError("Transaction is missing required signatures", 400);
+  }
+
+  const firstSig = signedRaw.subarray(parsed.messageBytes.length, parsed.messageBytes.length + 64);
+  if (firstSig.length !== 64) {
+    throw new CosignError("Missing transaction signature", 500);
+  }
+
+  return {
+    signedRaw,
+    signedBase64: Buffer.from(signedRaw).toString("base64"),
+    signature: bs58.encode(firstSig),
+    txVersion: "v1",
+  };
+}
+
 /**
- * Verify a user-signed transaction against its sealed co-sign token, add the
- * authorized server signatures (sponsor + ephemeral keypairs), and return the
- * fully signed transaction ready for broadcast.
+ * Verify a user-signed transaction (legacy or Solana v1 SIMD-0385) against its
+ * sealed co-sign token, add the authorized server signatures (sponsor +
+ * ephemeral keypairs), and return the fully signed transaction ready for broadcast.
  */
 export async function cosignUserSignedTx(opts: {
   txBase64: string;
@@ -315,15 +506,27 @@ export async function cosignUserSignedTx(opts: {
   loadSponsor?: () => Keypair;
   nowMs?: number;
 }): Promise<{
-  signedTx: Transaction;
+  signedTx?: Transaction;
+  signedRaw: Uint8Array;
   signedBase64: string;
   signature: string;
+  txVersion: CosignTxVersion;
 }> {
   const payload = await openCosignToken(opts.cosignToken, opts.nowMs);
+  const expectedVersion: CosignTxVersion = payload.txVersion ?? "legacy";
+  const rawBytes = Uint8Array.from(Buffer.from(opts.txBase64, "base64"));
+
+  if (expectedVersion === "v1") {
+    return cosignV1UserSignedTx(rawBytes, payload, opts.loadSponsor);
+  }
+
+  if (isV1TransactionBytes(rawBytes)) {
+    throw new CosignError("Invalid transaction encoding", 400);
+  }
 
   let tx: Transaction;
   try {
-    tx = Transaction.from(Buffer.from(opts.txBase64, "base64"));
+    tx = Transaction.from(rawBytes);
   } catch {
     throw new CosignError("Invalid transaction encoding", 400);
   }
@@ -405,7 +608,9 @@ export async function cosignUserSignedTx(opts: {
 
   return {
     signedTx: tx,
+    signedRaw: Uint8Array.from(raw),
     signedBase64: Buffer.from(raw).toString("base64"),
     signature: bs58.encode(firstSig),
+    txVersion: "legacy",
   };
 }

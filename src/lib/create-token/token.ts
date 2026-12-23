@@ -222,6 +222,8 @@ export function metadataPda(mint: PublicKey): PublicKey {
 
 export const CREATE_CU_LIMIT = 200_000;
 export const CREATE_CU_PRICE_MICROLAMPORTS = 50_000; // 0.00001 SOL priority at the cap
+export const CREATE_V1_PRIORITY_FEE_LAMPORTS = 10_000; // 0.00001 SOL total priority fee (SIMD-0385)
+export const CREATE_V1_LOADED_ACCOUNTS_DATA_SIZE_LIMIT = 4 * 1024 * 1024; // 4 MiB (128 x 32 KiB pages)
 
 /**
  * Every instruction for one atomic create. The dev wallet pays all rent and
