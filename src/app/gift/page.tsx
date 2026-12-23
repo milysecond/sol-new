@@ -61,12 +61,14 @@ const CANCEL_WINDOW_SEC = 30;
 export default function GiftPage() {
   const [defaultToken] = useDefaultToken();
   const [giftMode, setGiftMode] = useState<"link" | "x">("link");
+  const [amount, setAmount] = useState("");
   useEffect(() => {
     if (typeof window === "undefined") return;
     const sp = new URLSearchParams(window.location.search);
     if (sp.get("mode") === "x") setGiftMode("x");
+    const amt = (sp.get("amount") || "").trim();
+    if (amt && /^\d*(?:\.\d+)?$/.test(amt)) setAmount((prev) => prev || amt);
   }, []);
-  const [amount, setAmount] = useState("");
   const [holdings, setHoldings] = useState<WalletToken[]>([]);
   const [selected, setSelected] = useState<WalletToken | null>(null);
   const [selectedNft, setSelectedNft] = useState<GiftNftItem | null>(null);
