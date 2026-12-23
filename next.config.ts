@@ -55,13 +55,8 @@ const nextConfig: NextConfig = {
         permanent: false,
       },
       {
-        source: "/memes",
-        destination: "https://memes.metasal.xyz",
-        permanent: false,
-      },
-      {
         source: "/meme",
-        destination: "https://memes.metasal.xyz",
+        destination: "/memes",
         permanent: false,
       },
       {

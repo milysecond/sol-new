@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useSyncExternalStore } from "react";
 import { ChevronDown, Scale, Sparkles, TrendingUp } from "lucide-react";
 import { CURVE_GRADUATION_SOL } from "@/lib/curve-launch";
 import { createLaunchHref, type CreateLaunchChoice } from "@/lib/create-launch-choice";
@@ -12,7 +13,18 @@ import { createLaunchHref, type CreateLaunchChoice } from "@/lib/create-launch-c
  * first-time creators land on Curve, while power users can switch in one tap.
  * The disclosure opens automatically when Flat or Fair is the active flow.
  */
+// ?from=meme never changes while this component stays mounted (switching launch type remounts it).
+const subscribeNoop = () => () => {};
+const readFromMeme = () => new URLSearchParams(window.location.search).get("from") === "meme";
+
 export function LaunchTypeChoice({ active }: { active: CreateLaunchChoice }) {
+  // Keep ?from=meme when switching Curve / Flat / Fair so the meme handoff survives.
+  const fromMeme = useSyncExternalStore(subscribeNoop, readFromMeme, () => false);
+  const hrefFor = (choice: CreateLaunchChoice) => {
+    const base = createLaunchHref(choice);
+    if (!fromMeme) return base;
+    return base + (base.includes("?") ? "&" : "?") + "from=meme";
+  };
   const secondaryActive = active !== "curve";
   const pill =
     "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition min-h-[32px]";
@@ -23,7 +35,7 @@ export function LaunchTypeChoice({ active }: { active: CreateLaunchChoice }) {
   return (
     <div className="space-y-2" data-testid="launch-type">
       <Link
-        href={createLaunchHref("curve")}
+        href={hrefFor("curve")}
         aria-current={active === "curve" ? "page" : undefined}
         data-testid="launch-type-curve"
         data-active={active === "curve" ? "true" : "false"}
@@ -61,7 +73,7 @@ export function LaunchTypeChoice({ active }: { active: CreateLaunchChoice }) {
         </summary>
         <div className="mt-1.5 flex flex-wrap gap-1.5" role="group" aria-label="Other launch types">
           <Link
-            href={createLaunchHref("flat")}
+            href={hrefFor("flat")}
             aria-current={active === "flat" ? "page" : undefined}
             data-testid="launch-type-flat"
             className={pill + " " + (active === "flat" ? pillOn : pillIdle)}
@@ -71,7 +83,7 @@ export function LaunchTypeChoice({ active }: { active: CreateLaunchChoice }) {
             <span className="font-normal text-gray-400 dark:text-white/40">· $1</span>
           </Link>
           <Link
-            href={createLaunchHref("fair")}
+            href={hrefFor("fair")}
             aria-current={active === "fair" ? "page" : undefined}
             data-testid="launch-type-fair"
             className={pill + " " + (active === "fair" ? pillOn : pillIdle)}

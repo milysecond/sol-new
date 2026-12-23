@@ -412,3 +412,22 @@ html:not(.dark) .trade-terminal .text-red-400 { color: #dc2626; }
 html:not(.dark) .trade-terminal .text-red-300 { color: #b91c1c; }
 html:not(.dark) .trade-terminal .text-red-200 { color: #b91c1c; }
 html:not(.dark) .trade-terminal .text-amber-300 { color: #b45309; }
+
+/* /memes template grid */
+.meme-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+@media (min-width: 640px) {
+  .meme-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; }
+}
+@media (min-width: 768px) {
+  .meme-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (min-width: 1024px) {
+  .meme-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1rem; }
+}
+@media (min-width: 1280px) {
+  .meme-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
