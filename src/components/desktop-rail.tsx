@@ -38,9 +38,28 @@ export function DesktopRail({ enabled }: { enabled: boolean }) {
   const [q, setQ] = useState("");
   const moreBtnRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
 
   const primary = useMemo(() => sidebarPrimaryItems(), []);
   const groups = useMemo(() => sidebarMoreGroups(), []);
+
+  // Focus the search input every time this opens (after mount/animation),
+  // without scrolling the page. Pending frames are cancelled on close/unmount.
+  useEffect(() => {
+    if (!moreOpen) return;
+    const focus = () => searchRef.current?.focus({ preventScroll: true });
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      focus();
+      raf2 = requestAnimationFrame(() => {
+        if (document.activeElement !== searchRef.current) focus();
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
+  }, [moreOpen]);
 
   useEffect(() => {
     if (!moreOpen) return;
@@ -237,6 +256,7 @@ export function DesktopRail({ enabled }: { enabled: boolean }) {
                 className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
               />
               <input
+                ref={searchRef}
                 type="search"
                 value={q}
                 onChange={(e) => setQ(e.target.value)}

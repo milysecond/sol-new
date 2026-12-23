@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import {
@@ -49,6 +49,25 @@ export function AppSideNav({
   const [q, setQ] = useState("");
   const [portalReady, setPortalReady] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  // Focus the search input every time this opens (after mount/animation),
+  // without scrolling the page. Pending frames are cancelled on close/unmount.
+  useEffect(() => {
+    if (!(open && portalReady)) return;
+    const focus = () => searchRef.current?.focus({ preventScroll: true });
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      focus();
+      raf2 = requestAnimationFrame(() => {
+        if (document.activeElement !== searchRef.current) focus();
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
+  }, [open, portalReady]);
 
   useEffect(() => setPortalReady(true), []);
 
@@ -316,6 +335,7 @@ export function AppSideNav({
               className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
             />
             <input
+              ref={searchRef}
               type="search"
               value={q}
               onChange={(e) => setQ(e.target.value)}
