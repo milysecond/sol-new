@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Reorder, useDragControls } from "motion/react";
 import {
   ArrowDownAZ,
@@ -120,6 +120,25 @@ export function AppNavMenu({
   const [mode, setMode] = useState<ViewMode>("categories");
   const [customOrder, setCustomOrder] = useState<string[]>([]);
   const [hydrated, setHydrated] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  // Focus the search input every time this opens (after mount/animation),
+  // without scrolling the page. Pending frames are cancelled on close/unmount.
+  useEffect(() => {
+    if (!open) return;
+    const focus = () => searchRef.current?.focus({ preventScroll: true });
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      focus();
+      raf2 = requestAnimationFrame(() => {
+        if (document.activeElement !== searchRef.current) focus();
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -287,6 +306,7 @@ export function AppNavMenu({
               className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
             />
             <input
+              ref={searchRef}
               type="search"
               value={q}
               onChange={(e) => setQ(e.target.value)}
