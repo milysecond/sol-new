@@ -15,11 +15,11 @@
  * a sponsor balance floor and a simulated max-spend guard.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { Connection, Keypair, PublicKey, VersionedTransaction } from "@solana/web3.js";
+import { Keypair, PublicKey, VersionedTransaction } from "@solana/web3.js";
 import bs58 from "bs58";
 import nacl from "tweetnacl";
 import { sealCosignToken } from "@/lib/cosign-token";
-import { mainnetRpcUrl } from "@/lib/rpc-server";
+import { mainnetFailoverConnection } from "@/lib/rpc-server";
 import { clientIpFrom, enforceRateLimits } from "@/lib/rate-limit";
 import { notifyEvent } from "@/lib/notify";
 import { DEV_ALERT_LAMPORTS, DEV_MIN_LAMPORTS, devWalletConfigured, loadDevWallet } from "@/lib/create-token/dev-wallet";
@@ -88,7 +88,7 @@ export async function POST(req: NextRequest) {
   const dev = loadDevWallet();
   if (!dev.publicKey.equals(CURVE_SPONSOR)) return fail("Launching is not configured yet", 503);
   if (dev.publicKey.equals(owner)) return fail("Connect a different wallet");
-  const conn = new Connection(mainnetRpcUrl(), "confirmed");
+  const conn = mainnetFailoverConnection();
 
   let devBalance: number;
   try {
