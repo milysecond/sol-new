@@ -316,3 +316,38 @@ export function isFaceMatch(
   if (f === "original" || f === "non-toly") return got === "original";
   return got === f;
 }
+
+/** Anything that names a face: FaceDef (`id`/`label`) or a face-picker variant (`face`/`label`). */
+export type SortableFace = {
+  id?: string;
+  face?: string;
+  label?: string;
+  name?: string;
+};
+
+function faceKey(f: SortableFace): string {
+  return (f.id ?? f.face ?? "").trim().toLowerCase();
+}
+
+function faceLabel(f: SortableFace): string {
+  return (f.label || f.name || f.id || f.face || "").trim();
+}
+
+/**
+ * Display order for faces: "all" first, "original" second (when present),
+ * then every other face A–Z by label (case-insensitive), falling back to id.
+ * Returns a new array; the input is not mutated.
+ */
+export function sortFaces<T extends SortableFace>(faces: readonly T[]): T[] {
+  const rank = (f: T) => {
+    const k = faceKey(f);
+    return k === "all" ? 0 : k === "original" ? 1 : 2;
+  };
+  return [...faces].sort((a, b) => {
+    const r = rank(a) - rank(b);
+    if (r !== 0) return r;
+    const byLabel = faceLabel(a).localeCompare(faceLabel(b), undefined, { sensitivity: "base" });
+    if (byLabel !== 0) return byLabel;
+    return faceKey(a).localeCompare(faceKey(b), undefined, { sensitivity: "base" });
+  });
+}
