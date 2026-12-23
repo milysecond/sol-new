@@ -20,6 +20,8 @@ import {
   sortNavAlpha,
   type SidebarEntry,
 } from "@/lib/nav-catalog";
+import { pinnedNavEntries, usePinnedNav } from "@/lib/nav-pins";
+import { NavPinButton } from "@/components/nav-pin-button";
 import { useWallet } from "@/lib/wallet-context";
 import { formatSol, useHideBalances } from "@/lib/privacy";
 import { SolBalance } from "@/components/sol-balance";
@@ -50,6 +52,8 @@ export function AppSideNav({
   const [portalReady, setPortalReady] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  const { pinnedHrefs } = usePinnedNav();
+  const pinned = useMemo(() => pinnedNavEntries(pinnedHrefs), [pinnedHrefs]);
 
   // Focus the search input every time this opens (after mount/animation),
   // without scrolling the page. Pending frames are cancelled on close/unmount.
@@ -131,6 +135,7 @@ export function AppSideNav({
               item={{ href: item.href, label: item.label, icon: item.icon }}
               active={isActive(item.href)}
               onNavigate={onClose}
+              pinnable
             />
           ))
         )}
@@ -139,6 +144,22 @@ export function AppSideNav({
   } else {
     body = (
       <div className="px-2 pb-4">
+        {pinned.length > 0 && (
+          <nav aria-label="Pinned" data-testid="drawer-pinned" className="flex flex-col gap-0.5 pt-1 pb-1 mb-1 border-b border-black/5 dark:border-white/10">
+            <p className="px-5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-purple-500 dark:text-purple-300/80">
+              Pinned
+            </p>
+            {pinned.map((item) => (
+              <SideRow
+                key={"pinned-" + item.href}
+                item={item}
+                active={isActive(item.href)}
+                onNavigate={onClose}
+                pinnable
+              />
+            ))}
+          </nav>
+        )}
         <nav aria-label="Primary" className="flex flex-col gap-0.5 pt-1">
           {primary.map((item) => (
             <SideRow
@@ -205,6 +226,7 @@ export function AppSideNav({
                     item={item}
                     active={isActive(item.href)}
                     onNavigate={onClose}
+                    pinnable
                   />
                 ))}
               </div>
@@ -375,21 +397,26 @@ function SideRow({
   active,
   onNavigate,
   big = false,
+  pinnable = false,
 }: {
   item: SidebarEntry;
   active: boolean;
   onNavigate: () => void;
   big?: boolean;
+  /** Show the pin / unpin toggle beside the link (primary items render none). */
+  pinnable?: boolean;
 }) {
   const Icon = item.icon;
-  return (
+  const link = (
     <Link
       href={item.href}
       onClick={onNavigate}
       aria-current={active ? "page" : undefined}
       className={
-        "flex items-center mx-1 rounded-full transition touch-manipulation active:scale-[0.99] " +
-        (big ? "gap-5 px-4 min-h-[50px] " : "gap-3 px-4 min-h-[44px] ") +
+        "flex items-center rounded-full transition touch-manipulation active:scale-[0.99] " +
+        (pinnable
+          ? "flex-1 min-w-0 ml-1 " + (big ? "gap-5 px-4 min-h-[50px] " : "gap-3 px-4 min-h-[44px] ")
+          : "mx-1 " + (big ? "gap-5 px-4 min-h-[50px] " : "gap-3 px-4 min-h-[44px] ")) +
         (active
           ? "text-gray-900 dark:text-white"
           : "text-gray-800 dark:text-white/90 hover:bg-black/5 dark:hover:bg-white/10")
@@ -410,5 +437,12 @@ function SideRow({
         {item.label}
       </span>
     </Link>
+  );
+  if (!pinnable) return link;
+  return (
+    <div className="flex items-center">
+      {link}
+      <NavPinButton href={item.href} label={item.label} className="h-10 w-10 mr-1" size={17} />
+    </div>
   );
 }
