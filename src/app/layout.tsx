@@ -140,6 +140,7 @@ export default function RootLayout({
         {gaScript() && <script dangerouslySetInnerHTML={{ __html: gaScript() }} />}
       </head>
       <body className={`${bricolage.variable} ${bricolage.className} antialiased`}>
+        <HolidaySnow />
         <ThemeProvider>
         <MotionProvider>
         <NetworkProvider>
@@ -167,7 +168,6 @@ export default function RootLayout({
         </ThemeProvider>
         <InstallPrompt />
         <PushPrompt />
-        <HolidaySnow />
         <DeepLinkGuard />
         <WalletPageGaGuard />
         <script
