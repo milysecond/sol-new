@@ -55,9 +55,11 @@ const readPillVisible = () => read(PILL_KEY) !== "1";
 
 /**
  * Seasonal "Happy Holidays" touch: gentle falling snow + a small pill to
- * pause/resume the snow or dismiss the pill. Only renders inside the holiday
+ * pause/resume the snow or dismiss the strip. Only renders inside the holiday
  * window (see src/lib/holiday-season.ts) and disappears automatically after
- * 3 Jan 2027 AEDT. Server snapshot is inactive, so there is no hydration mismatch.
+ * 3 Jan 2027 AEDT. The greeting is a slim in-flow strip at the very top of the
+ * page so it never covers the mobile bottom nav, prompts or CTA buttons.
+ * Server snapshot is inactive, so there is no hydration mismatch.
  */
 export function HolidaySnow() {
   const active = useSyncExternalStore(subscribeSeason, isHolidaySeason, () => false);
@@ -162,17 +164,18 @@ export function HolidaySnow() {
         <div
           role="status"
           aria-label="Happy Holidays from sol.new"
-          className="fixed left-3 z-[45] sm:left-auto sm:right-4 bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] sm:bottom-4 flex items-center gap-1 rounded-full border border-violet-500/25 bg-white/85 dark:bg-[#0f0d17]/85 backdrop-blur-md pl-2.5 pr-1 py-1 text-[12px] font-medium text-zinc-800 dark:text-white/85 shadow-[0_4px_18px_rgba(0,0,0,0.12)] dark:shadow-[0_4px_18px_rgba(0,0,0,0.5)]"
+          className="relative z-[46] flex items-center justify-center gap-1 border-b border-violet-500/20 bg-violet-500/[0.07] dark:bg-violet-500/[0.10] px-3 py-1 text-[12px] font-medium text-zinc-800 dark:text-white/85"
         >
           <span aria-hidden="true" className="text-violet-600 dark:text-violet-300">❄</span>
           <span className="whitespace-nowrap">Happy Holidays</span>
+          <span aria-hidden="true" className="text-violet-600 dark:text-violet-300">❄</span>
           <button
             type="button"
             onClick={() => write(SNOW_KEY, snowOn ? "off" : "on")}
             aria-pressed={snowOn}
             aria-label={snowOn ? "Pause snowfall" : "Resume snowfall"}
             title={snowOn ? "Pause snow" : "Turn on snow"}
-            className={`ml-1 inline-flex h-6 w-6 items-center justify-center rounded-full transition-colors hover:bg-violet-500/15 ${
+            className={`ml-1.5 inline-flex h-6 w-6 items-center justify-center rounded-full transition-colors hover:bg-violet-500/15 ${
               snowOn ? "text-violet-600 dark:text-violet-300" : "text-zinc-400 dark:text-white/40"
             }`}
           >
@@ -182,7 +185,7 @@ export function HolidaySnow() {
             type="button"
             onClick={() => write(PILL_KEY, "1")}
             aria-label="Dismiss holiday message"
-            className="inline-flex h-6 w-6 items-center justify-center rounded-full text-zinc-500 dark:text-white/50 transition-colors hover:bg-zinc-900/10 dark:hover:bg-white/10"
+            className="absolute right-2 inline-flex h-6 w-6 items-center justify-center rounded-full text-zinc-500 dark:text-white/50 transition-colors hover:bg-zinc-900/10 dark:hover:bg-white/10"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
