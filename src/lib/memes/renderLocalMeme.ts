@@ -1,4 +1,5 @@
 import type { TextBox } from "./types";
+import { blobToDataUrl, canvasToPngBlob, drawableSize, loadCanvasImage } from "./exportImage";
 
 /** Brand watermark on exports + share path */
 export const WATERMARK = "sol.new/memes";
@@ -172,35 +173,52 @@ function drawHiddenMetasal(
   ctx.restore();
 }
 
+export async function renderLocalMemeCanvas(
+  blankUrl: string,
+  boxes: TextBox[],
+  texts: string[],
+  opts?: { brand?: boolean; username?: string | null },
+): Promise<HTMLCanvasElement> {
+  const brand = opts?.brand !== false;
+  const { image, release } = await loadCanvasImage(blankUrl);
+  try {
+    const { w, h } = drawableSize(image);
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("canvas unsupported");
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    boxes.forEach((box, i) => {
+      drawBox(ctx, box, texts[i] || "", canvas.width, canvas.height);
+    });
+    if (brand) drawHiddenMetasal(ctx, canvas.width, canvas.height, opts?.username);
+    return canvas;
+  } finally {
+    release();
+  }
+}
+
+/** Render the finished meme as a PNG Blob (preferred for Download / Copy / share). */
+export async function renderLocalMemeBlob(
+  blankUrl: string,
+  boxes: TextBox[],
+  texts: string[],
+  opts?: { brand?: boolean; username?: string | null },
+): Promise<Blob> {
+  const canvas = await renderLocalMemeCanvas(blankUrl, boxes, texts, opts);
+  return canvasToPngBlob(canvas);
+}
+
+/** Render the finished meme as a PNG data URL (used for the on-screen preview). */
 export async function renderLocalMeme(
   blankUrl: string,
   boxes: TextBox[],
   texts: string[],
   opts?: { brand?: boolean; username?: string | null },
 ): Promise<string> {
-  const brand = opts?.brand !== false;
-  const img = await loadImage(blankUrl);
-  const canvas = document.createElement("canvas");
-  canvas.width = img.naturalWidth || img.width;
-  canvas.height = img.naturalHeight || img.height;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("canvas unsupported");
-  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  boxes.forEach((box, i) => {
-    drawBox(ctx, box, texts[i] || "", canvas.width, canvas.height);
-  });
-  if (brand) drawHiddenMetasal(ctx, canvas.width, canvas.height, opts?.username);
-  return canvas.toDataURL("image/png");
-}
-
-function loadImage(url: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error(`Failed to load ${url}`));
-    img.src = url;
-  });
+  const blob = await renderLocalMemeBlob(blankUrl, boxes, texts, opts);
+  return blobToDataUrl(blob);
 }
 
 export function defaultBoxes(n: number): TextBox[] {
