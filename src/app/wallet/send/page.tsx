@@ -92,9 +92,22 @@ export default function SendPage() {
           const again = list.find((t) => t.mint === prev.mint);
           if (again) return again;
         }
-        // /wallet/send?mint=<mint> (e.g. from /create and /manage) pre-selects that token.
-        const want = new URLSearchParams(window.location.search).get("mint");
-        return (want && list.find((t) => t.mint === want)) || list[0] || null;
+        // /wallet/send?mint=<mint> or ?token=<SOL|USDC|mint> pre-selects that token.
+        const sp = new URLSearchParams(window.location.search);
+        const wantMint = sp.get("mint");
+        const wantToken = sp.get("token")?.trim();
+        return (
+          (wantMint && list.find((t) => t.mint === wantMint)) ||
+          (wantToken &&
+            list.find(
+              (t) =>
+                t.mint === wantToken ||
+                t.symbol.toUpperCase() === wantToken.toUpperCase() ||
+                (wantToken.toUpperCase() === "SOL" && t.isNativeSol),
+            )) ||
+          list[0] ||
+          null
+        );
       });
     } catch {
       setTokens([]);
@@ -102,6 +115,15 @@ export default function SendPage() {
       setLoadingTokens(false);
     }
   }, [publicKey, rpc, balance]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const sp = new URLSearchParams(window.location.search);
+    const to = (sp.get("to") || sp.get("sendTo") || "").trim();
+    const amt = (sp.get("amount") || "").trim();
+    if (to) setRecipient((prev) => prev || to);
+    if (amt && /^\d*(?:\.\d+)?$/.test(amt)) setAmount((prev) => prev || amt);
+  }, []);
 
   useEffect(() => {
     void loadTokens();
