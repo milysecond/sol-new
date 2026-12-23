@@ -23,6 +23,10 @@ import {
   sortNavAlpha,
   type NavItem,
 } from "@/lib/nav-catalog";
+import { pinnedNavEntries, usePinnedNav } from "@/lib/nav-pins";
+import { NavPinButton } from "@/components/nav-pin-button";
+
+const NAV_BY_HREF_LOCAL = new Map(NAV_ITEMS.map((i) => [i.href, i]));
 
 type ViewMode = "categories" | "az" | "custom";
 
@@ -30,13 +34,16 @@ function MenuTile({
   item,
   active,
   onNavigate,
+  pinnable = true,
 }: {
   item: NavItem;
   active: boolean;
   onNavigate: () => void;
+  pinnable?: boolean;
 }) {
   const Icon = item.icon;
   return (
+    <div className="relative">
     <Link
       href={item.href}
       onClick={onNavigate}
@@ -49,6 +56,15 @@ function MenuTile({
       <Icon size={22} className={active ? "" : item.color} />
       <span className="text-[11px] font-medium text-center leading-tight">{item.label}</span>
     </Link>
+    {pinnable && (
+      <NavPinButton
+        href={item.href}
+        label={item.label}
+        size={13}
+        className="absolute top-0.5 right-0.5 h-7 w-7"
+      />
+    )}
+    </div>
   );
 }
 
@@ -103,6 +119,7 @@ function DragRow({
           Open
         </span>
       </Link>
+      <NavPinButton href={item.href} label={item.label} className="h-9 w-9" />
     </Reorder.Item>
   );
 }
@@ -121,6 +138,15 @@ export function AppNavMenu({
   const [customOrder, setCustomOrder] = useState<string[]>([]);
   const [hydrated, setHydrated] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  const { pinnedHrefs } = usePinnedNav();
+  const pinnedItems = useMemo(
+    () =>
+      pinnedNavEntries(pinnedHrefs).flatMap((e) => {
+        const it = NAV_BY_HREF_LOCAL.get(e.href);
+        return it ? [it] : [];
+      }),
+    [pinnedHrefs],
+  );
 
   // Focus the search input every time this opens (after mount/animation),
   // without scrolling the page. Pending frames are cancelled on close/unmount.
@@ -341,7 +367,26 @@ export function AppNavMenu({
           )}
         </div>
 
-        <div className="px-3 pb-10 pt-3">{body}</div>
+        <div className="px-3 pb-10 pt-3">
+          {!searching && pinnedItems.length > 0 && (
+            <div className="mb-4" data-testid="menu-pinned">
+              <p className="text-[10px] uppercase tracking-wider text-purple-500 dark:text-purple-300/80 px-2 mb-1.5">
+                Pinned
+              </p>
+              <div className="grid grid-cols-3 sm:grid-cols-4 gap-1">
+                {pinnedItems.map((item) => (
+                  <MenuTile
+                    key={"pinned-" + item.href}
+                    item={item}
+                    active={isActive(item.href)}
+                    onNavigate={onClose}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+          {body}
+        </div>
       </div>
     </>
   );

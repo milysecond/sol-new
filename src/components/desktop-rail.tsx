@@ -14,6 +14,8 @@ import {
   type SidebarEntry,
 } from "@/lib/nav-catalog";
 import { isNavActive } from "@/lib/nav-active";
+import { pinnedNavEntries, usePinnedNav } from "@/lib/nav-pins";
+import { NavPinButton } from "@/components/nav-pin-button";
 import { useWallet } from "@/lib/wallet-context";
 import { formatSol, useHideBalances } from "@/lib/privacy";
 import { SolBalance } from "@/components/sol-balance";
@@ -42,6 +44,8 @@ export function DesktopRail({ enabled }: { enabled: boolean }) {
 
   const primary = useMemo(() => sidebarPrimaryItems(), []);
   const groups = useMemo(() => sidebarMoreGroups(), []);
+  const { pinnedHrefs } = usePinnedNav();
+  const pinned = useMemo(() => pinnedNavEntries(pinnedHrefs), [pinnedHrefs]);
 
   // Focus the search input every time this opens (after mount/animation),
   // without scrolling the page. Pending frames are cancelled on close/unmount.
@@ -135,6 +139,20 @@ export function DesktopRail({ enabled }: { enabled: boolean }) {
             {primary.map((item) => (
               <li key={item.href} className="flex xl:justify-start justify-center">
                 <RailItem item={item} active={active(item.href)} />
+              </li>
+            ))}
+            {pinned.length > 0 && (
+              <li aria-hidden="true" className="flex xl:justify-start justify-center py-1">
+                <span className="block h-px w-8 xl:w-auto xl:mx-3 xl:flex-1 bg-black/10 dark:bg-white/10" />
+              </li>
+            )}
+            {pinned.map((item) => (
+              <li
+                key={"pinned-" + item.href}
+                data-testid="rail-pinned-item"
+                className="flex xl:justify-start justify-center"
+              >
+                <RailItem item={item} active={active(item.href)} pinned />
               </li>
             ))}
             <li className="flex xl:justify-start justify-center relative">
@@ -279,12 +297,31 @@ export function DesktopRail({ enabled }: { enabled: boolean }) {
                       item={item}
                       active={active(item.href)}
                       onNavigate={() => setMoreOpen(false)}
+                      pinnable
                     />
                   ))}
                 </div>
               )
             ) : (
               <>
+                {pinned.length > 0 && (
+                  <div className="pb-2" data-testid="rail-more-pinned">
+                    <p className="px-3 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-purple-500 dark:text-purple-300/80">
+                      Pinned
+                    </p>
+                    <div className="grid grid-cols-2 gap-0.5">
+                      {pinned.map((item) => (
+                        <MoreRow
+                          key={"pinned-" + item.href}
+                          item={item}
+                          active={active(item.href)}
+                          onNavigate={() => setMoreOpen(false)}
+                          pinnable
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
                 {groups.map((g) => (
                   <div key={g.title} className="pb-2">
                     <p className="px-3 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-gray-400 dark:text-white/35">
@@ -297,6 +334,7 @@ export function DesktopRail({ enabled }: { enabled: boolean }) {
                           item={item}
                           active={active(item.href)}
                           onNavigate={() => setMoreOpen(false)}
+                          pinnable
                         />
                       ))}
                     </div>
@@ -328,12 +366,20 @@ function pillCls(active: boolean) {
   );
 }
 
-function RailItem({ item, active }: { item: SidebarEntry; active: boolean }) {
+function RailItem({
+  item,
+  active,
+  pinned = false,
+}: {
+  item: SidebarEntry;
+  active: boolean;
+  pinned?: boolean;
+}) {
   const Icon = item.icon;
   return (
     <Link
       href={item.href}
-      title={item.label}
+      title={pinned ? item.label + " (pinned)" : item.label}
       aria-current={active ? "page" : undefined}
       className={pillCls(active)}
     >
@@ -354,26 +400,41 @@ function MoreRow({
   item,
   active,
   onNavigate,
+  pinnable = false,
 }: {
   item: SidebarEntry;
   active: boolean;
   onNavigate: () => void;
+  /** Show the pin / unpin toggle beside the link. */
+  pinnable?: boolean;
 }) {
   const Icon = item.icon;
   return (
-    <Link
-      href={item.href}
-      role="menuitem"
-      onClick={onNavigate}
+    <div
       className={
-        "flex items-center gap-3 px-3 min-h-[44px] rounded-full transition " +
+        "flex items-center rounded-full transition " +
         (active
           ? "bg-black/5 dark:bg-white/10 text-gray-900 dark:text-white font-bold"
           : "text-gray-800 dark:text-white/85 hover:bg-black/5 dark:hover:bg-white/10")
       }
     >
-      <Icon size={20} strokeWidth={active ? 2.5 : 2} className="shrink-0" />
-      <span className="text-[15px] truncate">{item.label}</span>
-    </Link>
+      <Link
+        href={item.href}
+        role="menuitem"
+        onClick={onNavigate}
+        className="flex flex-1 min-w-0 items-center gap-3 pl-3 pr-1 min-h-[44px] rounded-full"
+      >
+        <Icon size={20} strokeWidth={active ? 2.5 : 2} className="shrink-0" />
+        <span className="text-[15px] truncate">{item.label}</span>
+      </Link>
+      {pinnable && (
+        <NavPinButton
+          href={item.href}
+          label={item.label}
+          className="h-9 w-9 mr-0.5"
+          size={16}
+        />
+      )}
+    </div>
   );
 }
