@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import type { Template, TextBox } from "@/lib/memes/types";
 import { CUSTOM_TEMPLATES } from "@/lib/memes/customTemplates";
-import { DEFAULT_FACES, detectFaceId, type FaceDef } from "@/lib/memes/faces";
+import { DEFAULT_FACES, detectFaceId, sortFaces, type FaceDef } from "@/lib/memes/faces";
 import { CORE_TITLES, prettyMemeName, splitMemeId } from "@/lib/memes/memeLabels";
 import { rankMemeSearch } from "@/lib/memes/memeSearch";
 import { defaultBoxes, getLoggedInUsername, renderLocalMeme, WATERMARK } from "@/lib/memes/renderLocalMeme";
@@ -576,13 +576,13 @@ export default function Home() {
       seen.add(face);
     };
     pushFace("original", "Original", "sky");
-    for (const f of [...faceDefs]
-      .filter((f) => f.enabled && f.id !== "all" && f.id !== "original")
-      .sort((a, b) => a.order - b.order)) {
+    for (const f of sortFaces(faceDefs.filter((f) => f.enabled && f.id !== "all" && f.id !== "original"))) {
       pushFace(f.id);
     }
     for (const face of byFace.keys()) pushFace(face);
-    return out.length > 1 ? out : [];
+    // Original first, then A–Z by label.
+    const sorted = sortFaces(out);
+    return sorted.length > 1 ? sorted : [];
   }, [selected, allTemplates, faceDefs]);
 
   const currentFace = selected ? splitMemeId(selected.id).face || "original" : "original";
@@ -1246,9 +1246,7 @@ export default function Home() {
         <span className="mr-1 shrink-0 text-[11px] font-semibold uppercase tracking-[0.18em] text-gray-500 dark:text-white/45">
           Face
         </span>
-        {faceDefs
-          .filter((f) => f.enabled)
-          .sort((a, b) => a.order - b.order)
+        {sortFaces(faceDefs.filter((f) => f.enabled))
           .map((f) => {
             const on = faceFilter === f.id;
             const activeCls =
@@ -1301,9 +1299,7 @@ export default function Home() {
           )}
 
           {!q.trim() &&
-            faceDefs
-              .filter((f) => f.enabled && f.id !== "all")
-              .sort((a, b) => a.order - b.order)
+            sortFaces(faceDefs.filter((f) => f.enabled && f.id !== "all"))
               .map((f) => {
                 if (faceFilter !== "all" && faceFilter !== f.id) return null;
                 const list = applyFaceFilter(featuredByFace.get(f.id) || []);
