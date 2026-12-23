@@ -3,7 +3,8 @@
  * passkey wallet signs (audit H-3). Each flow is checked against a strict
  * instruction whitelist built from what the server actually emits:
  *
- *   /create  dev-sponsored: create mint, metadata, user ATA, mint supply
+ *   /create  dev-sponsored: create mint, metadata, user ATA, mint supply, plus exactly
+ *           one $1 Flat launch fee transfer (creator -> sol.new launch-fee treasury)
  *   /manage  dev-sponsored: update / lock / mint / revoke / burn
  *   /pool    user-paid:     Meteora DAMM v2 customizable pool
  *
@@ -13,6 +14,7 @@
  * sign or send after that.
  */
 import { PublicKey, SystemInstruction, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
+import { FLAT_LAUNCH_FEE_MAX_LAMPORTS, FLAT_LAUNCH_FEE_MIN_LAMPORTS, FLAT_LAUNCH_FEE_RECIPIENT } from "@/lib/flat-launch-fee";
 import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
 
 export const COMPUTE_BUDGET_PROGRAM_ID = new PublicKey("ComputeBudget111111111111111111111111111111");
@@ -225,6 +227,13 @@ export type CreateExpect = {
   revokeMint?: boolean;
   revokeFreeze?: boolean;
   lockMetadata?: boolean;
+  /**
+   * Exact $1 Flat launch fee (lamports) the server says it put in the tx.
+   * When given, the fee transfer must match it exactly.
+   */
+  feeLamports?: number;
+  /** Live fee quote (lamports) shown to the user; the fee may be at most 2x this (price drift). */
+  quotedFeeLamports?: number | null;
 };
 
 export function verifyCreateTx(tx: Transaction, expect: CreateExpect): void {
@@ -238,7 +247,7 @@ export function verifyCreateTx(tx: Transaction, expect: CreateExpect): void {
   );
   checkComputeBudget(budget);
 
-  const seen = { create: 0, init: 0, meta: 0, ata: 0, mintTo: 0, setAuth: 0 };
+  const seen = { create: 0, init: 0, meta: 0, ata: 0, mintTo: 0, setAuth: 0, fee: 0 };
   const ata = ataFor(mint, user, TOKEN_PROGRAM_ID);
   let mutable: boolean | null = null;
   let freezeNull: boolean | null = null;
@@ -252,6 +261,21 @@ export function verifyCreateTx(tx: Transaction, expect: CreateExpect): void {
         t = SystemInstruction.decodeInstructionType(ix);
       } catch {
         bad("it has an unrecognised system instruction.");
+      }
+      if (t === "Transfer") {
+        // $1 Flat launch fee: the ONLY SOL the creator pays, and only to the sol.new treasury.
+        const tr = SystemInstruction.decodeTransfer(ix);
+        if (!tr.fromPubkey.equals(user)) bad("it moves SOL out of an account other than your wallet.");
+        if (!tr.toPubkey.equals(new PublicKey(FLAT_LAUNCH_FEE_RECIPIENT))) bad("the $1 Flat launch fee would go to an unexpected address.");
+        const lamports = Number(tr.lamports);
+        if (!Number.isSafeInteger(lamports) || lamports < FLAT_LAUNCH_FEE_MIN_LAMPORTS) bad("the $1 Flat launch fee amount is invalid.");
+        if (lamports > FLAT_LAUNCH_FEE_MAX_LAMPORTS) bad("the Flat launch fee is far higher than $1.");
+        if (expect.feeLamports !== undefined && lamports !== expect.feeLamports) bad("the Flat launch fee differs from the amount the server quoted.");
+        if (typeof expect.quotedFeeLamports === "number" && expect.quotedFeeLamports > 0 && lamports > expect.quotedFeeLamports * 2) {
+          bad("the Flat launch fee is more than double the $1 quote shown to you.");
+        }
+        seen.fee++;
+        continue;
       }
       if (t !== "Create") bad(`it has a system "${t}" instruction that token creation never uses.`);
       const c = SystemInstruction.decodeCreateAccount(ix);
@@ -297,6 +321,7 @@ export function verifyCreateTx(tx: Transaction, expect: CreateExpect): void {
     }
   }
 
+  if (seen.fee !== 1) bad(seen.fee === 0 ? "it is missing the $1 Flat launch fee." : "it charges the Flat launch fee more than once.");
   if (seen.create !== 1 || seen.init !== 1 || seen.meta !== 1 || seen.ata !== 1 || seen.mintTo !== 1 || seen.setAuth > 1) {
     bad("it does not have the exact steps of a token creation.");
   }

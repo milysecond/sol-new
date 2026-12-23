@@ -19,7 +19,7 @@ export const PAGE_OG_CARDS: Record<string, PageOgCard> = {
   "/fair": { eyebrow: "Fair", title: "69-minute fair launch. Same price for everyone.", subtitle: "Zero snipers. 50% pro-rata to buyers, 47.5% Meteora LP, 2.5% to creator. $1 to launch.", cta: "Launch Fair", accent: "green" },
 
   // Discover / info
-  "/fees": { eyebrow: "Fees", title: "Launch for free. sol.new pays the costs.", subtitle: "Flat, Curve and Fair launch costs in SOL and live USD. Ongoing fees explained.", cta: "See fees", accent: "green" },
+  "/fees": { eyebrow: "Fees", title: "Curve launches free. Flat & Fair $1.", subtitle: "Flat, Curve and Fair launch costs in SOL and live USD. Ongoing fees explained.", cta: "See fees", accent: "green" },
   "/trade": { eyebrow: "Trade", title: "Trade Solana tokens with USDC", subtitle: "Trending, new and tokenized stocks. Live charts, trades and holders. Your wallet signs every trade.", cta: "Open the terminal", accent: "purple" },
   "/card": { eyebrow: "Virtual card", title: "A card for Apple Pay & Google Pay", subtitle: "Get a virtual card with your sol.new wallet. Top it up and tap to pay anywhere.", cta: "Get your card", accent: "pink" },
   "/quantum": { eyebrow: "Quantum", title: "Are passkeys quantum-safe?", subtitle: "Not yet. But you're safe today. A simple guide to passkeys, quantum computers and ML-DSA.", cta: "Read the guide", accent: "cyan" },

@@ -31,6 +31,14 @@ import { btnPrimary, btnSecondary, btnUtility } from "@/lib/ui-buttons";
 import { IMAGE_TYPES, uploadTokenImage } from "@/lib/create-token/image";
 import { LaunchTypeChoice } from "@/components/launch-type-choice";
 import { AddressSkeleton } from "@/components/address-skeleton";
+import {
+  FLAT_LAUNCH_FEE_USD,
+  flatLaunchFeeInsufficientMessage,
+  flatLaunchFeeLamports,
+  flatLaunchFeeRequiredBalance,
+  formatFeeSol,
+} from "@/lib/flat-launch-fee";
+import { FAIR_LAUNCH_FEE_FALLBACK_SOL_USD } from "@/lib/fair-launch-fee";
 
 /** "1,000,000,000" → "1B", "2,500,000" → "2.5M" (display only). */
 function shortSupply(s: string): string {
@@ -158,6 +166,27 @@ export function FlatCreatePage() {
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<Done | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const [feeQuote, setFeeQuote] = useState<{ lamports: number } | null>(null);
+  const [walletLamports, setWalletLamports] = useState<number | null>(null);
+
+  // $1 Flat launch fee quote (live SOL/USD) + creator balance.
+  useEffect(() => {
+    let alive = true;
+    const q = publicKey ? "?owner=" + encodeURIComponent(publicKey) : "";
+    fetch("/api/create/build" + q, { cache: "no-store" })
+      .then((r) => r.json() as Promise<{ ok?: boolean; lamports?: number; balanceLamports?: number }>)
+      .then((d) => {
+        if (!alive || !d.ok) return;
+        if (typeof d.lamports === "number") setFeeQuote({ lamports: d.lamports });
+        setWalletLamports(typeof d.balanceLamports === "number" ? d.balanceLamports : null);
+      })
+      .catch(() => {
+        /* fall back to the conservative quote below */
+      });
+    return () => {
+      alive = false;
+    };
+  }, [publicKey, done]);
 
   useEffect(() => () => {
     if (imagePreview) URL.revokeObjectURL(imagePreview);
@@ -274,6 +303,7 @@ export function FlatCreatePage() {
         mint?: string;
         signature?: string;
         metadataUri?: string;
+        feeLamports?: number;
         blockhash?: string;
         lastValidBlockHeight?: number;
       };
@@ -289,6 +319,8 @@ export function FlatCreatePage() {
         revokeMint,
         revokeFreeze,
         lockMetadata,
+        feeLamports: typeof built.feeLamports === "number" ? built.feeLamports : undefined,
+        quotedFeeLamports: feeQuote?.lamports ?? null,
       });
       let signed: Transaction;
       if (passkey) {
@@ -458,7 +490,18 @@ export function FlatCreatePage() {
     .filter(Boolean)
     .join(" · ");
 
-  const primaryLabel = !publicKey ? (walletLoading ? "Connecting…" : "Connect wallet to create") : STATUS_LABEL[status];
+  const feeLamports = feeQuote?.lamports ?? flatLaunchFeeLamports(FAIR_LAUNCH_FEE_FALLBACK_SOL_USD);
+  const feeSolLabel = "~" + formatFeeSol(feeLamports) + " SOL";
+  const insufficientFee =
+    Boolean(publicKey) && walletLamports !== null && walletLamports < flatLaunchFeeRequiredBalance(feeLamports);
+  const idleLabel = "Create token — $" + FLAT_LAUNCH_FEE_USD;
+  const primaryLabel = !publicKey
+    ? walletLoading
+      ? "Connecting…"
+      : "Connect wallet to create"
+    : status === "idle" || status === "error"
+      ? idleLabel
+      : STATUS_LABEL[status];
   const onPrimary = () => {
     if (!publicKey) void connect();
     else void handleCreate();
@@ -475,7 +518,7 @@ export function FlatCreatePage() {
               <AnimatedIcon icon={Sparkles} size={26} className="text-orange-500" />
               <h1 className="text-2xl font-bold tracking-tight">Create a token</h1>
               <p className="text-xs sm:text-sm text-gray-500 dark:text-white/50">
-                No bonding curve, no LP. Free: sol.new pays.{" "}
+                No bonding curve, no LP. ${FLAT_LAUNCH_FEE_USD} launch fee ({feeSolLabel}); sol.new pays the network costs.{" "}
                 <Link href="/manage" className={`${btnUtility} !min-h-[36px] ml-1 align-middle`} data-testid="create-manage-header">
                   Manage a token
                 </Link>
@@ -664,8 +707,13 @@ export function FlatCreatePage() {
 
             </div>
             <p className="text-center text-[11px] text-gray-500 dark:text-white/45">
-              Free: sol.new pays the network fees
+              ${FLAT_LAUNCH_FEE_USD} Flat launch fee ({feeSolLabel}), paid in the same transaction. sol.new pays the network costs.
             </p>
+            {insufficientFee && (
+              <p className="text-center text-xs text-amber-600 dark:text-amber-400" data-testid="flat-fee-insufficient">
+                {flatLaunchFeeInsufficientMessage(feeLamports, walletLamports ?? 0)}
+              </p>
+            )}
 
             {network !== "mainnet" && (
               <p className="text-xs text-amber-600 dark:text-amber-400">Token creation runs on Live (mainnet). Use the Test | Live switch in the header.</p>

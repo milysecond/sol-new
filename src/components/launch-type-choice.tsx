@@ -65,10 +65,10 @@ export function LaunchTypeChoice({ active }: { active: CreateLaunchChoice }) {
             aria-current={active === "flat" ? "page" : undefined}
             data-testid="launch-type-flat"
             className={pill + " " + (active === "flat" ? pillOn : pillIdle)}
-            title="Just the token · add liquidity later · free, sol.new pays"
+            title="Just the token · add liquidity later · $1 launch fee"
           >
             <Sparkles size={12} className="text-orange-500" aria-hidden /> Flat
-            <span className="font-normal text-gray-400 dark:text-white/40">· just the token</span>
+            <span className="font-normal text-gray-400 dark:text-white/40">· $1</span>
           </Link>
           <Link
             href={createLaunchHref("fair")}
