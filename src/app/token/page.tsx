@@ -12,7 +12,7 @@ import {
 import type { Signer as UmiSigner } from "@metaplex-foundation/umi";
 import { AddressInput } from "@/components/address-input";
 import { cleanSolanaAddress } from "@/lib/solana-address";
-import { Coins, Rocket, Info, X, ArrowLeft, Users, Vote, Dog, Sparkles, TrendingUp, ShieldCheck } from "lucide-react";
+import { Coins, Rocket, Info, X, ArrowLeft, Users, Vote, Dog, Sparkles, TrendingUp, ShieldCheck, ArrowRight } from "lucide-react";
 import { AnimatedIcon } from "@/components/animated-icon";
 import { PageTransition } from "@/components/page-transition";
 
@@ -31,7 +31,7 @@ import { DynamicBondingCurveClient } from "@meteora-ag/dynamic-bonding-curve-sdk
 import { analytics } from "@/lib/analytics";
 import { friendlyError } from "@/lib/friendly-errors";
 
-import { dbcPartnerConfig } from "@/lib/curve-launch";
+import { dbcPartnerConfig, CURVE_GRADUATION_SOL } from "@/lib/curve-launch";
 
 type Style = "pick" | "meteora" | "genesis" | "pump" | "bags" | "metadao" | "bonkfun";
 
@@ -474,9 +474,49 @@ function StylePicker({ onSelect }: { onSelect: (s: Exclude<Style, "pick">) => vo
           <p className="text-gray-500 dark:text-white/50 text-sm">Choose your launch style.</p>
         </div>
 
+        {/* Curve is the primary, recommended launch on /token. */}
+        <Link
+          href="/curve"
+          data-testid="token-curve-primary"
+          className="group relative block overflow-hidden rounded-3xl border border-violet-400/60 bg-gradient-to-br from-violet-600 via-violet-600 to-fuchsia-600 p-5 text-white shadow-[0_12px_36px_-10px_rgba(124,58,237,0.6)] ring-1 ring-violet-400/40 transition hover:shadow-[0_16px_44px_-8px_rgba(124,58,237,0.75)] active:scale-[0.995] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-violet-400/60 dark:border-violet-300/50 dark:from-violet-600 dark:via-purple-600 dark:to-fuchsia-600"
+        >
+          <span aria-hidden className="pointer-events-none absolute -right-10 -top-12 h-40 w-40 rounded-full bg-white/15 blur-2xl" />
+          <span aria-hidden className="pointer-events-none absolute -bottom-14 -left-8 h-36 w-36 rounded-full bg-fuchsia-300/20 blur-2xl" />
+          <span className="relative flex items-start gap-3.5">
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white/20 ring-1 ring-white/30 backdrop-blur-sm">
+              <TrendingUp size={26} aria-hidden />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="flex flex-wrap items-center gap-2">
+                <span className="text-xl font-extrabold tracking-tight">Curve</span>
+                <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-violet-700">
+                  Recommended
+                </span>
+                <span className="rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white ring-1 ring-white/30">
+                  Free
+                </span>
+              </span>
+              <span className="mt-1 block text-sm font-semibold text-white/95">Launch on a bonding curve</span>
+              <span className="mt-0.5 block text-xs leading-snug text-white/80">
+                Free launch · tradable instantly on Jupiter, Photon, Axiom &amp; GMGN · graduates at {CURVE_GRADUATION_SOL} SOL to Meteora.
+              </span>
+            </span>
+          </span>
+          <span className="relative mt-4 flex w-full items-center justify-center gap-2 rounded-2xl bg-white px-4 py-3 text-sm font-bold text-violet-700 shadow-sm transition group-hover:bg-violet-50">
+            Start Curve launch
+            <ArrowRight size={16} className="transition-transform group-hover:translate-x-0.5" aria-hidden />
+          </span>
+        </Link>
+
+        <div className="flex items-center gap-3 pt-1">
+          <span className="h-px flex-1 bg-black/10 dark:bg-white/10" />
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-gray-400 dark:text-white/40">Other launch styles</span>
+          <span className="h-px flex-1 bg-black/10 dark:bg-white/10" />
+        </div>
+
         <Link
           href="/fair"
-          className="flex items-center gap-3 p-4 rounded-2xl border border-green-500/35 bg-green-500/5 hover:border-green-500/65 transition"
+          className="flex items-center gap-3 p-3.5 rounded-2xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] hover:border-green-500/50 transition"
         >
           <ShieldCheck size={22} className="text-green-500 shrink-0" />
           <span className="flex-1 min-w-0">
@@ -561,7 +601,7 @@ function StylePicker({ onSelect }: { onSelect: (s: Exclude<Style, "pick">) => vo
 
         <Link
           href="/create?type=flat"
-          className="flex items-center gap-3 p-4 rounded-2xl border border-orange-400/30 bg-orange-500/5 hover:border-orange-400/60 transition"
+          className="flex items-center gap-3 p-3.5 rounded-2xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] hover:border-orange-400/50 transition"
         >
           <Sparkles size={22} className="text-orange-500 shrink-0" />
           <span className="flex-1 min-w-0">
@@ -571,17 +611,6 @@ function StylePicker({ onSelect }: { onSelect: (s: Exclude<Style, "pick">) => vo
           <span className="text-xs font-mono text-orange-500">$1</span>
         </Link>
 
-        <Link
-          href="/curve"
-          className="flex items-center gap-3 p-4 rounded-2xl border border-orange-400/30 bg-orange-500/5 hover:border-orange-400/60 transition"
-        >
-          <TrendingUp size={22} className="text-orange-500 shrink-0" />
-          <span className="flex-1 min-w-0">
-            <span className="block font-bold text-gray-900 dark:text-white">Launch on a bonding curve</span>
-            <span className="block text-xs text-gray-500 dark:text-white/40 mt-0.5">Tradable instantly. Graduates at 42.069 SOL.</span>
-          </span>
-          <span className="text-xs font-mono text-orange-500">Free</span>
-        </Link>
 
         <TopTokensBrowse />
         <ExampleTokens />
