@@ -18,6 +18,7 @@
     "test:ramp": "node scripts/test-ramp.mjs",
     "test:cosign": "node scripts/test-cosign.mjs",
     "test:curve": "node scripts/test-curve.mjs",
+    "test:self-funded": "node scripts/test-self-funded.mjs",
     "test:claim-fees": "node scripts/test-claim-fees.mjs",
     "test:manage": "node scripts/test-manage-token.mjs",
     "test:pool": "node scripts/test-pool.mjs",

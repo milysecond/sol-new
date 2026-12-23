@@ -1,14 +1,19 @@
 /**
- * Durable (Turso) limits for sponsored /create mints.
+ * Durable (Turso) limits for sponsored /create mints and /curve launches.
  *
- * Each build reserves a row up front (insert-then-count, so concurrent builds
- * can't both slip through). The row carries the tx signature — the dev wallet
- * is fee payer, so signature[0] is known before the user signs. A row counts
- * while it may still land (younger than the blockhash lifetime) or once it has
- * landed; expired builds (user cancelled Face ID, tx never sent) free the slot.
+ * Each sponsored build reserves a row up front (insert-then-count, so concurrent
+ * builds can't both slip through). The row carries the tx signature — the dev
+ * wallet is fee payer, so signature[0] is known before the user signs. A row
+ * counts while it may still land (younger than the blockhash lifetime) or once
+ * it has landed; expired builds (user cancelled Face ID, tx never sent) free
+ * the slot.
+ *
+ * Self-funded builds (user pays rent when devWk hits its reserve floor) are
+ * recorded with self_funded = 1 so vanity reservations still settle cleanly,
+ * without ever checking or consuming free-launch quotas.
  */
 import { createHash } from "node:crypto";
-import type { Connection } from "@solana/web3.js";
+import { PublicKey, type Connection } from "@solana/web3.js";
 import { db } from "@/lib/db";
 
 export const MINT_LIMITS = {
@@ -49,8 +54,8 @@ export class MintLimitError extends Error {
 const ready: Partial<Record<SponsoredKind, Promise<void>>> = {};
 function ensureTable(kind: SponsoredKind): Promise<void> {
   const t = TABLE[kind];
-  ready[kind] ??= db
-    .batch(
+  ready[kind] ??= (async () => {
+    await db.batch(
       [
         `CREATE TABLE IF NOT EXISTS ${t} (
           id TEXT PRIMARY KEY,
@@ -59,18 +64,24 @@ function ensureTable(kind: SponsoredKind): Promise<void> {
           mint TEXT,
           signature TEXT,
           status TEXT NOT NULL DEFAULT 'pending',
+          self_funded INTEGER NOT NULL DEFAULT 0,
           created_at INTEGER NOT NULL
         )`,
         `CREATE INDEX IF NOT EXISTS idx_${t}_wallet ON ${t}(wallet)`,
         `CREATE INDEX IF NOT EXISTS idx_${t}_created ON ${t}(created_at)`,
       ],
       "write",
-    )
-    .then(() => undefined)
-    .catch((e) => {
-      delete ready[kind];
-      throw e;
-    });
+    );
+    const cols = await db.execute(`PRAGMA table_info(${t})`);
+    if (!cols.rows.some((r) => r.name === "self_funded")) {
+      await db.execute(`ALTER TABLE ${t} ADD COLUMN self_funded INTEGER NOT NULL DEFAULT 0`).catch((e) => {
+        if (!/duplicate column/i.test(String(e))) throw e;
+      });
+    }
+  })().catch((e) => {
+    delete ready[kind];
+    throw e;
+  });
   return ready[kind]!;
 }
 
@@ -82,18 +93,38 @@ export function hashIp(ip: string): string {
 async function resolvePending(conn: Connection, nowSec: number, kind: SponsoredKind): Promise<void> {
   const t = TABLE[kind];
   const res = await db.execute({
-    sql: `SELECT id, signature FROM ${t}
+    sql: `SELECT id, signature, mint FROM ${t}
           WHERE status = 'pending' AND created_at <= ? AND created_at > ?
           ORDER BY created_at DESC LIMIT 200`,
     args: [nowSec - PENDING_TTL_SEC, nowSec - 30 * 86_400],
   });
   if (!res.rows.length) return;
   const withSig = res.rows.filter((r) => typeof r.signature === "string" && r.signature);
-  const noSig = res.rows.filter((r) => !r.signature).map((r) => String(r.id));
-  const updates: { sql: string; args: string[] }[] = noSig.map((id) => ({
+  // Self-funded builds (creator is fee payer) have no signature until the creator
+  // signs, so settle them by whether the prepared mint account exists on-chain.
+  const noSigRows = res.rows.filter((r) => !(typeof r.signature === "string" && r.signature));
+  const noSigNoMint = noSigRows.filter((r) => !(typeof r.mint === "string" && r.mint)).map((r) => String(r.id));
+  const noSigMint = noSigRows.filter((r) => typeof r.mint === "string" && r.mint);
+  const updates: { sql: string; args: string[] }[] = noSigNoMint.map((id) => ({
     sql: `UPDATE ${t} SET status = 'expired' WHERE id = ?`,
     args: [id],
   }));
+  if (noSigMint.length) {
+    try {
+      const infos = await conn.getMultipleAccountsInfo(
+        noSigMint.map((r) => new PublicKey(String(r.mint))),
+        "confirmed",
+      );
+      infos.forEach((info, i) => {
+        updates.push({
+          sql: `UPDATE ${t} SET status = ? WHERE id = ?`,
+          args: [info ? "landed" : "expired", String(noSigMint[i]!.id)],
+        });
+      });
+    } catch {
+      /* leave pending; retried on the next reservation */
+    }
+  }
   if (withSig.length) {
     const sigs = withSig.map((r) => String(r.signature));
     const st = await conn.getSignatureStatuses(sigs, { searchTransactionHistory: true });
@@ -112,26 +143,50 @@ async function resolvePending(conn: Connection, nowSec: number, kind: SponsoredK
 }
 
 /**
- * Reserve one sponsored mint for this wallet/IP. Returns the reservation id.
- * Throws MintLimitError(429) when over a limit, (503) when the DB or RPC is
- * unavailable (fail closed — never spend dev SOL without limits).
+ * Reserve one mint slot for this wallet/IP. Returns the reservation id.
+ * - Sponsored builds (selfFunded = false): enforces wallet/IP/global quotas and
+ *   fails closed (503) if DB/RPC is unavailable so dev SOL is never spent unchecked.
+ * - Self-funded builds (selfFunded = true): records the row with self_funded = 1
+ *   for vanity reconciliation without consuming or checking free-launch quotas.
  */
-export async function reserveMint(opts: { wallet: string; ip: string; conn: Connection; kind?: SponsoredKind }): Promise<string> {
+export async function reserveMint(opts: {
+  wallet: string;
+  ip: string;
+  conn: Connection;
+  kind?: SponsoredKind;
+  selfFunded?: boolean;
+}): Promise<string> {
   const kind = opts.kind ?? "create";
+  const selfFunded = opts.selfFunded === true;
   const t = TABLE[kind];
   const L = LIMITS[kind];
   const nowSec = Math.floor(Date.now() / 1000);
   const id = crypto.randomUUID();
   const ipHash = hashIp(opts.ip || "no-cf-ip");
+
+  if (selfFunded) {
+    try {
+      await ensureTable(kind);
+      await resolvePending(opts.conn, nowSec, kind).catch(() => {});
+      await db.execute({
+        sql: `INSERT INTO ${t} (id, wallet, ip_hash, status, self_funded, created_at) VALUES (?, ?, ?, 'pending', 1, ?)`,
+        args: [id, opts.wallet, ipHash, nowSec],
+      });
+    } catch {
+      /* Self-funded launches spend zero dev SOL — never hard-block if Turso is briefly unavailable. */
+    }
+    return id;
+  }
+
   let counts: Record<string, number>;
   try {
     await ensureTable(kind);
     await resolvePending(opts.conn, nowSec, kind);
     await db.execute({
-      sql: `INSERT INTO ${t} (id, wallet, ip_hash, status, created_at) VALUES (?, ?, ?, 'pending', ?)`,
+      sql: `INSERT INTO ${t} (id, wallet, ip_hash, status, self_funded, created_at) VALUES (?, ?, ?, 'pending', 0, ?)`,
       args: [id, opts.wallet, ipHash, nowSec],
     });
-    const live = `(status = 'landed' OR (status = 'pending' AND created_at > ${nowSec - PENDING_TTL_SEC}) OR id = ?)`;
+    const live = `COALESCE(self_funded, 0) = 0 AND (status = 'landed' OR (status = 'pending' AND created_at > ${nowSec - PENDING_TTL_SEC}) OR id = ?)`;
     const r = await db.execute({
       sql: `SELECT
         SUM(CASE WHEN wallet = ? THEN 1 ELSE 0 END) AS wallet_total,
@@ -163,10 +218,12 @@ export async function reserveMint(opts: { wallet: string; ip: string; conn: Conn
 }
 
 export async function attachMintTx(id: string, mint: string, signature: string, kind: SponsoredKind = "create"): Promise<void> {
-  await db.execute({
-    sql: `UPDATE ${TABLE[kind]} SET mint = ?, signature = ? WHERE id = ?`,
-    args: [mint, signature, id],
-  });
+  await db
+    .execute({
+      sql: `UPDATE ${TABLE[kind]} SET mint = ?, signature = ? WHERE id = ?`,
+      args: [mint, signature, id],
+    })
+    .catch(() => {});
 }
 
 /** Drop a reservation that never produced a tx. */

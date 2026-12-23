@@ -1,19 +1,17 @@
 /**
- * POST /api/create/build — sponsored classic SPL token + Metaplex metadata.
+ * POST /api/create/build — classic SPL token + Metaplex metadata.
  * The creator pays a $1 Flat launch fee (in SOL, live price) via one atomic
  * SystemProgram transfer from the creator to the sol.new launch-fee treasury
  * inside the same transaction, so the fee is only paid if the token is created.
  *
- * GET /api/create/build[?owner=<pubkey>] — quote the $1 Flat launch fee
- * (lamports at the live SOL/USD price) and, with owner, the owner's balance.
+ * Normally the dev wallet (MINT_DEV_KEYPAIR) is fee payer and funds all rent +
+ * the Metaplex fee. When devWk hits its reserve floor (DEV_MIN_LAMPORTS), the
+ * route automatically falls back to self-funded mode where the creator's wallet
+ * is fee payer and pays rent + the $1 fee directly (devWk does not sign and
+ * spends 0 lamports).
  *
- * The dev wallet (MINT_DEV_KEYPAIR) is fee payer and funds all rent + the
- * Metaplex fee. The user's wallet is mint authority (unless revoked in the
- * same tx), optional freeze authority, update authority, and receives the
- * full supply. The server builds every instruction from validated inputs,
- * uploads the metadata JSON to Irys itself, partial-signs (dev + mint) and
- * returns the tx for the user to sign — the user can't alter it without
- * invalidating the dev signature.
+ * GET /api/create/build[?owner=<pubkey>] — quote the $1 Flat launch fee,
+ * current fundingMode/selfFunded status, and (with owner) balance/shortfall.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { Keypair, PublicKey, Transaction, VersionedTransaction } from "@solana/web3.js";
@@ -47,21 +45,48 @@ import {
 } from "@/lib/flat-launch-fee";
 import { fetchFairFeeSolUsd } from "@/lib/fair-launch-fee";
 import { VanityUnavailableError, releaseAnyVanity, reserveCategoryVanity } from "@/lib/create-token/vanity";
+import {
+  FLAT_SELF_FUNDED_RENT_LAMPORTS,
+  SELF_FUNDED_FEE_BUFFER_LAMPORTS,
+  computeShortfall,
+  decideSelfFunded,
+  flatSelfFundedRequired,
+  fundingModeFor,
+  insufficientSolPayload,
+  sponsorBelowFloor,
+} from "@/lib/self-funded-launch";
+import { verifyCreateTx } from "@/lib/verify-tx";
 
-/** Simulated dev-wallet spend is ~0.0133 SOL; refuse anything above this. */
+/** Simulated dev-wallet rent spend is ~0.0133 SOL; refuse anything above this. */
 const MAX_DEV_SPEND_LAMPORTS = 20_000_000;
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
 /** Errors whose message is safe to show (never RPC / internal details). */
 class UserFacing extends Error {}
 
+/** 402 shortfall for a self-funded launch, set inside the build and returned after cleanup. */
+class ShortfallError extends Error {
+  constructor(readonly payload: ReturnType<typeof insufficientSolPayload>) {
+    super(payload.error);
+  }
+}
+
 function fail(error: string, status = 400) {
   return NextResponse.json({ ok: false, error }, { status });
 }
 
 export async function GET(req: NextRequest) {
-  const price = await fetchFairFeeSolUsd();
+  const conn = mainnetFailoverConnection();
+  const [price, devBalance] = await Promise.all([
+    fetchFairFeeSolUsd(),
+    devWalletConfigured()
+      ? conn.getBalance(loadDevWallet().publicKey, "confirmed").catch(() => null)
+      : Promise.resolve(null),
+  ]);
   const lamports = flatLaunchFeeLamports(price.solUsd);
+  const selfFunded = typeof devBalance === "number" ? sponsorBelowFloor(devBalance, DEV_MIN_LAMPORTS) : false;
+  const requiredLamports = selfFunded ? flatSelfFundedRequired(lamports) : flatLaunchFeeRequiredBalance(lamports);
+
   const base: Record<string, unknown> = {
     ok: true,
     feeUsd: FLAT_LAUNCH_FEE_USD,
@@ -70,6 +95,10 @@ export async function GET(req: NextRequest) {
     recipient: FLAT_LAUNCH_FEE_RECIPIENT,
     solUsd: price.solUsd,
     priceSource: price.source,
+    selfFunded,
+    fundingMode: fundingModeFor(selfFunded),
+    estimatedRentLamports: FLAT_SELF_FUNDED_RENT_LAMPORTS,
+    requiredLamports,
   };
   const ownerParam = new URL(req.url).searchParams.get("owner");
   if (ownerParam) {
@@ -80,9 +109,11 @@ export async function GET(req: NextRequest) {
       return fail("Invalid owner wallet.");
     }
     try {
-      const balance = await mainnetFailoverConnection().getBalance(owner, "confirmed");
+      const balance = await conn.getBalance(owner, "confirmed");
       base.balanceLamports = balance;
-      base.sufficientBalance = balance >= flatLaunchFeeRequiredBalance(lamports);
+      const short = computeShortfall(requiredLamports, balance);
+      base.sufficientBalance = !short;
+      if (short) base.shortfallLamports = short.shortfallLamports;
     } catch {
       /* quote still usable without the balance */
     }
@@ -129,9 +160,9 @@ export async function POST(req: NextRequest) {
       sol: (devBalance / 1e9).toFixed(4),
     });
   }
-  if (devBalance < DEV_MIN_LAMPORTS) {
-    return fail("Token creation is paused while we top up. Try again soon.", 503);
-  }
+
+  // Reserve floor reached: don't block — fall back to the creator paying rent + $1 fee.
+  const selfFunded = decideSelfFunded(devBalance, body.selfFunded, DEV_MIN_LAMPORTS);
 
   // $1 Flat launch fee (same live SOL/USD quoting as the $1 Fair launch fee).
   const feePrice = await fetchFairFeeSolUsd();
@@ -143,14 +174,17 @@ export async function POST(req: NextRequest) {
   } catch {
     return fail("Network busy — try again in a moment", 503);
   }
-  if (ownerBalance < flatLaunchFeeRequiredBalance(feeLamports)) {
+  if (selfFunded) {
+    const short = computeShortfall(flatSelfFundedRequired(feeLamports), ownerBalance);
+    if (short) return NextResponse.json(insufficientSolPayload("flat", short), { status: 402 });
+  } else if (ownerBalance < flatLaunchFeeRequiredBalance(feeLamports)) {
     return fail(flatLaunchFeeInsufficientMessage(feeLamports, ownerBalance), 402);
   }
 
   const ip = clientIpFrom(req.headers);
   let reservation: string;
   try {
-    reservation = await reserveMint({ wallet: owner.toBase58(), ip, conn });
+    reservation = await reserveMint({ wallet: owner.toBase58(), ip, conn, kind: "create", selfFunded });
   } catch (e) {
     if (e instanceof MintLimitError) return fail(e.message, e.status);
     return fail("Token creation is temporarily unavailable", 503);
@@ -199,9 +233,11 @@ export async function POST(req: NextRequest) {
       conn.getMinimumBalanceForRentExemption(MINT_SIZE),
       conn.getLatestBlockhash("confirmed"),
     ]);
+
+    const rentPayer = selfFunded ? owner : dev.publicKey;
     const allIxs = [
       ...buildCreateTokenInstructions({
-        payer: dev.publicKey,
+        payer: rentPayer,
         owner,
         mint: mint.publicKey,
         input: v.value,
@@ -221,9 +257,75 @@ export async function POST(req: NextRequest) {
 
     let txBase64: string;
     let txVersion: "v1" | "legacy";
-    let spend: number;
+    let rentSpend: number;
+    let ownerSpend: number;
     let signature: string;
     let cosignToken: string | undefined;
+
+    const verifyExpect = {
+      user: owner,
+      mint: mint.publicKey,
+      decimals: v.value.decimals,
+      rawSupply: v.rawAmount,
+      revokeMint: v.value.revokeMint,
+      revokeFreeze: v.value.revokeFreeze,
+      lockMetadata: v.value.lockMetadata,
+      feeLamports,
+      selfFunded,
+    };
+
+    const handleSimResult = (sim: {
+      value: {
+        err: unknown;
+        logs?: string[] | null;
+        accounts?: Array<{ lamports?: number } | null> | null;
+      };
+    }) => {
+      if (sim.value.err) {
+        const logs = (sim.value.logs ?? []).join("\n");
+        if (selfFunded && /insufficient (lamports|funds)|no record of a prior credit/i.test(logs)) {
+          throw new ShortfallError(
+            insufficientSolPayload(
+              "flat",
+              computeShortfall(flatSelfFundedRequired(feeLamports), ownerBalance) ?? {
+                requiredLamports: flatSelfFundedRequired(feeLamports),
+                currentLamports: ownerBalance,
+                shortfallLamports: 0,
+              },
+            ),
+          );
+        }
+        if (/insufficient (lamports|funds)/i.test(logs)) {
+          throw new UserFacing(flatLaunchFeeInsufficientMessage(feeLamports, ownerBalance));
+        }
+        throw new UserFacing("Could not prepare this token. Check the details and try again.");
+      }
+      const post = sim.value.accounts?.[0]?.lamports;
+      if (selfFunded) {
+        // devWk must spend nothing on a self-funded launch (it only receives the $1 fee).
+        const devPost = sim.value.accounts?.[1]?.lamports;
+        const devSpend = typeof devPost === "number" ? devBalance - devPost : Number.POSITIVE_INFINITY;
+        if (!(devSpend <= 0)) throw new UserFacing("Could not prepare this token. Try again.");
+
+        let totalSpend = typeof post === "number" ? ownerBalance - post : Number.POSITIVE_INFINITY;
+        if (!Number.isFinite(totalSpend) || totalSpend <= 0) {
+          totalSpend = feeLamports + FLAT_SELF_FUNDED_RENT_LAMPORTS;
+        }
+        const computedRent = totalSpend - feeLamports;
+        if (!(computedRent <= MAX_DEV_SPEND_LAMPORTS)) {
+          throw new UserFacing("Could not prepare this token. Try again.");
+        }
+        const short = computeShortfall(totalSpend + SELF_FUNDED_FEE_BUFFER_LAMPORTS, ownerBalance);
+        if (short) throw new ShortfallError(insufficientSolPayload("flat", short));
+        return { rentSpend: Math.max(0, computedRent), ownerSpend: totalSpend };
+      }
+
+      const devSpend = typeof post === "number" ? devBalance - post : Number.POSITIVE_INFINITY;
+      if (!(devSpend <= MAX_DEV_SPEND_LAMPORTS)) throw new UserFacing("Could not prepare this token. Try again.");
+      return { rentSpend: devSpend, ownerSpend: feeLamports };
+    };
+
+    const simAddresses = [rentPayer.toBase58(), dev.publicKey.toBase58()];
 
     if (useV1) {
       txVersion = "v1";
@@ -234,7 +336,7 @@ export async function POST(req: NextRequest) {
         loadedAccountsDataSizeLimit: CREATE_V1_LOADED_ACCOUNTS_DATA_SIZE_LIMIT,
       };
       const v1Unsigned = buildV1Transaction({
-        feePayer: dev.publicKey,
+        feePayer: rentPayer,
         recentBlockhash: latest.blockhash,
         instructions: v1Ixs,
         config: v1Config,
@@ -242,7 +344,10 @@ export async function POST(req: NextRequest) {
         requireAllSignatures: false,
       });
 
-      // Backstop: the v1 tx must succeed and cost the dev wallet no more than expected.
+      // Same check the client runs before signing.
+      verifyCreateTx(v1Unsigned.raw, verifyExpect);
+
+      // Backstop: the v1 tx must succeed and cost the expected payer no more than allowed.
       const sim = await mainnetRpcCall<{
         value: {
           err: unknown;
@@ -256,21 +361,33 @@ export async function POST(req: NextRequest) {
           sigVerify: false,
           replaceRecentBlockhash: false,
           commitment: "confirmed",
-          accounts: { encoding: "base64", addresses: [dev.publicKey.toBase58()] },
+          accounts: { encoding: "base64", addresses: simAddresses },
         },
       ]);
-      if (sim.value.err) {
-        const logs = (sim.value.logs ?? []).join("\n");
-        if (/insufficient (lamports|funds)/i.test(logs)) {
-          throw new UserFacing(flatLaunchFeeInsufficientMessage(feeLamports, ownerBalance));
-        }
-        throw new UserFacing("Could not prepare this token. Check the details and try again.");
-      }
-      const post = sim.value.accounts?.[0]?.lamports;
-      spend = typeof post === "number" ? devBalance - post : Number.POSITIVE_INFINITY;
-      if (!(spend <= MAX_DEV_SPEND_LAMPORTS)) throw new UserFacing("Could not prepare this token. Try again.");
+      ({ rentSpend, ownerSpend } = handleSimResult(sim));
 
-      if (signFirst) {
+      if (selfFunded) {
+        // devWk is not a signer and spends nothing; only the ephemeral mint key co-signs.
+        if (signFirst) {
+          cosignToken = await sealCosignToken({
+            v1Tx: v1Unsigned,
+            userPubkey: owner.toBase58(),
+            ephemeralKeypairs: [mint],
+          });
+          txBase64 = v1Unsigned.base64;
+        } else {
+          const v1Partial = buildV1Transaction({
+            feePayer: owner,
+            recentBlockhash: latest.blockhash,
+            instructions: v1Ixs,
+            config: v1Config,
+            signers: [mint],
+            requireAllSignatures: false,
+          });
+          txBase64 = v1Partial.base64;
+        }
+        signature = "";
+      } else if (signFirst) {
         signature = bs58.encode(nacl.sign.detached(v1Unsigned.messageBytes, dev.secretKey));
         cosignToken = await sealCosignToken({
           v1Tx: v1Unsigned,
@@ -294,40 +411,49 @@ export async function POST(req: NextRequest) {
     } else {
       txVersion = "legacy";
       const tx = new Transaction({
-        feePayer: dev.publicKey,
+        feePayer: rentPayer,
         blockhash: latest.blockhash,
         lastValidBlockHeight: latest.lastValidBlockHeight,
       }).add(...allIxs);
 
-      // Backstop: the tx must succeed and cost the dev wallet no more than expected.
+      // Same check the client runs before signing.
+      verifyCreateTx(tx, verifyExpect);
+
+      // Backstop: the tx must succeed and cost the expected payer no more than allowed.
       const sim = await conn.simulateTransaction(
         new VersionedTransaction(tx.compileMessage()),
         {
           sigVerify: false,
           replaceRecentBlockhash: false,
           commitment: "confirmed",
-          accounts: { encoding: "base64", addresses: [dev.publicKey.toBase58()] },
+          accounts: { encoding: "base64", addresses: simAddresses },
         },
       );
-      if (sim.value.err) {
-        const logs = (sim.value.logs ?? []).join("\n");
-        if (/insufficient (lamports|funds)/i.test(logs)) {
-          throw new UserFacing(flatLaunchFeeInsufficientMessage(feeLamports, ownerBalance));
-        }
-        throw new UserFacing("Could not prepare this token. Check the details and try again.");
-      }
-      const post = sim.value.accounts?.[0]?.lamports;
-      spend = typeof post === "number" ? devBalance - post : Number.POSITIVE_INFINITY;
-      if (!(spend <= MAX_DEV_SPEND_LAMPORTS)) throw new UserFacing("Could not prepare this token. Try again.");
+      ({ rentSpend, ownerSpend } = handleSimResult(sim));
 
-      signature = bs58.encode(nacl.sign.detached(tx.serializeMessage(), dev.secretKey));
-      cosignToken = await sealCosignToken({
-        tx,
-        userPubkey: owner.toBase58(),
-        sponsorPubkey: dev.publicKey.toBase58(),
-        ephemeralKeypairs: [mint],
-      });
-      txBase64 = tx.serialize({ requireAllSignatures: false, verifySignatures: false }).toString("base64");
+      if (selfFunded) {
+        // devWk is not a signer and spends nothing; only the ephemeral mint key co-signs.
+        if (signFirst) {
+          cosignToken = await sealCosignToken({
+            tx,
+            userPubkey: owner.toBase58(),
+            ephemeralKeypairs: [mint],
+          });
+        } else {
+          tx.partialSign(mint);
+        }
+        txBase64 = tx.serialize({ requireAllSignatures: false, verifySignatures: false }).toString("base64");
+        signature = "";
+      } else {
+        signature = bs58.encode(nacl.sign.detached(tx.serializeMessage(), dev.secretKey));
+        cosignToken = await sealCosignToken({
+          tx,
+          userPubkey: owner.toBase58(),
+          sponsorPubkey: dev.publicKey.toBase58(),
+          ephemeralKeypairs: [mint],
+        });
+        txBase64 = tx.serialize({ requireAllSignatures: false, verifySignatures: false }).toString("base64");
+      }
     }
     await attachMintTx(reservation, mint.publicKey.toBase58(), signature);
 
@@ -335,13 +461,14 @@ export async function POST(req: NextRequest) {
       {
         kind: "create_token_built",
         emoji: "🪙",
-        title: "Token creator: tx built · Type: Flat",
+        title: selfFunded ? "Token creator: tx built · Type: Flat (self-funded)" : "Token creator: tx built · Type: Flat",
         fields: {
           name: v.value.name,
           symbol: v.value.symbol,
           mint: mint.publicKey.toBase58(),
           owner: `${owner.toBase58().slice(0, 4)}…${owner.toBase58().slice(-4)}`,
-          devSpendSol: (spend / 1e9).toFixed(5),
+          fundingMode: fundingModeFor(selfFunded),
+          devSpendSol: ((selfFunded ? 0 : rentSpend) / 1e9).toFixed(5),
           flatFeeSol: (feeLamports / 1e9).toFixed(5),
         },
       },
@@ -359,7 +486,11 @@ export async function POST(req: NextRequest) {
       metadataUri,
       blockhash: latest.blockhash,
       lastValidBlockHeight: latest.lastValidBlockHeight,
-      sponsoredLamports: spend,
+      costLamports: ownerSpend,
+      sponsoredLamports: selfFunded ? 0 : rentSpend,
+      selfFunded,
+      fundingMode: fundingModeFor(selfFunded),
+      estimatedRentLamports: FLAT_SELF_FUNDED_RENT_LAMPORTS,
       feeUsd: FLAT_LAUNCH_FEE_USD,
       feeLamports,
       feeRecipient: FLAT_LAUNCH_FEE_RECIPIENT,
@@ -368,6 +499,7 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     await releaseAnyVanity(reservation);
     await releaseMint(reservation);
+    if (e instanceof ShortfallError) return NextResponse.json(e.payload, { status: 402 });
     return fail(e instanceof UserFacing ? e.message : "Could not prepare this token. Try again.", 502);
   }
 }

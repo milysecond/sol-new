@@ -72,6 +72,11 @@ export type CurveExpect = {
   config?: string | PublicKey;
   /** Fee + rent payer. Defaults to sol.new's sponsor. */
   sponsor?: string | PublicKey;
+  /**
+   * Self-funded fallback: free launches paused, so YOUR wallet is fee + rent
+   * payer and pays the network rent. sol.new's sponsor must not be involved.
+   */
+  selfFunded?: boolean;
 };
 
 /**
@@ -89,7 +94,12 @@ export function verifyCurveTx(tx: Transaction, expect: CurveExpect): void {
   const config = pk(expect.config ?? DBC_PARTNER_CONFIG_MAINNET);
   const sponsor = pk(expect.sponsor ?? CURVE_SPONSOR);
   if (sponsor.equals(user)) bad("the sponsor and your wallet are the same.");
-  if (!tx.feePayer || !tx.feePayer.equals(sponsor)) bad("the fee payer is not sol.new's sponsor.");
+  const selfFunded = expect.selfFunded === true;
+  // Who pays fee + rent: sol.new's sponsor normally, your own wallet when self-funded.
+  const rentPayer = selfFunded ? user : sponsor;
+  if (selfFunded) {
+    if (!tx.feePayer || !tx.feePayer.equals(user)) bad("the fee payer is not your wallet.");
+  } else if (!tx.feePayer || !tx.feePayer.equals(sponsor)) bad("the fee payer is not sol.new's sponsor.");
 
   let init = 0;
   let cuLimit: number | null = null;
@@ -114,7 +124,7 @@ export function verifyCurveTx(tx: Transaction, expect: CurveExpect): void {
     if (k.length < 16) bad("it has a malformed curve instruction.");
     if (!k[0]!.equals(config)) bad("it uses a different launch config than sol.new's.");
     if (!k[2]!.equals(user)) bad("the curve would not be created by your wallet.");
-    if (!k[10]!.equals(sponsor)) bad("the curve would not be paid for by sol.new.");
+    if (!k[10]!.equals(rentPayer)) bad(selfFunded ? "the curve rent would not be paid by your wallet." : "the curve would not be paid for by sol.new.");
     if (!k[3]!.equals(mint)) bad("it creates a different token than the one prepared.");
     if (!k[4]!.equals(WSOL_MINT_ADDRESS)) bad("the curve is not priced in SOL.");
     if (!k[5]!.equals(pool)) bad("the pool address does not match.");
@@ -131,6 +141,17 @@ export function verifyCurveTx(tx: Transaction, expect: CurveExpect): void {
 
   const msg = tx.compileMessage();
   const signers = msg.accountKeys.slice(0, msg.header.numRequiredSignatures);
+  if (selfFunded) {
+    if (signers.length !== 2 || !signers[0]!.equals(user) || !signers.some((s) => s.equals(mint))) {
+      bad("it needs signatures from accounts other than your wallet and the new token.");
+    }
+    // sol.new's sponsor must not sign or be debited: it may not be writable at all.
+    const sponsorIdx = msg.accountKeys.findIndex((a) => a.equals(sponsor));
+    if (sponsorIdx >= 0 && (sponsorIdx < msg.header.numRequiredSignatures || msg.isAccountWritable(sponsorIdx))) {
+      bad("it involves sol.new's sponsor in a launch you pay for.");
+    }
+    return;
+  }
   if (
     signers.length !== 3 ||
     !signers[0]!.equals(sponsor) ||

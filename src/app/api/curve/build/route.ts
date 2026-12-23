@@ -34,6 +34,15 @@ import {
   reserveCategoryVanity,
 } from "@/lib/create-token/vanity";
 import {
+  CURVE_SELF_FUNDED_RENT_LAMPORTS,
+  computeShortfall,
+  curveSelfFundedRequired,
+  decideSelfFunded,
+  fundingModeFor,
+  insufficientSolPayload,
+  sponsorBelowFloor,
+} from "@/lib/self-funded-launch";
+import {
   CURVE_MAX_SPEND_LAMPORTS,
   CURVE_SPONSOR,
   DBC_PARTNER_CONFIG_MAINNET,
@@ -44,6 +53,13 @@ import { buildCurveLaunchTx } from "@/lib/curve-launch-server";
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
 class UserFacing extends Error {}
+
+/** 402 shortfall for a self-funded launch, set inside the build and returned after cleanup. */
+class ShortfallError extends Error {
+  constructor(readonly payload: ReturnType<typeof insufficientSolPayload>) {
+    super(payload.error);
+  }
+}
 
 function fail(error: string, status = 400) {
   return NextResponse.json({ ok: false, error }, { status });
@@ -102,8 +118,17 @@ export async function POST(req: NextRequest) {
       sol: (devBalance / 1e9).toFixed(4),
     });
   }
-  if (devBalance < DEV_MIN_LAMPORTS) {
-    return fail("Free curve launches are paused while we top up. Try again soon.", 503);
+  // Reserve floor reached: don't block — fall back to the creator paying rent (self-funded).
+  const selfFunded = decideSelfFunded(devBalance, body.selfFunded, DEV_MIN_LAMPORTS);
+  let ownerBalance = 0;
+  if (selfFunded) {
+    try {
+      ownerBalance = await conn.getBalance(owner, "confirmed");
+    } catch {
+      return fail("Network busy — try again in a moment", 503);
+    }
+    const short = computeShortfall(curveSelfFundedRequired(), ownerBalance);
+    if (short) return NextResponse.json(insufficientSolPayload("curve", short), { status: 402 });
   }
 
   let reservation: string;
@@ -156,29 +181,68 @@ export async function POST(req: NextRequest) {
       config,
       mint,
       creator: owner,
-      payer: dev.publicKey,
+      payer: selfFunded ? owner : dev.publicKey,
       name: v.value.name,
       symbol: v.value.symbol,
       uri: metadataUri,
     });
     // Same check the client runs before signing.
-    verifyCurveTx(tx, { user: owner, mint: mint.publicKey, pool, config, sponsor: dev.publicKey });
+    verifyCurveTx(tx, { user: owner, mint: mint.publicKey, pool, config, sponsor: dev.publicKey, selfFunded });
 
+    const rentPayer = selfFunded ? owner : dev.publicKey;
     const sim = await conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), {
       sigVerify: false,
       replaceRecentBlockhash: false,
       commitment: "confirmed",
-      accounts: { encoding: "base64", addresses: [dev.publicKey.toBase58()] },
+      accounts: { encoding: "base64", addresses: [rentPayer.toBase58(), dev.publicKey.toBase58()] },
     });
-    if (sim.value.err) throw new UserFacing("Could not prepare this launch. Check the details and try again.");
+    if (sim.value.err) {
+      if (selfFunded) {
+        const logs = (sim.value.logs ?? []).join("\n");
+        if (/insufficient (lamports|funds)|no record of a prior credit/i.test(logs)) {
+          throw new ShortfallError(
+            insufficientSolPayload("curve", computeShortfall(curveSelfFundedRequired(), ownerBalance) ?? {
+              requiredLamports: curveSelfFundedRequired(),
+              currentLamports: ownerBalance,
+              shortfallLamports: 0,
+            }),
+          );
+        }
+      }
+      throw new UserFacing("Could not prepare this launch. Check the details and try again.");
+    }
     const post = sim.value.accounts?.[0]?.lamports;
-    const spend = typeof post === "number" ? devBalance - post : Number.POSITIVE_INFINITY;
+    const payerBefore = selfFunded ? ownerBalance : devBalance;
+    let spend = typeof post === "number" ? payerBefore - post : Number.POSITIVE_INFINITY;
+    if (selfFunded) {
+      // devWk must spend nothing on a self-funded launch.
+      const devPost = sim.value.accounts?.[1]?.lamports;
+      const devSpend = typeof devPost === "number" ? devBalance - devPost : Number.POSITIVE_INFINITY;
+      if (!(devSpend <= 0)) throw new UserFacing("Could not prepare this launch. Try again.");
+      if (!Number.isFinite(spend) || spend <= 0) spend = CURVE_SELF_FUNDED_RENT_LAMPORTS;
+      const short = computeShortfall(spend + 100_000, ownerBalance);
+      if (short) throw new ShortfallError(insufficientSolPayload("curve", short));
+    }
     if (!(spend <= CURVE_MAX_SPEND_LAMPORTS)) throw new UserFacing("Could not prepare this launch. Try again.");
 
     const signFirst = Boolean(body.signFirst || body.walletKind === "external");
     let signature: string;
     let cosignToken: string | undefined;
-    if (signFirst) {
+    if (selfFunded) {
+      // devWk is not a signer and spends nothing; only the ephemeral mint key co-signs.
+      if (signFirst) {
+        cosignToken = await sealCosignToken({
+          tx,
+          userPubkey: owner.toBase58(),
+          ephemeralKeypairs: [mint],
+        });
+      } else {
+        tx.partialSign(mint);
+      }
+      // Fee payer is the creator, whose signature isn't known until they sign.
+      // Limits settle this row by checking whether the mint landed on-chain.
+      signature = "";
+    } else if (signFirst) {
       signature = bs58.encode(nacl.sign.detached(tx.serializeMessage(), dev.secretKey));
       cosignToken = await sealCosignToken({
         tx,
@@ -222,14 +286,63 @@ export async function POST(req: NextRequest) {
       metadataUri,
       blockhash,
       lastValidBlockHeight,
-      costLamports: 0,
-      sponsoredLamports: spend,
+      costLamports: selfFunded ? spend : 0,
+      sponsoredLamports: selfFunded ? 0 : spend,
+      selfFunded,
+      fundingMode: fundingModeFor(selfFunded),
+      estimatedRentLamports: CURVE_SELF_FUNDED_RENT_LAMPORTS,
       vanity: !!groundKey,
     });
   } catch (e) {
     await releaseAnyVanity(reservation);
     await releaseMint(reservation, "curve");
+    if (e instanceof ShortfallError) return NextResponse.json(e.payload, { status: 402 });
     if (!(e instanceof UserFacing)) console.error("curve/build error", e instanceof Error ? e.name : "error");
     return fail(e instanceof UserFacing ? e.message : "Could not prepare this launch. Try again.", 502);
   }
+}
+
+/**
+ * GET /api/curve/build[?owner=<pubkey>] — launch funding status.
+ * selfFunded: true when sol.new's sponsor is at/below its reserve floor, so the
+ * creator pays the network rent from their own wallet.
+ */
+export async function GET(req: NextRequest) {
+  const headers = { "Cache-Control": "no-store" };
+  if (!devWalletConfigured()) return fail("Launching is not configured yet", 503);
+  const dev = loadDevWallet();
+  const conn = mainnetFailoverConnection();
+  let devBalance: number;
+  try {
+    devBalance = await conn.getBalance(dev.publicKey, "confirmed");
+  } catch {
+    return fail("Network busy — try again in a moment", 503);
+  }
+  const selfFunded = sponsorBelowFloor(devBalance, DEV_MIN_LAMPORTS);
+  const out: Record<string, unknown> = {
+    ok: true,
+    selfFunded,
+    fundingMode: fundingModeFor(selfFunded),
+    estimatedRentLamports: CURVE_SELF_FUNDED_RENT_LAMPORTS,
+    requiredLamports: selfFunded ? curveSelfFundedRequired() : 0,
+  };
+  const ownerParam = new URL(req.url).searchParams.get("owner");
+  if (ownerParam) {
+    let owner: PublicKey;
+    try {
+      owner = new PublicKey(ownerParam.trim());
+    } catch {
+      return fail("Invalid owner wallet.");
+    }
+    try {
+      const balance = await conn.getBalance(owner, "confirmed");
+      out.balanceLamports = balance;
+      const short = selfFunded ? computeShortfall(curveSelfFundedRequired(), balance) : null;
+      out.sufficientBalance = !short;
+      if (short) Object.assign(out, { shortfallLamports: short.shortfallLamports });
+    } catch {
+      /* status still usable without the balance */
+    }
+  }
+  return NextResponse.json(out, { headers });
 }

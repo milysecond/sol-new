@@ -17,6 +17,14 @@ import { ImageDropZone } from "@/components/image-drop";
 import { getPasskeyKeypair } from "@/lib/passkey-wallet";
 import { broadcastSignedTx, cosignAndBroadcastTx } from "@/lib/broadcast-tx";
 import { verifyCreateTx } from "@/lib/verify-tx";
+import {
+  FLAT_SELF_FUNDED_RENT_LAMPORTS,
+  computeShortfall,
+  flatSelfFundedRequired,
+  insufficientSolMessage,
+  rentSolLabel,
+  selfFundedBannerCopy,
+} from "@/lib/self-funded-launch";
 import { isV1TransactionBytes, signV1Transaction } from "@/lib/solana-v1-tx";
 import { friendlyError } from "@/lib/friendly-errors";
 import { jupiterBuyUrl, sendTokenHref } from "@/lib/manage-token/links";
@@ -171,17 +179,30 @@ export function FlatCreatePage() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [feeQuote, setFeeQuote] = useState<{ lamports: number } | null>(null);
   const [walletLamports, setWalletLamports] = useState<number | null>(null);
+  const [selfFunded, setSelfFunded] = useState(false);
+  const [estimatedRentLamports, setEstimatedRentLamports] = useState(FLAT_SELF_FUNDED_RENT_LAMPORTS);
 
-  // $1 Flat launch fee quote (live SOL/USD) + creator balance.
+  // $1 Flat launch fee quote (live SOL/USD) + sponsor funding status + creator balance.
   useEffect(() => {
     let alive = true;
     const q = publicKey ? "?owner=" + encodeURIComponent(publicKey) : "";
     fetch("/api/create/build" + q, { cache: "no-store" })
-      .then((r) => r.json() as Promise<{ ok?: boolean; lamports?: number; balanceLamports?: number }>)
+      .then(
+        (r) =>
+          r.json() as Promise<{
+            ok?: boolean;
+            lamports?: number;
+            balanceLamports?: number;
+            selfFunded?: boolean;
+            estimatedRentLamports?: number;
+          }>,
+      )
       .then((d) => {
         if (!alive || !d.ok) return;
         if (typeof d.lamports === "number") setFeeQuote({ lamports: d.lamports });
         setWalletLamports(typeof d.balanceLamports === "number" ? d.balanceLamports : null);
+        setSelfFunded(d.selfFunded === true);
+        if (typeof d.estimatedRentLamports === "number") setEstimatedRentLamports(d.estimatedRentLamports);
       })
       .catch(() => {
         /* fall back to the conservative quote below */
@@ -321,8 +342,21 @@ export function FlatCreatePage() {
         feeLamports?: number;
         blockhash?: string;
         lastValidBlockHeight?: number;
+        selfFunded?: boolean;
+        estimatedRentLamports?: number;
       };
+      if (built.selfFunded === true) {
+        setSelfFunded(true);
+        if (typeof built.estimatedRentLamports === "number") setEstimatedRentLamports(built.estimatedRentLamports);
+      }
       if (!res.ok || !built.ok || !built.transaction || !built.mint) throw new Error(built.error || "Could not prepare token");
+      const isSelfFunded = built.selfFunded === true;
+      if (isSelfFunded && !selfFunded && passkey) {
+        const rent = rentSolLabel(built.estimatedRentLamports ?? estimatedRentLamports);
+        throw new Error(
+          `Free launch treasury just ran low — you'll pay ${rent} network rent + ${FLAT_LAUNCH_FEE_USD} launch fee directly. Tap Create again to confirm.`,
+        );
+      }
 
       const verifyExpect = {
         user: publicKey,
@@ -334,6 +368,7 @@ export function FlatCreatePage() {
         lockMetadata,
         feeLamports: typeof built.feeLamports === "number" ? built.feeLamports : undefined,
         quotedFeeLamports: feeQuote?.lamports ?? null,
+        selfFunded: isSelfFunded,
       };
 
       const rawBytes = Uint8Array.from(Buffer.from(built.transaction, "base64"));
@@ -524,8 +559,13 @@ export function FlatCreatePage() {
 
   const feeLamports = feeQuote?.lamports ?? flatLaunchFeeLamports(FAIR_LAUNCH_FEE_FALLBACK_SOL_USD);
   const feeSolLabel = "~" + formatFeeSol(feeLamports) + " SOL";
-  const insufficientFee =
-    Boolean(publicKey) && walletLamports !== null && walletLamports < flatLaunchFeeRequiredBalance(feeLamports);
+  const selfFundedShortfall =
+    selfFunded && publicKey && walletLamports !== null
+      ? computeShortfall(flatSelfFundedRequired(feeLamports, estimatedRentLamports), walletLamports)
+      : null;
+  const insufficientFee = selfFunded
+    ? selfFundedShortfall !== null
+    : Boolean(publicKey) && walletLamports !== null && walletLamports < flatLaunchFeeRequiredBalance(feeLamports);
   const idleLabel = "Create token — $" + FLAT_LAUNCH_FEE_USD;
   const primaryLabel = !publicKey
     ? walletLoading
@@ -550,7 +590,9 @@ export function FlatCreatePage() {
               <AnimatedIcon icon={Sparkles} size={26} className="text-orange-500" />
               <h1 className="text-2xl font-bold tracking-tight">Create a token</h1>
               <p className="text-xs sm:text-sm text-gray-500 dark:text-white/50">
-                No bonding curve, no LP. ${FLAT_LAUNCH_FEE_USD} launch fee ({feeSolLabel}); sol.new pays the network costs.{" "}
+                {selfFunded
+                  ? `No bonding curve, no LP. ${FLAT_LAUNCH_FEE_USD} launch fee (${feeSolLabel}) + ${rentSolLabel(estimatedRentLamports)} network rent. `
+                  : `No bonding curve, no LP. ${FLAT_LAUNCH_FEE_USD} launch fee (${feeSolLabel}); sol.new pays the network costs. `}
                 <Link href="/manage" className={`${btnUtility} !min-h-[36px] ml-1 align-middle`} data-testid="create-manage-header">
                   Manage a token
                 </Link>
@@ -558,6 +600,15 @@ export function FlatCreatePage() {
             </div>
 
             <LaunchTypeChoice active="flat" />
+
+            {selfFunded && (
+              <div
+                data-testid="flat-self-funded-banner"
+                className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs font-medium text-amber-700 dark:text-amber-300"
+              >
+                {selfFundedBannerCopy("flat", estimatedRentLamports)}
+              </div>
+            )}
 
             {fromMeme && (
               <div data-testid="from-meme-note" className="flex items-center gap-2 rounded-xl border border-violet-500/30 bg-violet-500/10 px-3 py-2 text-xs font-medium text-violet-700 dark:text-violet-300">
@@ -745,11 +796,15 @@ export function FlatCreatePage() {
 
             </div>
             <p className="text-center text-[11px] text-gray-500 dark:text-white/45">
-              ${FLAT_LAUNCH_FEE_USD} Flat launch fee ({feeSolLabel}), paid in the same transaction. sol.new pays the network costs.
+              {selfFunded
+                ? `${FLAT_LAUNCH_FEE_USD} Flat launch fee (${feeSolLabel}) + ${rentSolLabel(estimatedRentLamports)} network rent, paid in the same transaction.`
+                : `${FLAT_LAUNCH_FEE_USD} Flat launch fee (${feeSolLabel}), paid in the same transaction. sol.new pays the network costs.`}
             </p>
             {insufficientFee && (
               <p className="text-center text-xs text-amber-600 dark:text-amber-400" data-testid="flat-fee-insufficient">
-                {flatLaunchFeeInsufficientMessage(feeLamports, walletLamports ?? 0)}
+                {selfFunded && selfFundedShortfall
+                  ? insufficientSolMessage("flat", selfFundedShortfall)
+                  : flatLaunchFeeInsufficientMessage(feeLamports, walletLamports ?? 0)}
               </p>
             )}
 
