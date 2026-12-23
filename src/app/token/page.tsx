@@ -568,7 +568,7 @@ function StylePicker({ onSelect }: { onSelect: (s: Exclude<Style, "pick">) => vo
             <span className="block font-bold text-gray-900 dark:text-white">Just a token, no curve</span>
             <span className="block text-xs text-gray-500 dark:text-white/40 mt-0.5">Name, ticker, logo, supply, socials. No LP.</span>
           </span>
-          <span className="text-xs font-mono text-orange-500">Free</span>
+          <span className="text-xs font-mono text-orange-500">$1</span>
         </Link>
 
         <Link

@@ -44,7 +44,7 @@ async function flatTokenRow() {
     id: "flat_token_create",
     label: "Flat token create (/create)",
     sol: +(lamports * LAMPORT).toFixed(6),
-    note: `rent for mint ${FLAT_SIZES.mint}B + metadata ${FLAT_SIZES.metadata}B + ATA ${FLAT_SIZES.ata}B + 2 signatures${live ? "" : " (cached rent)"} — sol.new pays it; LP is extra on /pool`,
+    note: `rent for mint ${FLAT_SIZES.mint}B + metadata ${FLAT_SIZES.metadata}B + ATA ${FLAT_SIZES.ata}B + 2 signatures${live ? "" : " (cached rent)"} — sol.new pays it; the creator pays a $1 Flat launch fee in SOL (live price) in the same tx; LP is extra on /pool`,
   };
 }
 

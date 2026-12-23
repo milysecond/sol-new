@@ -12,6 +12,7 @@ const suites = [
   { entry: "src/lib/fair-launch.test.ts", out: "fair-test.mjs" },
   { entry: "src/lib/fair-settlement-tx.test.ts", out: "fair-settlement-test.mjs" },
   { entry: "src/lib/fair-launch-fee.test.ts", out: "fair-fee-test.mjs" },
+  { entry: "src/lib/flat-launch-fee.test.ts", out: "flat-fee-test.mjs" },
 ];
 
 const outfiles = [];

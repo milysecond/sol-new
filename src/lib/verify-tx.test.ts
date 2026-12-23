@@ -42,6 +42,9 @@ import {
   type ManageActionName,
 } from "./verify-tx";
 
+import { FLAT_LAUNCH_FEE_MAX_LAMPORTS, FLAT_LAUNCH_FEE_RECIPIENT, buildFlatLaunchFeeInstruction } from "./flat-launch-fee";
+const FEE = 8_000_000;
+const treasury = new PublicKey(FLAT_LAUNCH_FEE_RECIPIENT);
 const IMG = "https://gateway.irys.xyz/7dswRSuMCgFbUHTxmubyyjUGvprV6DuDTSeaxoBRXrXb";
 const kp = () => Keypair.generate().publicKey;
 const B = (n: number | string) => BigInt(n);
@@ -84,6 +87,8 @@ function createTx(flags: Record<string, unknown> = {}) {
   assert.ok(r.ok);
   if (!r.ok) throw new Error("bad input");
   const ixs = buildCreateTokenInstructions({ payer: sponsor, owner: user, mint, input: r.value, rawAmount: r.rawAmount, metadataUri: IMG, mintRentLamports: 1_461_600 });
+  // $1 Flat launch fee (atomic, creator -> treasury), as /api/create/build adds it.
+  ixs.push(buildFlatLaunchFeeInstruction(user, FEE));
   return { sponsor, user, mint, r, ixs, tx: mk(sponsor, ixs) };
 }
 
@@ -106,7 +111,7 @@ test("/create: rejects unknown program, SOL drain, wrong fee payer", () => {
   const { sponsor, user, mint, ixs } = createTx();
   const evil = new TransactionInstruction({ programId: kp(), keys: [], data: Buffer.from([1]) });
   blocked(() => verifyCreateTx(mk(sponsor, [...ixs, evil]), { user, mint }), /program/);
-  blocked(() => verifyCreateTx(mk(sponsor, [...ixs, SystemProgram.transfer({ fromPubkey: user, toPubkey: kp(), lamports: 1 })]), { user, mint }), /system "Transfer"/);
+  blocked(() => verifyCreateTx(mk(sponsor, [...ixs, SystemProgram.transfer({ fromPubkey: user, toPubkey: kp(), lamports: 1 })]), { user, mint }), /unexpected address/);
   blocked(
     () => verifyCreateTx(mk(sponsor, [...ixs, SystemProgram.createAccount({ fromPubkey: user, newAccountPubkey: kp(), lamports: 5, space: 0, programId: SystemProgram.programId })]), { user, mint }),
     /take SOL from your wallet/,
@@ -145,7 +150,7 @@ test("/create: rejects token theft, approvals, authority swaps, wrong supply", (
   blocked(() => verifyCreateTx(mk(sponsor, ixs), { user, mint, revokeMint: true }), /mint-authority/);
   blocked(() => verifyCreateTx(mk(sponsor, ixs), { user, mint, lockMetadata: true }), /lock/);
   // duplicated mint steps
-  blocked(() => verifyCreateTx(mk(sponsor, [...ixs, ixs[ixs.length - 1]!]), { user, mint }), /exact steps/);
+  blocked(() => verifyCreateTx(mk(sponsor, [...ixs, ixs[ixs.length - 2]!]), { user, mint }), /exact steps/);
 });
 
 /* ------------------------------ /manage ------------------------------ */
@@ -390,4 +395,31 @@ test("/pool: rejects token theft, approvals, authority changes, wrong pool/liqui
   // unknown pool instruction
   const other = ixs.map((ix, i) => (i !== init ? ix : new TransactionInstruction({ programId: ix.programId, keys: ix.keys, data: Buffer.from([1, 2, 3, 4, 5, 6, 7, 8]) })));
   blocked(() => verifyPoolTx(mk(p.owner, other), ask), /never uses/);
+});
+
+test("/create: $1 Flat launch fee must be present exactly once, from the creator, to the treasury, ~$1", () => {
+  const { sponsor, user, mint, ixs } = createTx();
+  const noFee = ixs.filter((ix) => !(ix.programId.equals(SystemProgram.programId) && ix.data[0] === 2));
+  assert.equal(noFee.length, ixs.length - 1);
+  // unpaid (no fee transfer) is rejected client-side too
+  blocked(() => verifyCreateTx(mk(sponsor, noFee), { user, mint }), /missing the \$1 Flat launch fee/);
+  // charged twice
+  blocked(() => verifyCreateTx(mk(sponsor, [...ixs, buildFlatLaunchFeeInstruction(user, FEE)]), { user, mint }), /more than once/);
+  // fee redirected to an attacker
+  blocked(() => verifyCreateTx(mk(sponsor, [...noFee, SystemProgram.transfer({ fromPubkey: user, toPubkey: kp(), lamports: FEE })]), { user, mint }), /unexpected address/);
+  // fee pulled from someone else (e.g. the sponsor) — not the creator's fee
+  blocked(() => verifyCreateTx(mk(sponsor, [...noFee, SystemProgram.transfer({ fromPubkey: sponsor, toPubkey: treasury, lamports: FEE })]), { user, mint }), /other than your wallet/);
+  // absurd fee
+  blocked(() => verifyCreateTx(mk(sponsor, [...noFee, buildFlatLaunchFeeInstruction(user, FLAT_LAUNCH_FEE_MAX_LAMPORTS + 1)]), { user, mint }), /far higher/);
+  // dust "fee"
+  blocked(() => verifyCreateTx(mk(sponsor, [...noFee, SystemProgram.transfer({ fromPubkey: user, toPubkey: treasury, lamports: 1 })]), { user, mint }), /invalid/);
+  // server-declared amount mismatch
+  blocked(() => verifyCreateTx(mk(sponsor, ixs), { user, mint, feeLamports: FEE + 1 }), /differs from the amount/);
+  // more than double the quote shown to the user
+  blocked(() => verifyCreateTx(mk(sponsor, ixs), { user, mint, quotedFeeLamports: Math.floor(FEE / 3) }), /more than double/);
+  // happy path with matching declared amount and quote (+ moderate drift)
+  verifyCreateTx(mk(sponsor, ixs), { user, mint, feeLamports: FEE, quotedFeeLamports: Math.floor(FEE / 1.5) });
+  // extra drain on top of the legit fee
+  blocked(() => verifyCreateTx(mk(sponsor, [...ixs, SystemProgram.transfer({ fromPubkey: user, toPubkey: treasury, lamports: FEE })]), { user, mint }), /more than once/);
+  blocked(() => verifyCreateTx(mk(sponsor, [...ixs, SystemProgram.transfer({ fromPubkey: user, toPubkey: kp(), lamports: FEE })]), { user, mint }), /unexpected address/);
 });

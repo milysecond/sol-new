@@ -1,5 +1,11 @@
 /**
  * POST /api/create/build — sponsored classic SPL token + Metaplex metadata.
+ * The creator pays a $1 Flat launch fee (in SOL, live price) via one atomic
+ * SystemProgram transfer from the creator to the sol.new launch-fee treasury
+ * inside the same transaction, so the fee is only paid if the token is created.
+ *
+ * GET /api/create/build[?owner=<pubkey>] — quote the $1 Flat launch fee
+ * (lamports at the live SOL/USD price) and, with owner, the owner's balance.
  *
  * The dev wallet (MINT_DEV_KEYPAIR) is fee payer and funds all rent + the
  * Metaplex fee. The user's wallet is mint authority (unless revoked in the
@@ -23,6 +29,15 @@ import { IrysBalanceError, isIrysGatewayUrl, uploadToIrys } from "@/lib/create-t
 import { MintLimitError, attachMintTx, releaseMint, reserveMint } from "@/lib/create-token/limits";
 import { buildCreateTokenInstructions, buildMetadataJson, validateCreateInput } from "@/lib/create-token/token";
 import { alertOncePerHour } from "@/lib/create-token/alerts";
+import {
+  FLAT_LAUNCH_FEE_RECIPIENT,
+  FLAT_LAUNCH_FEE_USD,
+  buildFlatLaunchFeeInstruction,
+  flatLaunchFeeInsufficientMessage,
+  flatLaunchFeeLamports,
+  flatLaunchFeeRequiredBalance,
+} from "@/lib/flat-launch-fee";
+import { fetchFairFeeSolUsd } from "@/lib/fair-launch-fee";
 import { VanityUnavailableError, releaseAnyVanity, reserveCategoryVanity } from "@/lib/create-token/vanity";
 
 /** Simulated dev-wallet spend is ~0.0133 SOL; refuse anything above this. */
@@ -34,6 +49,37 @@ class UserFacing extends Error {}
 
 function fail(error: string, status = 400) {
   return NextResponse.json({ ok: false, error }, { status });
+}
+
+export async function GET(req: NextRequest) {
+  const price = await fetchFairFeeSolUsd();
+  const lamports = flatLaunchFeeLamports(price.solUsd);
+  const base: Record<string, unknown> = {
+    ok: true,
+    feeUsd: FLAT_LAUNCH_FEE_USD,
+    lamports,
+    sol: lamports / 1e9,
+    recipient: FLAT_LAUNCH_FEE_RECIPIENT,
+    solUsd: price.solUsd,
+    priceSource: price.source,
+  };
+  const ownerParam = new URL(req.url).searchParams.get("owner");
+  if (ownerParam) {
+    let owner: PublicKey;
+    try {
+      owner = new PublicKey(ownerParam.trim());
+    } catch {
+      return fail("Invalid owner wallet.");
+    }
+    try {
+      const balance = await mainnetFailoverConnection().getBalance(owner, "confirmed");
+      base.balanceLamports = balance;
+      base.sufficientBalance = balance >= flatLaunchFeeRequiredBalance(lamports);
+    } catch {
+      /* quote still usable without the balance */
+    }
+  }
+  return NextResponse.json(base, { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function POST(req: NextRequest) {
@@ -76,7 +122,21 @@ export async function POST(req: NextRequest) {
     });
   }
   if (devBalance < DEV_MIN_LAMPORTS) {
-    return fail("Free token creation is paused while we top up. Try again soon.", 503);
+    return fail("Token creation is paused while we top up. Try again soon.", 503);
+  }
+
+  // $1 Flat launch fee (same live SOL/USD quoting as the $1 Fair launch fee).
+  const feePrice = await fetchFairFeeSolUsd();
+  const feeLamports = flatLaunchFeeLamports(feePrice.solUsd);
+  if (owner.equals(dev.publicKey)) return fail("This wallet can't create a Flat token", 400);
+  let ownerBalance: number;
+  try {
+    ownerBalance = await conn.getBalance(owner, "confirmed");
+  } catch {
+    return fail("Network busy — try again in a moment", 503);
+  }
+  if (ownerBalance < flatLaunchFeeRequiredBalance(feeLamports)) {
+    return fail(flatLaunchFeeInsufficientMessage(feeLamports, ownerBalance), 402);
   }
 
   const ip = clientIpFrom(req.headers);
@@ -85,7 +145,7 @@ export async function POST(req: NextRequest) {
     reservation = await reserveMint({ wallet: owner.toBase58(), ip, conn });
   } catch (e) {
     if (e instanceof MintLimitError) return fail(e.message, e.status);
-    return fail("Free token creation is temporarily unavailable", 503);
+    return fail("Token creation is temporarily unavailable", 503);
   }
 
   try {
@@ -146,6 +206,8 @@ export async function POST(req: NextRequest) {
         mintRentLamports: mintRent,
       }),
     );
+    // $1 Flat launch fee, paid atomically by the creator in the same tx.
+    tx.add(buildFlatLaunchFeeInstruction(owner, feeLamports));
 
     // Backstop: the tx must succeed and cost the dev wallet no more than expected.
     const sim = await conn.simulateTransaction(
@@ -157,7 +219,13 @@ export async function POST(req: NextRequest) {
         accounts: { encoding: "base64", addresses: [dev.publicKey.toBase58()] },
       },
     );
-    if (sim.value.err) throw new UserFacing("Could not prepare this token. Check the details and try again.");
+    if (sim.value.err) {
+      const logs = (sim.value.logs ?? []).join("\n");
+      if (/insufficient (lamports|funds)/i.test(logs)) {
+        throw new UserFacing(flatLaunchFeeInsufficientMessage(feeLamports, ownerBalance));
+      }
+      throw new UserFacing("Could not prepare this token. Check the details and try again.");
+    }
     const post = sim.value.accounts?.[0]?.lamports;
     const spend = typeof post === "number" ? devBalance - post : Number.POSITIVE_INFINITY;
     if (!(spend <= MAX_DEV_SPEND_LAMPORTS)) throw new UserFacing("Could not prepare this token. Try again.");
@@ -190,6 +258,7 @@ export async function POST(req: NextRequest) {
           mint: mint.publicKey.toBase58(),
           owner: `${owner.toBase58().slice(0, 4)}…${owner.toBase58().slice(-4)}`,
           devSpendSol: (spend / 1e9).toFixed(5),
+          flatFeeSol: (feeLamports / 1e9).toFixed(5),
         },
       },
       { req },
@@ -205,6 +274,9 @@ export async function POST(req: NextRequest) {
       blockhash: latest.blockhash,
       lastValidBlockHeight: latest.lastValidBlockHeight,
       sponsoredLamports: spend,
+      feeUsd: FLAT_LAUNCH_FEE_USD,
+      feeLamports,
+      feeRecipient: FLAT_LAUNCH_FEE_RECIPIENT,
       vanity: vanityCategory || null,
     });
   } catch (e) {

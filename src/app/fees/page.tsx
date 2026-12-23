@@ -81,8 +81,8 @@ export default function FeesPage() {
             <header className="space-y-2">
               <h1 className="text-3xl font-bold tracking-tight">Fees</h1>
               <p className="text-sm text-gray-500 dark:text-white/50 leading-relaxed">
-                Flat and Curve launches on sol<span className="text-purple-500 dark:text-purple-400">.new</span> are free — we pay
-                the on-chain costs for you. Fair launches cost $1 (paid in SOL).
+                Curve launches on sol<span className="text-purple-500 dark:text-purple-400">.new</span> are free — we pay
+                the on-chain costs for you. Flat and Fair launches cost $1 (paid in SOL).
               </p>
             </header>
 
@@ -119,14 +119,14 @@ export default function FeesPage() {
                   <p className="text-xs text-gray-500 dark:text-white/50 mt-0.5">{m.tagline}</p>
                   <div className="mt-2 divide-y divide-black/5 dark:divide-white/5">
                     <Row label="You pay">
-                      {m.name === "Fair" ? (
+                      {m.name === "Fair" || m.name === "Flat" ? (
                         <>
-                          <span className="font-bold text-green-600 dark:text-green-400" data-testid="fees-fair-you-pay">$1</span>
+                          <span className="font-bold text-green-600 dark:text-green-400" data-testid={m.name === "Fair" ? "fees-fair-you-pay" : "fees-flat-you-pay"}>$1</span>
                           <span className="block text-xs font-mono text-gray-500 dark:text-white/50">
                             {price != null
                               ? "~" + (1 / price).toLocaleString("en-US", { maximumFractionDigits: 5 }) + " SOL"
                               : "paid in SOL"}{" "}
-                            · $1 Fair launch fee
+                            · $1 {m.name} launch fee
                           </span>
                         </>
                       ) : (
