@@ -27,7 +27,8 @@ import { CUSTOM_TEMPLATES } from "@/lib/memes/customTemplates";
 import { DEFAULT_FACES, detectFaceId, sortFaces, type FaceDef } from "@/lib/memes/faces";
 import { CORE_TITLES, prettyMemeName, splitMemeId } from "@/lib/memes/memeLabels";
 import { rankMemeSearch } from "@/lib/memes/memeSearch";
-import { defaultBoxes, getLoggedInUsername, renderLocalMeme, WATERMARK } from "@/lib/memes/renderLocalMeme";
+import { defaultBoxes, getLoggedInUsername, renderLocalMeme, renderLocalMemeBlob, WATERMARK } from "@/lib/memes/renderLocalMeme";
+import { dataUrlToBlob, isAbortError, isMobileDevice } from "@/lib/memes/exportImage";
 import { loadDraft, saveDraft } from "@/lib/memes/draftMemes";
 import { MemeStage } from "@/components/meme-stage";
 import { Navbar } from "@/components/navbar";
@@ -911,17 +912,73 @@ export default function Home() {
     );
   };
 
+  /** Rendered PNG blobs, keyed by the inputs that produced them (one entry). */
+  const blobCacheRef = useRef<{ key: string; blob: Blob } | null>(null);
+  const memeKey = useCallback(() => {
+    if (!selected) return "";
+    return JSON.stringify([selected.id, selected.blank, boxes, texts, brandOn, wmUser]);
+  }, [selected, boxes, texts, brandOn, wmUser]);
+
   const getMemeBlob = useCallback(async (): Promise<Blob> => {
     if (!selected) throw new Error("No meme selected");
-    const dataUrl = preview.startsWith("data:")
-      ? preview
-      : await renderLocalMeme(selected.blank, boxes, texts, { brand: brandOn, username: wmUser });
-    const res = await fetch(dataUrl);
-    const blob = await res.blob();
-    // ensure PNG mime for clipboard/share
-    if (blob.type === "image/png") return blob;
-    return new Blob([await blob.arrayBuffer()], { type: "image/png" });
-  }, [preview, selected, boxes, texts, brandOn, wmUser]);
+    const key = memeKey();
+    const cached = blobCacheRef.current;
+    if (cached && cached.key === key) return cached.blob;
+    let blob: Blob;
+    if (preview.startsWith("data:image/png")) {
+      // preview is already the finished render; decode without fetch(dataUrl)
+      blob = dataUrlToBlob(preview);
+    } else {
+      blob = await renderLocalMemeBlob(selected.blank, boxes, texts, { brand: brandOn, username: wmUser });
+    }
+    if (blob.type !== "image/png") blob = new Blob([await blob.arrayBuffer()], { type: "image/png" });
+    if (!blob.size || blob.size < 100) throw new Error("Empty meme export");
+    blobCacheRef.current = { key, blob };
+    return blob;
+  }, [preview, selected, boxes, texts, brandOn, wmUser, memeKey]);
+
+  /** Start rendering now and return a promise (used to keep the iOS user gesture for Copy). */
+  const startMemeBlob = useCallback((): Promise<Blob> => {
+    const p = getMemeBlob();
+    p.catch(() => {});
+    return p;
+  }, [getMemeBlob]);
+
+  // Pre-render the finished meme so Download/Copy can act immediately on tap (iOS gesture rules)
+  useEffect(() => {
+    if (!selected || !preview.startsWith("data:image/png")) return;
+    const key = memeKey();
+    if (blobCacheRef.current?.key === key) return;
+    try {
+      blobCacheRef.current = { key, blob: dataUrlToBlob(preview) };
+    } catch {
+      /* ignore */
+    }
+  }, [selected, preview, memeKey]);
+
+  /** Inline "long-press to save" sheet shown when programmatic save/copy fails on mobile. */
+  const [saveSheet, setSaveSheet] = useState<{ url: string; revoke: boolean } | null>(null);
+  const closeSaveSheet = useCallback(() => {
+    setSaveSheet((cur) => {
+      if (cur?.revoke) window.setTimeout(() => URL.revokeObjectURL(cur.url), 1000);
+      return null;
+    });
+  }, []);
+  const openSaveSheet = useCallback(async (blob?: Blob | null) => {
+    try {
+      const b = blob ?? (await getMemeBlob());
+      const url = URL.createObjectURL(b);
+      setSaveSheet({ url, revoke: true });
+      setMemeMade(true);
+      return;
+    } catch {
+      /* fall back to whatever preview we have */
+    }
+    if (preview) {
+      setSaveSheet({ url: preview, revoke: false });
+      setMemeMade(true);
+    }
+  }, [getMemeBlob, preview]);
 
   /** Export the finished meme (PNG, downscaled if needed) as a data URL for handoff. */
   const exportMemeDataUrl = useCallback(async (): Promise<string> => {
@@ -980,103 +1037,150 @@ export default function Home() {
     [selected, handoffBusy, exportMemeDataUrl, texts],
   );
 
+  const anchorDownload = (blob: Blob, filename: string) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.type = "image/png";
+    a.rel = "noopener";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    // keep the URL alive for 60s so iOS/mobile browsers finish saving/opening it
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  };
+
   const download = useCallback(async () => {
     if (!selected) return;
+    const filename = `${selected.id}-meme.png`;
+    let blob: Blob | null = null;
     try {
-      const blob = await getMemeBlob();
-      setMemeMade(true);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${selected.id}-meme.png`;
-      a.type = "image/png";
-      a.rel = "noopener";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      // keep URL briefly so Safari finishes the save
-      window.setTimeout(() => URL.revokeObjectURL(url), 2000);
-
-      // mobile: also offer native share sheet as image when available
-      if (
-        typeof navigator !== "undefined" &&
-        typeof navigator.share === "function" &&
-        typeof navigator.canShare === "function"
-      ) {
-        const file = new File([blob], `${selected.id}-meme.png`, {
-          type: "image/png",
-        });
-        if (navigator.canShare({ files: [file] })) {
-          // don't auto-share on desktop download; only if download likely blocked (iOS)
-          const ua = navigator.userAgent || "";
-          if (/iPhone|iPad|iPod|Android/i.test(ua)) {
-            try {
-              await navigator.share({
-                files: [file],
-                title: prettyMemeName(selected.id, selected.name),
-              });
-            } catch {
-              /* user cancelled share */
-            }
-          }
-        }
-      }
+      // use the pre-rendered blob synchronously when available so the iOS share sheet
+      // is opened inside the tap's user gesture
+      const cached = blobCacheRef.current;
+      blob = cached && cached.key === memeKey() ? cached.blob : await getMemeBlob();
     } catch (e) {
       console.error(e);
-      alert("Could not save image");
+      await openSaveSheet(null);
+      return;
     }
-  }, [selected, getMemeBlob]);
+    setMemeMade(true);
+
+    const mobile = isMobileDevice();
+    if (mobile && typeof navigator.share === "function") {
+      const file = new File([blob], filename, { type: "image/png" });
+      let canShareFiles = false;
+      try {
+        canShareFiles =
+          typeof navigator.canShare === "function" && navigator.canShare({ files: [file] });
+      } catch {
+        canShareFiles = false;
+      }
+      if (canShareFiles) {
+        try {
+          await navigator.share({ files: [file], title: prettyMemeName(selected.id, selected.name) });
+          return;
+        } catch (e) {
+          // AbortError = user closed the share sheet: not an error
+          if (isAbortError(e)) return;
+          // share failed (e.g. lost user activation) -> long-press fallback
+          await openSaveSheet(blob);
+          return;
+        }
+      }
+    }
+
+    try {
+      anchorDownload(blob, filename);
+      // iOS ignores the download attribute and just navigates; give a reliable fallback too
+      if (mobile && typeof navigator.share !== "function") await openSaveSheet(blob);
+    } catch (e) {
+      console.error(e);
+      await openSaveSheet(blob);
+    }
+  }, [selected, getMemeBlob, openSaveSheet, memeKey]);
+
+  const markCopied = (msg: string) => {
+    setCopyMsg(msg);
+    setCopied(true);
+    setMemeMade(true);
+    window.setTimeout(() => {
+      setCopied(false);
+      setCopyMsg("Copy image");
+    }, 1600);
+  };
 
   const copyImage = useCallback(async () => {
     if (!selected) return;
-    try {
-      const blob = await getMemeBlob();
-      if (
-        typeof ClipboardItem !== "undefined" &&
-        navigator.clipboard &&
-        typeof navigator.clipboard.write === "function"
-      ) {
-        await navigator.clipboard.write([
-          new ClipboardItem({ "image/png": blob }),
+    const canWrite =
+      typeof ClipboardItem !== "undefined" &&
+      !!navigator.clipboard &&
+      typeof navigator.clipboard.write === "function";
+
+    // Kick off the clipboard write synchronously inside the tap handler, passing the
+    // Promise<Blob> straight to ClipboardItem so iOS Safari keeps the user gesture.
+    let writePromise: Promise<void> | null = null;
+    const blobPromise = startMemeBlob();
+    if (canWrite) {
+      try {
+        writePromise = navigator.clipboard.write([
+          new ClipboardItem({ "image/png": blobPromise }),
         ]);
-        setCopyMsg("Image copied");
-        setCopied(true);
-        setMemeMade(true);
-        window.setTimeout(() => {
-          setCopied(false);
-          setCopyMsg("Copy image");
-        }, 1600);
-        return;
+      } catch {
+        writePromise = null; // browser rejects Promise-valued ClipboardItem
       }
-      // fallback: open image in new tab so user can long-press save/copy
-      const url = URL.createObjectURL(blob);
-      window.open(url, "_blank", "noopener,noreferrer");
-      window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
-      setCopyMsg("Opened image");
-      setCopied(true);
-      setMemeMade(true);
-      window.setTimeout(() => {
-        setCopied(false);
-        setCopyMsg("Copy image");
-      }, 1600);
+    }
+
+    if (writePromise) {
+      try {
+        await writePromise;
+        markCopied("Image copied");
+        return;
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    let blob: Blob | null = null;
+    try {
+      blob = await blobPromise;
     } catch (e) {
       console.error(e);
-      // last resort share sheet
-      try {
-        const blob = await getMemeBlob();
-        const file = new File([blob], `${selected.id}-meme.png`, {
-          type: "image/png",
-        });
-        if (navigator.share) {
-          await navigator.share({ files: [file], title: prettyMemeName(selected.id, selected.name) });
-          return;
-        }
-      } catch {
-        /* ignore */
-      }
-      alert("Copy image not supported in this browser — use Download image");
+      await openSaveSheet(null);
+      return;
     }
-  }, [selected, getMemeBlob]);
+
+    if (canWrite && !writePromise) {
+      // fallback: resolved Blob
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+        markCopied("Image copied");
+        return;
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    if (isMobileDevice()) {
+      await openSaveSheet(blob);
+      return;
+    }
+
+    // desktop fallback: open image in new tab
+    try {
+      const url = URL.createObjectURL(blob);
+      const w = window.open(url, "_blank", "noopener,noreferrer");
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      if (w) {
+        markCopied("Opened image");
+        return;
+      }
+    } catch {
+      /* ignore */
+    }
+    await openSaveSheet(blob);
+  }, [selected, startMemeBlob, openSaveSheet]);
 
   /** Prefer native image share; fall back to open compose with deep link */
   const shareNativeImage = useCallback(
@@ -1725,6 +1829,39 @@ export default function Home() {
                 Unlock
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {saveSheet && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Save meme"
+          data-testid="meme-save-sheet"
+          className="fixed inset-0 z-[120] flex items-end justify-center bg-black/70 p-0 backdrop-blur-sm md:items-center md:p-6"
+          onClick={closeSaveSheet}
+        >
+          <div
+            className="w-full max-w-md rounded-t-3xl border border-black/10 bg-white p-4 text-gray-900 shadow-2xl dark:border-white/10 dark:bg-[#151221] dark:text-white md:rounded-3xl"
+            style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <p className="text-center text-base font-bold">Long-press image to Save or Copy</p>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={saveSheet.url}
+              alt="Your finished meme"
+              className="mx-auto mt-3 max-h-[60vh] w-auto max-w-full rounded-xl"
+              style={{ WebkitTouchCallout: "default" }}
+            />
+            <button
+              type="button"
+              onClick={closeSaveSheet}
+              className="mt-4 inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-violet-600 px-4 text-base font-bold text-white active:bg-violet-500"
+            >
+              Close
+            </button>
           </div>
         </div>
       )}
