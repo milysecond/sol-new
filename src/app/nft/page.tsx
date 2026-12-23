@@ -3,6 +3,8 @@
 
 import { fastIpfsUrl } from "@/lib/ipfs";
 import { useState, useRef, useCallback } from "react";
+import { useMemeHandoffPrefill } from "@/lib/use-meme-handoff";
+import { clearMemeHandoff } from "@/lib/meme-handoff";
 import { PromoInput } from "@/components/promo-input";
 import { Navbar } from "@/components/navbar";
 import { ConnectGate } from "@/components/connect-gate";
@@ -71,6 +73,16 @@ export default function NftPage() {
     setImageFile(file);
     setImagePreview(URL.createObjectURL(file));
   };
+
+  // Came from /memes: preload the finished meme + suggested name/description.
+  const [fromMeme, setFromMeme] = useState(false);
+  useMemeHandoffPrefill("nft", (h) => {
+    setImageFile(h.file);
+    setImagePreview(h.preview);
+    if (h.name) setName((n) => n || h.name);
+    if (h.description) setDescription((d) => d || h.description);
+    setFromMeme(true);
+  });
   const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) acceptImage(file);
@@ -230,6 +242,7 @@ export default function NftPage() {
 
       setResult({ imageUrl: displayUrl, metadataUri, mint: mintAddress, assetId, signature, type: mintType });
       setStatus("done");
+      clearMemeHandoff();
       await refreshBalance();
     } catch (e: any) {
       setError(friendlyError(e, "We couldn't mint your NFT. Please try again."));
@@ -257,6 +270,12 @@ export default function NftPage() {
               <p className="text-gray-500 dark:text-white/50 text-sm">Turn any image into a Solana NFT.</p>
             </div>
 
+            {fromMeme && (
+              <div data-testid="from-meme-note" className="flex items-center gap-2 rounded-xl border border-violet-500/30 bg-violet-500/10 px-3 py-2 text-xs font-medium text-violet-700 dark:text-violet-300">
+                Your meme from sol.new/memes is loaded — just review and continue.
+              </div>
+            )}
+            
             {status === "done" && result ? (
               <FadeIn><div className="space-y-4">
                 <div className="bg-black/5 dark:bg-white/5 border border-green-500/30 rounded-xl p-6 space-y-4">

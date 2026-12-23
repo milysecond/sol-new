@@ -1,4 +1,6 @@
 "use client";
+import { useMemeHandoffPrefill } from "@/lib/use-meme-handoff";
+import { clearMemeHandoff } from "@/lib/meme-handoff";
 
 import { SocialLinksInput } from "@/components/social-links-input";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -203,6 +205,17 @@ export function FlatCreatePage() {
     setImagePreview(URL.createObjectURL(file));
   }, []);
 
+  // Came from /memes: preload the finished meme + suggested name/ticker/description.
+  const [fromMeme, setFromMeme] = useState(false);
+  useMemeHandoffPrefill("token", (h) => {
+    acceptImage(h.file);
+    if (h.name) setName((n) => n || h.name);
+    const sym = h.symbol || "";
+    if (sym) setSymbol((s) => s || sym);
+    if (h.description) setDescription((d) => d || h.description);
+    setFromMeme(true);
+  });
+
   const busy = status !== "idle" && status !== "error" && status !== "done";
   const nameBytes = new TextEncoder().encode(name.trim()).length;
   const symbolBytes = new TextEncoder().encode(symbol.trim()).length;
@@ -395,6 +408,7 @@ export function FlatCreatePage() {
         symbol: symbol.trim().toUpperCase(),
       });
       setStatus("done");
+      clearMemeHandoff();
       void refreshBalance();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -545,6 +559,12 @@ export function FlatCreatePage() {
 
             <LaunchTypeChoice active="flat" />
 
+            {fromMeme && (
+              <div data-testid="from-meme-note" className="flex items-center gap-2 rounded-xl border border-violet-500/30 bg-violet-500/10 px-3 py-2 text-xs font-medium text-violet-700 dark:text-violet-300">
+                Your meme from sol.new/memes is loaded — just review and continue.
+              </div>
+            )}
+            
             <div className="space-y-4">
             <div className="flex gap-3 items-start">
               <ImageDropZone onImage={acceptImage} enabled={!busy}>

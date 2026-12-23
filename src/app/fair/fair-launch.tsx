@@ -1,4 +1,6 @@
 "use client";
+import { useMemeHandoffPrefill } from "@/lib/use-meme-handoff";
+import { clearMemeHandoff } from "@/lib/meme-handoff";
 
 import { useState, useRef, useEffect } from "react";
 import Link from "next/link";
@@ -227,6 +229,17 @@ export function FairLaunchPage() {
     reader.readAsDataURL(file);
   };
 
+  // Came from /memes: preload the finished meme + suggested name/ticker/description.
+  const [fromMeme, setFromMeme] = useState(false);
+  useMemeHandoffPrefill("token", (h) => {
+    acceptImage(h.file);
+    if (h.name) setName((n) => n || h.name);
+    const sym = h.symbol || "";
+    if (sym) setSymbol((s) => s || sym);
+    if (h.description) setDescription((d) => d || h.description);
+    setFromMeme(true);
+  });
+
   const busy = stage === "uploading" || stage === "paying" || stage === "launching";
   const feeLamports = feeQuote?.lamports ?? fairLaunchFeeLamports(null);
   const feeLabel = "$" + FAIR_LAUNCH_FEE_USD + " (~" + formatFeeSol(feeLamports) + " SOL)";
@@ -414,6 +427,7 @@ export function FairLaunchPage() {
             : claimHours * 3600,
       });
       setStage("done");
+      clearMemeHandoff();
     } catch (err: unknown) {
       setError(friendlyError(err));
       setStage("error");
@@ -489,6 +503,12 @@ export function FairLaunchPage() {
 
             <LaunchTypeChoice active="fair" />
 
+            {fromMeme && (
+              <div data-testid="from-meme-note" className="flex items-center gap-2 rounded-xl border border-violet-500/30 bg-violet-500/10 px-3 py-2 text-xs font-medium text-violet-700 dark:text-violet-300">
+                Your meme from sol.new/memes is loaded — just review and continue.
+              </div>
+            )}
+            
             {/* Hero */}
             <div className="space-y-1.5">
               <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-green-600 dark:text-green-400 bg-green-500/10 border border-green-500/20 rounded-full px-2.5 py-0.5">
