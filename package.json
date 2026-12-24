@@ -20,6 +20,7 @@
     "test:curve": "node scripts/test-curve.mjs",
     "test:self-funded": "node scripts/test-self-funded.mjs",
     "test:free-quota": "node scripts/test-free-quota.mjs",
+    "test:launch-abuse": "node scripts/test-launch-abuse.mjs",
     "test:claim-fees": "node scripts/test-claim-fees.mjs",
     "test:manage": "node scripts/test-manage-token.mjs",
     "test:pool": "node scripts/test-pool.mjs",

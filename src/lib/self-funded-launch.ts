@@ -93,10 +93,15 @@ export function selfFundedBannerCopy(
   const rent = rentSolLabel(
     rentLamports ?? (kind === "curve" ? CURVE_SELF_FUNDED_RENT_LAMPORTS : FLAT_SELF_FUNDED_RENT_LAMPORTS),
   );
+  if (reason === "flat") {
+    return `Flat launches are self-funded — you pay ${rent} network rent + the $1 launch fee directly.`;
+  }
   const why =
     reason === "daily_limit"
       ? `Today's ${FREE_DAILY_LIMIT} free launches are used up`
-      : "Free launch treasury is temporarily empty";
+      : reason === "region"
+        ? "Free launches aren't available in your region"
+        : "Free launch treasury is temporarily empty";
   if (kind === "curve") {
     return `${why} — you'll pay ${rent} network rent directly to launch now.`;
   }
@@ -107,14 +112,19 @@ export function selfFundedBannerCopy(
 // ─── Global daily free-launch quota (UTC day) ────────────────────────────────
 
 /**
- * Global free (sponsored) launches per UTC day, shared by Curve (/curve) and
- * Flat (/create?type=flat): both spend devWk SOL, so they draw from one pool.
+ * Global free (sponsored) launches per UTC day for Curve (/curve) only. Flat
+ * (/create?type=flat) is never sponsored: the creator always pays rent.
  * Once 24 sponsored launches are used today, further launches fall back to
  * self-funded (creator pays rent) until 00:00 UTC.
  */
 export const FREE_DAILY_LIMIT = 24;
 
-export type SelfFundedReason = "low_balance" | "daily_limit";
+export type SelfFundedReason = "low_balance" | "daily_limit" | "region" | "flat";
+
+/** Parse a selfFundedReason value from an API response (null if unknown). */
+export function parseSelfFundedReason(v: unknown): SelfFundedReason | null {
+  return v === "daily_limit" || v === "low_balance" || v === "region" || v === "flat" ? v : null;
+}
 
 /** Unix seconds of 00:00 UTC for the UTC day containing nowMs. */
 export function utcDayStartSec(nowMs: number = Date.now()): number {

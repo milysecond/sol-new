@@ -1,5 +1,5 @@
 /**
- * Daily free-launch quota (24 per UTC day, Curve + Flat shared) — Turso-backed
+ * Daily free-launch quota (24 per UTC day, Curve only; Flat is always self-funded) — Turso-backed
  * reservation tests against a local libsql file DB (offline).
  */
 process.env.TURSO_URL = "file:/tmp/snpm124-quota-test.db";
@@ -26,7 +26,7 @@ before(async () => {
 
 test("0..23 sponsored launches today are free; the 25th falls back to self-funded", async () => {
   for (let i = 1; i <= FREE_DAILY_LIMIT; i++) {
-    const r = await reserve(i % 2 ? "curve" : "create");
+    const r = await reserve("curve");
     assert.equal(r.dailyLimitReached, false, "launch " + i + " should be sponsored");
     const used = await countSponsoredFreeToday();
     assert.equal(used, i);
@@ -38,8 +38,17 @@ test("0..23 sponsored launches today are free; the 25th falls back to self-funde
   const row = await db.execute({ sql: "SELECT self_funded FROM curve_launches WHERE id = ?", args: [over.id] });
   assert.equal(Number(row.rows[0]!.self_funded), 1, "over-quota reservation recorded as self_funded = 1");
   assert.equal(await countSponsoredFreeToday(), 24, "over-quota launch does not consume the free quota");
-  const overFlat = await reserve("create");
-  assert.equal(overFlat.dailyLimitReached, true, "Flat shares the same 24/day pool");
+});
+
+test("Flat is never sponsored: Flat builds are recorded self-funded and never consume the Curve quota", async () => {
+  const before = await countSponsoredFreeToday();
+  for (let i = 0; i < 3; i++) {
+    const r = await reserve("create");
+    assert.equal(r.dailyLimitReached, false);
+    const row = await db.execute({ sql: "SELECT self_funded FROM create_mints WHERE id = ?", args: [r.id] });
+    assert.equal(Number(row.rows[0]!.self_funded), 1, "Flat reservation recorded as self_funded = 1");
+  }
+  assert.equal(await countSponsoredFreeToday(), before, "Flat launches do not consume the 24/day Curve quota");
 });
 
 test("self_funded = 1 launches do not consume the 24/day free quota", async () => {

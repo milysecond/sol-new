@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse, after } from "next/server";
+import { BANNED_WALLET_ERROR, isWalletBannedFromLaunch } from "@/lib/launch-abuse";
 import { notifyEvent, notifyTokenLaunch } from "@/lib/notify";
 import { launchTypeLabel } from "@/lib/launch-type";
 import { Connection, Keypair, PublicKey } from "@solana/web3.js";
@@ -160,6 +161,11 @@ export async function POST(req: NextRequest) {
     if (!PublicKey.isOnCurve(creatorPk.toBytes())) throw new Error("off-curve");
   } catch {
     return fail("Connect a wallet to receive your 1% creator supply.");
+  }
+
+  // Launch-abuse guard: banned spam-ring wallets cannot launch at all.
+  if (isWalletBannedFromLaunch(creatorPk.toBase58())) {
+    return NextResponse.json({ ok: false, error: BANNED_WALLET_ERROR }, { status: 403 });
   }
 
   const minDepositSol =

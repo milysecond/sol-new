@@ -30,6 +30,7 @@ import {
   computeShortfall,
   curveSelfFundedRequired,
   insufficientSolMessage,
+  parseSelfFundedReason,
   rentSolLabel,
   selfFundedBannerCopy,
   type SelfFundedReason,
@@ -137,7 +138,7 @@ export function CurveLaunchPage() {
         setFunding({
           selfFunded: d.selfFunded === true,
           selfFundedReason:
-            d.selfFundedReason === "daily_limit" || d.selfFundedReason === "low_balance" ? d.selfFundedReason : null,
+            parseSelfFundedReason(d.selfFundedReason),
           estimatedRentLamports:
             typeof d.estimatedRentLamports === "number" ? d.estimatedRentLamports : CURVE_SELF_FUNDED_RENT_LAMPORTS,
           balanceLamports: typeof d.balanceLamports === "number" ? d.balanceLamports : null,

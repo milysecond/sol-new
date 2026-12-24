@@ -45,7 +45,8 @@ export const CURVE_LIMITS = {
 export type SponsoredKind = "create" | "curve";
 const TABLE: Record<SponsoredKind, string> = { create: "create_mints", curve: "curve_launches" };
 const LIMITS: Record<SponsoredKind, typeof MINT_LIMITS> = { create: MINT_LIMITS, curve: CURVE_LIMITS };
-const KINDS: SponsoredKind[] = ["create", "curve"];
+/** The 24/UTC-day free quota is Curve-only: Flat is always self-funded. */
+const FREE_QUOTA_KINDS: SponsoredKind[] = ["curve"];
 const NOUN: Record<SponsoredKind, string> = { create: "free token creations", curve: "free curve launches" };
 
 /** Legacy blockhashes live ~60–90 s; anything older that hasn't landed is dead. */
@@ -152,7 +153,8 @@ async function resolvePending(conn: Connection, nowSec: number, kind: SponsoredK
 }
 
 /**
- * Sponsored (self_funded = 0) Curve + Flat launches so far in the current UTC day
+ * Sponsored (self_funded = 0) Curve launches so far in the current UTC day
+ * (Curve-only quota; Flat is never sponsored)
  * that are landed, or still-pending and younger than the blockhash lifetime.
  * Optionally always include reservation includeId (the row being decided).
  */
@@ -164,7 +166,7 @@ export async function countSponsoredFreeToday(opts: {
   const nowSec = opts.nowSec ?? Math.floor(Date.now() / 1000);
   const dayStart = utcDayStartSec(nowSec * 1000);
   let total = 0;
-  for (const kind of KINDS) {
+  for (const kind of FREE_QUOTA_KINDS) {
     const t = TABLE[kind];
     await ensureTable(kind);
     if (opts.conn) await resolvePending(opts.conn, nowSec, kind).catch(() => {});
@@ -200,7 +202,8 @@ export async function reserveMint(opts: {
   selfFunded?: boolean;
 }): Promise<MintReservation> {
   const kind = opts.kind ?? "create";
-  const selfFunded = opts.selfFunded === true;
+  // Flat is never sponsored: always record Flat builds as self-funded.
+  const selfFunded = opts.selfFunded === true || kind === "create";
   const t = TABLE[kind];
   const L = LIMITS[kind];
   const nowSec = Math.floor(Date.now() / 1000);
@@ -246,7 +249,7 @@ export async function reserveMint(opts: {
     await releaseMint(id, kind);
     throw new MintLimitError("Free launches are temporarily unavailable. Try again in a minute.", 503);
   }
-  // Global daily free quota (24 per UTC day, Curve + Flat combined).
+  // Global daily free quota (24 per UTC day, Curve only).
   let usedToday: number;
   try {
     usedToday = await countSponsoredFreeToday({ includeId: id, nowSec });
