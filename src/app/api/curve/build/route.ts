@@ -46,6 +46,11 @@ import {
   type SelfFundedReason,
 } from "@/lib/self-funded-launch";
 import {
+  BANNED_WALLET_ERROR,
+  anyWalletBannedFromLaunch,
+  isCountrySelfFundedOnly,
+} from "@/lib/launch-abuse";
+import {
   CURVE_MAX_SPEND_LAMPORTS,
   CURVE_SPONSOR,
   DBC_PARTNER_CONFIG_MAINNET,
@@ -85,6 +90,13 @@ export async function POST(req: NextRequest) {
     return fail("Connect a wallet first");
   }
 
+  // Launch-abuse guard: banned spam-ring wallets cannot launch at all.
+  if (anyWalletBannedFromLaunch(owner.toBase58(), body.creator, body.wallet, body.payer)) {
+    return NextResponse.json({ ok: false, error: BANNED_WALLET_ERROR }, { status: 403 });
+  }
+  // Regions with free launches disabled (e.g. Indonesia) are always self-funded.
+  const regionSelfFundedOnly = isCountrySelfFundedOnly(req);
+
   // Curve tokens are fixed by the config: 1B supply, 6 decimals, immutable metadata.
   const v = validateCreateInput({ ...body, supply: DEFAULT_SUPPLY, decimals: DEFAULT_DECIMALS });
   if (!v.ok) return fail(v.error);
@@ -122,12 +134,14 @@ export async function POST(req: NextRequest) {
     });
   }
   // Reserve floor reached: don't block — fall back to the creator paying rent (self-funded).
-  let selfFunded = decideSelfFunded(devBalance, body.selfFunded, DEV_MIN_LAMPORTS);
-  let selfFundedReason: SelfFundedReason | null = selfFunded
-    ? sponsorBelowFloor(devBalance, DEV_MIN_LAMPORTS)
-      ? "low_balance"
-      : null
-    : null;
+  let selfFunded = regionSelfFundedOnly || decideSelfFunded(devBalance, body.selfFunded, DEV_MIN_LAMPORTS);
+  let selfFundedReason: SelfFundedReason | null = regionSelfFundedOnly
+    ? "region"
+    : selfFunded
+      ? sponsorBelowFloor(devBalance, DEV_MIN_LAMPORTS)
+        ? "low_balance"
+        : null
+      : null;
   let ownerBalance = 0;
   const loadOwnerBalance = async (): Promise<boolean> => {
     try {
@@ -341,6 +355,7 @@ export async function POST(req: NextRequest) {
  * creator pays the network rent from their own wallet.
  */
 export async function GET(req: NextRequest) {
+  const regionSelfFundedOnly = isCountrySelfFundedOnly(req);
   const headers = { "Cache-Control": "no-store" };
   if (!devWalletConfigured()) return fail("Launching is not configured yet", 503);
   const dev = loadDevWallet();
@@ -360,8 +375,14 @@ export async function GET(req: NextRequest) {
   const quota = freeDailyQuota(usedToday ?? 0);
   const dailyReached = usedToday !== null && dailyFreeLimitReached(usedToday);
   const lowBalance = sponsorBelowFloor(devBalance, DEV_MIN_LAMPORTS);
-  const selfFunded = lowBalance || dailyReached;
-  const selfFundedReason: SelfFundedReason | null = lowBalance ? "low_balance" : dailyReached ? "daily_limit" : null;
+  const selfFunded = regionSelfFundedOnly || lowBalance || dailyReached;
+  const selfFundedReason: SelfFundedReason | null = regionSelfFundedOnly
+    ? "region"
+    : lowBalance
+      ? "low_balance"
+      : dailyReached
+        ? "daily_limit"
+        : null;
   const out: Record<string, unknown> = {
     ok: true,
     selfFunded,
@@ -369,6 +390,9 @@ export async function GET(req: NextRequest) {
     selfFundedReason,
     ...quota,
     freeQuotaKnown: usedToday !== null,
+    sponsored: !selfFunded,
+    selfFundedOnly: regionSelfFundedOnly,
+    regionSelfFundedOnly,
     estimatedRentLamports: CURVE_SELF_FUNDED_RENT_LAMPORTS,
     requiredLamports: selfFunded ? curveSelfFundedRequired() : 0,
   };

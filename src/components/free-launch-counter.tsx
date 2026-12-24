@@ -5,6 +5,7 @@ import {
   FREE_DAILY_LIMIT,
   formatResetCountdown,
   freeCounterLabel,
+  parseSelfFundedReason,
   type SelfFundedReason,
 } from "@/lib/self-funded-launch";
 
@@ -21,7 +22,7 @@ export type FreeLaunchQuotaView = {
 export function parseFreeLaunchQuota(d: Record<string, unknown> | null | undefined): FreeLaunchQuotaView | null {
   if (!d || typeof d.freeRemainingToday !== "number" || typeof d.freeResetsAt !== "string") return null;
   const limit = typeof d.freeDailyLimit === "number" ? d.freeDailyLimit : FREE_DAILY_LIMIT;
-  const reason = d.selfFundedReason === "daily_limit" || d.selfFundedReason === "low_balance" ? d.selfFundedReason : null;
+  const reason = parseSelfFundedReason(d.selfFundedReason);
   return {
     freeDailyLimit: limit,
     freeUsedToday: typeof d.freeUsedToday === "number" ? d.freeUsedToday : Math.max(0, limit - d.freeRemainingToday),
@@ -74,6 +75,8 @@ export function FreeLaunchCounter({
 
   let note: string | null = null;
   if (exhausted) note = "You can still launch by " + pays + ".";
+  else if (selfFunded && quota?.selfFundedReason === "region")
+    note = "Free launches aren't available in your region — you can still launch by " + pays + ".";
   else if (selfFunded && quota?.selfFundedReason !== "daily_limit")
     note = "Free launches are paused — you can still launch by " + pays + ".";
 
@@ -112,7 +115,7 @@ export function FreeLaunchCounter({
         />
       </div>
       <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px] text-gray-500 dark:text-white/50">
-        <span className="min-w-0">{note ?? "Curve + Flat share " + limit + " free launches per day."}</span>
+        <span className="min-w-0">{note ?? limit + " free Curve launches per day."}</span>
         <span className="shrink-0" suppressHydrationWarning>
           {resetExact}
         </span>

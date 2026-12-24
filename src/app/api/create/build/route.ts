@@ -23,7 +23,7 @@ import { mainnetFailoverConnection, mainnetRpcCall } from "@/lib/rpc-server";
 import { COMPUTE_BUDGET_PROGRAM_ID, buildV1Transaction } from "@/lib/solana-v1-tx";
 import { clientIpFrom } from "@/lib/rate-limit";
 import { notifyEvent } from "@/lib/notify";
-import { DEV_ALERT_LAMPORTS, DEV_MIN_LAMPORTS, devWalletConfigured, loadDevWallet } from "@/lib/create-token/dev-wallet";
+import { DEV_ALERT_LAMPORTS, devWalletConfigured, loadDevWallet } from "@/lib/create-token/dev-wallet";
 import { IrysBalanceError, isIrysGatewayUrl, uploadToIrys } from "@/lib/create-token/irys";
 import { MintLimitError, attachMintTx, countSponsoredFreeToday, releaseMint, reserveMint } from "@/lib/create-token/limits";
 import {
@@ -49,15 +49,17 @@ import {
   FLAT_SELF_FUNDED_RENT_LAMPORTS,
   SELF_FUNDED_FEE_BUFFER_LAMPORTS,
   computeShortfall,
-  decideSelfFunded,
   flatSelfFundedRequired,
   fundingModeFor,
   insufficientSolPayload,
-  sponsorBelowFloor,
-  dailyFreeLimitReached,
   freeDailyQuota,
   type SelfFundedReason,
 } from "@/lib/self-funded-launch";
+import {
+  BANNED_WALLET_ERROR,
+  anyWalletBannedFromLaunch,
+  isCountrySelfFundedOnly,
+} from "@/lib/launch-abuse";
 import { verifyCreateTx } from "@/lib/verify-tx";
 
 /** Simulated dev-wallet rent spend is ~0.0133 SOL; refuse anything above this. */
@@ -79,13 +81,9 @@ function fail(error: string, status = 400) {
 }
 
 export async function GET(req: NextRequest) {
+  const regionSelfFundedOnly = isCountrySelfFundedOnly(req);
   const conn = mainnetFailoverConnection();
-  const [price, devBalance] = await Promise.all([
-    fetchFairFeeSolUsd(),
-    devWalletConfigured()
-      ? conn.getBalance(loadDevWallet().publicKey, "confirmed").catch(() => null)
-      : Promise.resolve(null),
-  ]);
+  const price = await fetchFairFeeSolUsd();
   const lamports = flatLaunchFeeLamports(price.solUsd);
   let usedToday: number | null = null;
   try {
@@ -94,16 +92,19 @@ export async function GET(req: NextRequest) {
     /* quota fields fall back to "unknown" below; funding status still usable */
   }
   const quota = freeDailyQuota(usedToday ?? 0);
-  const dailyReached = usedToday !== null && dailyFreeLimitReached(usedToday);
-  const lowBalance = typeof devBalance === "number" ? sponsorBelowFloor(devBalance, DEV_MIN_LAMPORTS) : false;
-  const selfFunded = lowBalance || dailyReached;
-  const selfFundedReason: SelfFundedReason | null = lowBalance ? "low_balance" : dailyReached ? "daily_limit" : null;
+  // Flat is never free / never sponsored: always self-funded for everyone (quota fields are informational).
+  const selfFunded = true;
+  const selfFundedReason: SelfFundedReason = regionSelfFundedOnly ? "region" : "flat";
   const requiredLamports = selfFunded ? flatSelfFundedRequired(lamports) : flatLaunchFeeRequiredBalance(lamports);
 
   const base: Record<string, unknown> = {
     selfFundedReason,
     ...quota,
     freeQuotaKnown: usedToday !== null,
+    sponsored: false,
+    selfFundedOnly: true,
+    freeAvailable: false,
+    regionSelfFundedOnly,
     ok: true,
     feeUsd: FLAT_LAUNCH_FEE_USD,
     lamports,
@@ -156,6 +157,13 @@ export async function POST(req: NextRequest) {
     return fail("Connect a wallet first");
   }
 
+  // Launch-abuse guard: banned spam-ring wallets cannot launch at all.
+  if (anyWalletBannedFromLaunch(owner.toBase58(), body.creator, body.wallet, body.payer)) {
+    return NextResponse.json({ ok: false, error: BANNED_WALLET_ERROR }, { status: 403 });
+  }
+  // Regions with free launches disabled (e.g. Indonesia) are always self-funded.
+  const regionSelfFundedOnly = isCountrySelfFundedOnly(req);
+
   const v = validateCreateInput(body);
   if (!v.ok) return fail(v.error);
   if (!isIrysGatewayUrl(v.value.imageUrl)) return fail("Upload a token image first");
@@ -178,12 +186,9 @@ export async function POST(req: NextRequest) {
   }
 
   // Reserve floor reached: don't block — fall back to the creator paying rent + $1 fee.
-  let selfFunded = decideSelfFunded(devBalance, body.selfFunded, DEV_MIN_LAMPORTS);
-  let selfFundedReason: SelfFundedReason | null = selfFunded
-    ? sponsorBelowFloor(devBalance, DEV_MIN_LAMPORTS)
-      ? "low_balance"
-      : null
-    : null;
+  // Flat is never free / never sponsored: always build the self-funded tx (devWk spends 0).
+  const selfFunded = true;
+  const selfFundedReason: SelfFundedReason = regionSelfFundedOnly ? "region" : "flat";
 
   // $1 Flat launch fee (same live SOL/USD quoting as the $1 Fair launch fee).
   const feePrice = await fetchFairFeeSolUsd();
@@ -207,21 +212,9 @@ export async function POST(req: NextRequest) {
   try {
     const reserved = await reserveMint({ wallet: owner.toBase58(), ip, conn, kind: "create", selfFunded });
     reservation = reserved.id;
-    if (reserved.dailyLimitReached && !selfFunded) {
-      // Today's 24 free launches (Curve + Flat, UTC day) are used: fall back to user-pays-rent.
-      selfFunded = true;
-      selfFundedReason = "daily_limit";
-    }
   } catch (e) {
     if (e instanceof MintLimitError) return fail(e.message, e.status);
     return fail("Token creation is temporarily unavailable", 503);
-  }
-  if (selfFundedReason === "daily_limit") {
-    const short = computeShortfall(flatSelfFundedRequired(feeLamports), ownerBalance);
-    if (short) {
-      await releaseMint(reservation);
-      return NextResponse.json({ ...insufficientSolPayload("flat", short), selfFundedReason }, { status: 402 });
-    }
   }
 
   try {

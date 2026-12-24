@@ -22,6 +22,7 @@ import {
   computeShortfall,
   flatSelfFundedRequired,
   insufficientSolMessage,
+  parseSelfFundedReason,
   rentSolLabel,
   selfFundedBannerCopy,
   type SelfFundedReason,
@@ -42,7 +43,6 @@ import {
 import { btnPrimary, btnSecondary, btnUtility } from "@/lib/ui-buttons";
 import { IMAGE_TYPES, uploadTokenImage } from "@/lib/create-token/image";
 import { LaunchTypeChoice } from "@/components/launch-type-choice";
-import { FreeLaunchCounter, parseFreeLaunchQuota, type FreeLaunchQuotaView } from "@/components/free-launch-counter";
 import { AddressSkeleton } from "@/components/address-skeleton";
 import {
   FLAT_LAUNCH_FEE_USD,
@@ -181,9 +181,9 @@ export function FlatCreatePage() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [feeQuote, setFeeQuote] = useState<{ lamports: number } | null>(null);
   const [walletLamports, setWalletLamports] = useState<number | null>(null);
-  const [selfFunded, setSelfFunded] = useState(false);
-  const [selfFundedReason, setSelfFundedReason] = useState<SelfFundedReason | null>(null);
-  const [quota, setQuota] = useState<FreeLaunchQuotaView | null>(null);
+  // Flat is never free: always self-funded (creator pays network rent + the $1 fee).
+  const selfFunded = true;
+  const [selfFundedReason, setSelfFundedReason] = useState<SelfFundedReason | null>("flat");
   const [estimatedRentLamports, setEstimatedRentLamports] = useState(FLAT_SELF_FUNDED_RENT_LAMPORTS);
 
   // $1 Flat launch fee quote (live SOL/USD) + sponsor funding status + creator balance.
@@ -207,11 +207,7 @@ export function FlatCreatePage() {
         if (!alive || !d.ok) return;
         if (typeof d.lamports === "number") setFeeQuote({ lamports: d.lamports });
         setWalletLamports(typeof d.balanceLamports === "number" ? d.balanceLamports : null);
-        setSelfFunded(d.selfFunded === true);
-        setSelfFundedReason(
-          d.selfFundedReason === "daily_limit" || d.selfFundedReason === "low_balance" ? d.selfFundedReason : null,
-        );
-        setQuota(parseFreeLaunchQuota(d as unknown as Record<string, unknown>));
+        setSelfFundedReason(parseSelfFundedReason(d.selfFundedReason) ?? "flat");
         if (typeof d.estimatedRentLamports === "number") setEstimatedRentLamports(d.estimatedRentLamports);
       })
       .catch(() => {
@@ -361,12 +357,12 @@ export function FlatCreatePage() {
       };
       const builtReason = (built as { selfFundedReason?: SelfFundedReason | null }).selfFundedReason ?? null;
       if (built.selfFunded === true) {
-        setSelfFunded(true);
         if (builtReason) setSelfFundedReason(builtReason);
         if (typeof built.estimatedRentLamports === "number") setEstimatedRentLamports(built.estimatedRentLamports);
       }
       if (!res.ok || !built.ok || !built.transaction || !built.mint) throw new Error(built.error || "Could not prepare token");
-      const isSelfFunded = built.selfFunded === true;
+      // Flat is never sponsored: always verify the built tx as self-funded.
+      const isSelfFunded = true;
       if (isSelfFunded && !selfFunded && passkey) {
         const rent = rentSolLabel(built.estimatedRentLamports ?? estimatedRentLamports);
         throw new Error(
@@ -619,7 +615,6 @@ export function FlatCreatePage() {
 
             <LaunchTypeChoice active="flat" />
 
-            <FreeLaunchCounter quota={quota} selfFunded={selfFunded} kind="flat" />
 
             {selfFunded && (
               <div
