@@ -439,177 +439,307 @@ export function CurveLaunchPage() {
   };
   const primaryDisabled = publicKey ? !canSubmit : walletLoading;
 
+  const vanityLabel = vanity.category
+    ? (vanity.categories.find((c) => c.id === vanity.category)?.label ?? vanity.category)
+    : "Random";
+  const previewName = name.trim() || "Token name";
+  const previewTicker = symbol.trim() ? "$" + symbol.trim().toUpperCase() : "$TICKER";
+  const rentLabel = rentSolLabel(funding.estimatedRentLamports);
+
+  const shortfallNote =
+    funding.selfFunded &&
+    publicKey &&
+    funding.balanceLamports !== null &&
+    (() => {
+      const short = computeShortfall(
+        curveSelfFundedRequired(funding.estimatedRentLamports),
+        funding.balanceLamports,
+      );
+      return short ? (
+        <p className="text-center text-xs text-amber-600 dark:text-amber-400" data-testid="curve-rent-insufficient">
+          {insufficientSolMessage("curve", short)}
+        </p>
+      ) : null;
+    })();
+
+  const errorNote = error && (
+    <div role="alert" className="bg-red-500/10 border border-red-500/20 rounded-xl px-4 py-3 text-red-500 text-sm">{error}</div>
+  );
+  const externalWalletNote = !publicKey && (
+    <p className="text-center text-xs text-gray-500">
+      Have Phantom or another wallet?{" "}
+      <button type="button" className="underline font-medium" onClick={() => void connectExternal()}>
+        Connect browser wallet
+      </button>
+    </p>
+  );
+
+  const mechanics: { label: string; value: string; detail: string }[] = [
+    { label: "Supply", value: "1B fixed", detail: "Meteora bonding curve · buyers set the price" },
+    {
+      label: "Graduation",
+      value: CURVE_GRADUATION_SOL + " SOL",
+      detail: "Meteora DAMM v2 pool · locked liquidity · " + CURVE_MIGRATION_FEE_PCT + "% migration fee",
+    },
+    funding.selfFunded
+      ? { label: "Launch cost", value: rentLabel + " rent", detail: "Self-funded · paid directly from your wallet" }
+      : { label: "Launch cost", value: "Free", detail: "sol.new pays the on-chain rent (~" + CURVE_SPONSOR_COST_SOL + " SOL) · you just sign" },
+    {
+      label: "Anti-sniper fee",
+      value: CURVE_ANTI_SNIPER_START_FEE_PCT + "% → " + CURVE_TRADING_FEE_PCT + "%",
+      detail: "Over " + CURVE_ANTI_SNIPER_DURATION_SEC + "s, then " + CURVE_TRADING_FEE_PCT + "% trading fee (100% to sol.new)",
+    },
+    {
+      label: "Creator allocation",
+      value: "69M (6.9%)",
+      detail: CURVE_CREATOR_VEST_CLIFF_DAYS + "-day cliff, then 69-day linear vest",
+    },
+  ];
+
   return (
     <div className="min-h-dvh bg-white dark:bg-black text-gray-900 dark:text-white flex flex-col">
       <Navbar />
-      <main className="flex-1 w-full max-w-md mx-auto px-4 pt-4 sm:pt-8 pb-[calc(10rem+env(safe-area-inset-bottom))] sm:pb-12">
+      <main className="flex-1 w-full max-w-md lg:max-w-5xl xl:max-w-6xl mx-auto px-4 sm:px-6 pt-4 sm:pt-8 pb-[calc(10rem+env(safe-area-inset-bottom))] sm:pb-12">
         <PageTransition>
-          <div className="space-y-4">
-            <div className="text-center space-y-1">
-              <AnimatedIcon icon={TrendingUp} size={26} className="text-orange-500" />
-              <h1 className="text-2xl font-bold tracking-tight">Launch on a curve</h1>
-              <p className="text-xs sm:text-sm text-gray-500 dark:text-white/50" data-testid="curve-explainer">
-                {funding.selfFunded
-                  ? `Tradable instantly · graduates at ${CURVE_GRADUATION_SOL} SOL · you pay ${rentSolLabel(funding.estimatedRentLamports)} rent`
-                  : `Tradable instantly · graduates at ${CURVE_GRADUATION_SOL} SOL · free, sol.new pays`}
-              </p>
+          <div className="space-y-4 lg:space-y-6">
+            {/* Header strip: title left, live free-launch counter right on desktop */}
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between lg:gap-8">
+              <div className="text-center lg:text-left space-y-1">
+                <div className="flex items-center justify-center gap-2 lg:justify-start">
+                  <AnimatedIcon icon={TrendingUp} size={26} className="text-orange-500" />
+                  <h1 className="text-2xl lg:text-3xl font-bold tracking-tight">Launch on a curve</h1>
+                </div>
+                <p className="text-xs sm:text-sm text-gray-500 dark:text-white/50" data-testid="curve-explainer">
+                  {funding.selfFunded
+                    ? "Tradable instantly · graduates at " + CURVE_GRADUATION_SOL + " SOL · you pay " + rentLabel + " rent"
+                    : "Tradable instantly · graduates at " + CURVE_GRADUATION_SOL + " SOL · free, sol.new pays"}
+                </p>
+              </div>
+              <div className="hidden lg:block lg:w-[24rem] xl:w-[26rem] lg:shrink-0">
+                <FreeLaunchCounter quota={quota} selfFunded={funding.selfFunded} kind="curve" />
+              </div>
             </div>
 
-            <LaunchTypeChoice active="curve" />
+            <div className="space-y-4 lg:grid lg:grid-cols-12 lg:gap-8 xl:gap-10 lg:space-y-0 lg:items-start">
+              {/* Left: launch form */}
+              <div className="space-y-4 lg:col-span-7">
+                <LaunchTypeChoice active="curve" />
 
-            <FreeLaunchCounter quota={quota} selfFunded={funding.selfFunded} kind="curve" />
+                <div className="lg:hidden">
+                  <FreeLaunchCounter quota={quota} selfFunded={funding.selfFunded} kind="curve" />
+                </div>
 
-            {funding.selfFunded && (
-              <div
-                data-testid="curve-self-funded-banner"
-                className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs font-medium text-amber-700 dark:text-amber-300"
-              >
-                {selfFundedBannerCopy("curve", funding.estimatedRentLamports, funding.selfFundedReason)}
-              </div>
-            )}
+                {funding.selfFunded && (
+                  <div
+                    data-testid="curve-self-funded-banner"
+                    className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs font-medium text-amber-700 dark:text-amber-300"
+                  >
+                    {selfFundedBannerCopy("curve", funding.estimatedRentLamports, funding.selfFundedReason)}
+                  </div>
+                )}
 
-            {fromMeme && (
-              <div data-testid="from-meme-note" className="flex items-center gap-2 rounded-xl border border-violet-500/30 bg-violet-500/10 px-3 py-2 text-xs font-medium text-violet-700 dark:text-violet-300">
-                Your meme from sol.new/memes is loaded — just review and continue.
-              </div>
-            )}
-            
-            <div className="flex gap-3 items-start">
-              <ImageDropZone onImage={acceptImage} enabled={!busy}>
-                <button
-                  type="button"
-                  onClick={() => fileRef.current?.click()}
-                  disabled={busy}
-                  data-testid="image-picker"
-                  className="h-[5.75rem] w-[5.75rem] shrink-0 rounded-2xl border-2 border-dashed border-black/15 dark:border-white/15 flex flex-col items-center justify-center overflow-hidden bg-black/[0.03] dark:bg-white/[0.03] disabled:opacity-50"
-                >
-                  {imagePreview ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={imagePreview} alt="Token logo preview" className="h-full w-full object-cover" />
-                  ) : (
-                    <>
-                      <ImagePlus size={22} className="text-gray-400" />
-                      <span className="text-[11px] text-gray-400 mt-1">Logo</span>
-                    </>
-                  )}
-                </button>
-              </ImageDropZone>
-              <input
-                ref={fileRef}
-                type="file"
-                accept="image/png,image/jpeg,image/gif,image/webp"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) acceptImage(f);
-                  e.target.value = "";
-                }}
-              />
-              <div className="flex-1 min-w-0 space-y-2">
-                <input
+                {fromMeme && (
+                  <div data-testid="from-meme-note" className="flex items-center gap-2 rounded-xl border border-violet-500/30 bg-violet-500/10 px-3 py-2 text-xs font-medium text-violet-700 dark:text-violet-300">
+                    Your meme from sol.new/memes is loaded — just review and continue.
+                  </div>
+                )}
+
+                <div className="flex gap-3 items-start">
+                  <ImageDropZone onImage={acceptImage} enabled={!busy}>
+                    <button
+                      type="button"
+                      onClick={() => fileRef.current?.click()}
+                      disabled={busy}
+                      data-testid="image-picker"
+                      className="h-[5.75rem] w-[5.75rem] shrink-0 rounded-2xl border-2 border-dashed border-black/15 dark:border-white/15 flex flex-col items-center justify-center overflow-hidden bg-black/[0.03] dark:bg-white/[0.03] disabled:opacity-50"
+                    >
+                      {imagePreview ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={imagePreview} alt="Token logo preview" className="h-full w-full object-cover" />
+                      ) : (
+                        <>
+                          <ImagePlus size={22} className="text-gray-400" />
+                          <span className="text-[11px] text-gray-400 mt-1">Logo</span>
+                        </>
+                      )}
+                    </button>
+                  </ImageDropZone>
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/gif,image/webp"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) acceptImage(f);
+                      e.target.value = "";
+                    }}
+                  />
+                  <div className="flex-1 min-w-0 space-y-2">
+                    <input
+                      className={input}
+                      placeholder="Token name"
+                      value={name}
+                      maxLength={NAME_MAX_BYTES}
+                      onChange={(e) => setName(e.target.value)}
+                      disabled={busy}
+                      aria-label="Token name"
+                    />
+                    <input
+                      className={input + " font-mono uppercase"}
+                      placeholder="TICKER"
+                      value={symbol}
+                      maxLength={SYMBOL_MAX_BYTES}
+                      onChange={(e) => setSymbol(e.target.value.replace(/\s/g, "").toUpperCase())}
+                      disabled={busy}
+                      aria-label="Ticker"
+                    />
+                  </div>
+                </div>
+
+                <textarea
                   className={input}
-                  placeholder="Token name"
-                  value={name}
-                  maxLength={NAME_MAX_BYTES}
-                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Description (optional)"
+                  rows={2}
+                  maxLength={1000}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
                   disabled={busy}
-                  aria-label="Token name"
+                  aria-label="Description"
                 />
-                <input
-                  className={`${input} font-mono uppercase`}
-                  placeholder="TICKER"
-                  value={symbol}
-                  maxLength={SYMBOL_MAX_BYTES}
-                  onChange={(e) => setSymbol(e.target.value.replace(/\s/g, "").toUpperCase())}
+
+                <VanityStylePicker
+                  categories={vanity.categories}
+                  loading={vanity.loading}
+                  value={vanity.category}
+                  onChange={vanity.setCategory}
                   disabled={busy}
-                  aria-label="Ticker"
+                  testIdPrefix="curve-vanity"
                 />
+
+                <SocialLinksInput
+                  disabled={busy}
+                  fields={[
+                    { key: "website", value: website, onChange: setWebsite },
+                    { key: "twitter", value: twitter, onChange: setTwitter },
+                    { key: "telegram", value: telegram, onChange: setTelegram },
+                  ]}
+                />
+
+                {/* Curve mechanics as bullets below lg; desktop shows the structured panel on the right */}
+                <ul className="lg:hidden text-xs text-gray-500 dark:text-white/50 space-y-1 rounded-2xl border border-black/10 dark:border-white/10 p-3">
+                  <li>1B fixed supply on a Meteora bonding curve. Buyers set the price.</li>
+                  <li>At {CURVE_GRADUATION_SOL} SOL it graduates to a Meteora DAMM v2 pool with locked liquidity ({CURVE_MIGRATION_FEE_PCT}% migration fee).</li>
+                  <li>
+                    {funding.selfFunded
+                      ? "Self-funded launch: you pay the on-chain rent (" + rentLabel + ") directly from your wallet."
+                      : "Free to launch: sol.new pays the on-chain rent (~" + CURVE_SPONSOR_COST_SOL + " SOL). You just sign."}
+                  </li>
+                  <li>
+                    Anti-sniper fee: {CURVE_ANTI_SNIPER_START_FEE_PCT}% → {CURVE_TRADING_FEE_PCT}% over {CURVE_ANTI_SNIPER_DURATION_SEC}s, then {CURVE_TRADING_FEE_PCT}% trading fee (100% to sol.new).
+                  </li>
+                  <li>
+                    Creator allocation: 69M tokens (6.9%) with a {CURVE_CREATOR_VEST_CLIFF_DAYS}-day cliff, then 69-day linear vest.
+                  </li>
+                </ul>
+
+                <div className="space-y-4 lg:hidden">
+                  {shortfallNote}
+                  {errorNote}
+                  {externalWalletNote}
+                  <div className="hidden sm:block">
+                    <button
+                      type="button"
+                      onClick={onPrimary}
+                      disabled={primaryDisabled}
+                      data-testid="curve-launch"
+                      className="w-full rounded-2xl bg-orange-500 hover:bg-orange-400 disabled:opacity-40 text-white font-semibold min-h-[52px] flex items-center justify-center gap-2"
+                    >
+                      {busy && <Spinner size={16} className="w-4 h-4" />}
+                      {primaryLabel}
+                    </button>
+                  </div>
+                </div>
               </div>
-            </div>
 
-            <textarea
-              className={input}
-              placeholder="Description (optional)"
-              rows={2}
-              maxLength={1000}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              disabled={busy}
-              aria-label="Description"
-            />
-
-            <VanityStylePicker
-              categories={vanity.categories}
-              loading={vanity.loading}
-              value={vanity.category}
-              onChange={vanity.setCategory}
-              disabled={busy}
-              testIdPrefix="curve-vanity"
-            />
-
-            <SocialLinksInput
-              disabled={busy}
-              fields={[
-                { key: "website", value: website, onChange: setWebsite },
-                { key: "twitter", value: twitter, onChange: setTwitter },
-                { key: "telegram", value: telegram, onChange: setTelegram },
-              ]}
-            />
-
-            <ul className="text-xs text-gray-500 dark:text-white/50 space-y-1 rounded-2xl border border-black/10 dark:border-white/10 p-3">
-              <li>1B fixed supply on a Meteora bonding curve. Buyers set the price.</li>
-              <li>At {CURVE_GRADUATION_SOL} SOL it graduates to a Meteora DAMM v2 pool with locked liquidity ({CURVE_MIGRATION_FEE_PCT}% migration fee).</li>
-              <li>
-                {funding.selfFunded
-                  ? `Self-funded launch: you pay the on-chain rent (${rentSolLabel(funding.estimatedRentLamports)}) directly from your wallet.`
-                  : `Free to launch: sol.new pays the on-chain rent (~${CURVE_SPONSOR_COST_SOL} SOL). You just sign.`}
-              </li>
-              <li>
-                Anti-sniper fee: {CURVE_ANTI_SNIPER_START_FEE_PCT}% → {CURVE_TRADING_FEE_PCT}% over {CURVE_ANTI_SNIPER_DURATION_SEC}s, then {CURVE_TRADING_FEE_PCT}% trading fee (100% to sol.new).
-              </li>
-              <li>
-                Creator allocation: 69M tokens (6.9%) with a {CURVE_CREATOR_VEST_CLIFF_DAYS}-day cliff, then 69-day linear vest.
-              </li>
-            </ul>
-
-            {funding.selfFunded &&
-              publicKey &&
-              funding.balanceLamports !== null &&
-              (() => {
-                const short = computeShortfall(
-                  curveSelfFundedRequired(funding.estimatedRentLamports),
-                  funding.balanceLamports,
-                );
-                return short ? (
-                  <p className="text-center text-xs text-amber-600 dark:text-amber-400" data-testid="curve-rent-insufficient">
-                    {insufficientSolMessage("curve", short)}
-                  </p>
-                ) : null;
-              })()}
-
-            {error && (
-              <div role="alert" className="bg-red-500/10 border border-red-500/20 rounded-xl px-4 py-3 text-red-500 text-sm">{error}</div>
-            )}
-            {!publicKey && (
-              <p className="text-center text-xs text-gray-500">
-                Have Phantom or another wallet?{" "}
-                <button type="button" className="underline font-medium" onClick={() => void connectExternal()}>
-                  Connect browser wallet
-                </button>
-              </p>
-            )}
-
-            <div className="hidden sm:block">
-              <button
-                type="button"
-                onClick={onPrimary}
-                disabled={primaryDisabled}
-                data-testid="curve-launch"
-                className="w-full rounded-2xl bg-orange-500 hover:bg-orange-400 disabled:opacity-40 text-white font-semibold min-h-[52px] flex items-center justify-center gap-2"
+              {/* Right: live preview, mechanics, always-visible CTA (desktop only) */}
+              <aside
+                className="hidden lg:flex lg:col-span-5 lg:sticky lg:top-20 lg:self-start flex-col gap-4"
+                data-testid="curve-desktop-panel"
               >
-                {busy && <Spinner size={16} className="w-4 h-4" />}
-                {primaryLabel}
-              </button>
+                <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] p-4">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-white/45">Preview</p>
+                  <div className="mt-3 flex items-center gap-3">
+                    <div className="h-16 w-16 shrink-0 overflow-hidden rounded-2xl border border-black/10 dark:border-white/10 bg-black/[0.04] dark:bg-white/[0.05] flex items-center justify-center">
+                      {imagePreview ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={imagePreview} alt="" className="h-full w-full object-cover" />
+                      ) : (
+                        <ImagePlus size={22} className="text-gray-400" aria-hidden />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className={"truncate text-lg font-bold " + (name.trim() ? "" : "text-gray-400 dark:text-white/35")}>{previewName}</p>
+                      <p className={"truncate font-mono text-sm " + (symbol.trim() ? "text-orange-600 dark:text-orange-400" : "text-gray-400 dark:text-white/35")}>
+                        {previewTicker}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1 rounded-full border border-black/10 dark:border-white/10 px-2.5 py-1 font-mono text-gray-600 dark:text-white/65">
+                      <span className="font-sans text-gray-400 dark:text-white/40">address</span> {vanityLabel}
+                    </span>
+                    <span
+                      className={
+                        "inline-flex items-center rounded-full border px-2.5 py-1 font-semibold " +
+                        (funding.selfFunded
+                          ? "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                          : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300")
+                      }
+                    >
+                      {funding.selfFunded ? "Self-funded · you pay " + rentLabel + " rent" : "FREE · sol.new pays rent"}
+                    </span>
+                  </div>
+                  {description.trim() && (
+                    <p className="mt-3 line-clamp-2 text-xs text-gray-500 dark:text-white/50">{description.trim()}</p>
+                  )}
+                </div>
+
+                <div className="rounded-2xl border border-black/10 dark:border-white/10 p-4" data-testid="curve-mechanics">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-white/45">How the curve works</p>
+                  <dl className="mt-3 grid grid-cols-2 gap-2">
+                    {mechanics.map((m, i) => (
+                      <div
+                        key={m.label}
+                        className={
+                          "rounded-xl bg-black/[0.03] dark:bg-white/[0.04] px-3 py-2.5 " +
+                          (i === mechanics.length - 1 && mechanics.length % 2 === 1 ? "col-span-2" : "")
+                        }
+                      >
+                        <dt className="text-[11px] text-gray-500 dark:text-white/45">{m.label}</dt>
+                        <dd className="text-sm font-semibold tabular-nums">{m.value}</dd>
+                        <dd className="mt-0.5 text-[11px] leading-snug text-gray-500 dark:text-white/50">{m.detail}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+
+                <div className="space-y-3">
+                  {shortfallNote}
+                  {errorNote}
+                  <button
+                    type="button"
+                    onClick={onPrimary}
+                    disabled={primaryDisabled}
+                    data-testid="curve-launch-desktop"
+                    className="w-full rounded-2xl bg-orange-500 hover:bg-orange-400 disabled:opacity-40 text-white font-semibold min-h-[52px] flex items-center justify-center gap-2 shadow-lg shadow-orange-500/20"
+                  >
+                    {busy && <Spinner size={16} className="w-4 h-4" />}
+                    {primaryLabel}
+                  </button>
+                  {externalWalletNote}
+                </div>
+              </aside>
             </div>
           </div>
         </PageTransition>
