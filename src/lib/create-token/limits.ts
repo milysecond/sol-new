@@ -8,35 +8,44 @@
  * it has landed; expired builds (user cancelled Face ID, tx never sent) free
  * the slot.
  *
- * Self-funded builds (user pays rent when devWk hits its reserve floor) are
- * recorded with self_funded = 1 so vanity reservations still settle cleanly,
+ * Self-funded builds (user pays rent when devWk hits its reserve floor, or when
+ * the global daily free-launch quota of FREE_DAILY_LIMIT per UTC day is used up)
+ * are recorded with self_funded = 1 so vanity reservations still settle cleanly,
  * without ever checking or consuming free-launch quotas.
+ *
+ * Daily free quota: FREE_DAILY_LIMIT (24) sponsored launches per UTC day
+ * (00:00 UTC reset), shared by Curve and Flat. The sponsored reservation is
+ * inserted first, then today's sponsored rows across BOTH tables are counted
+ * (insert-then-count). If this reservation would be number 25+, it is flipped to
+ * self_funded = 1 and the caller builds a self-funded launch instead.
  */
 import { createHash } from "node:crypto";
 import { PublicKey, type Connection } from "@solana/web3.js";
 import { db } from "@/lib/db";
+import { FREE_DAILY_LIMIT, utcDayStartSec } from "@/lib/self-funded-launch";
 
 export const MINT_LIMITS = {
   walletTotal: 3,
   ipDay: 3,
-  globalHour: 10,
-  globalDay: 30,
+  globalHour: 24,
+  globalDay: 24,
 } as const;
 
 /**
  * Sponsored /curve launches (~0.0154 SOL each): same shape as /create, own
- * table so each product has its own budget. Worst case ≈ 30 × 0.016 ≈ 0.48 SOL/day.
+ * table so each product has its own budget. Capped by the shared 24/UTC-day free quota (FREE_DAILY_LIMIT).
  */
 export const CURVE_LIMITS = {
   walletTotal: 3,
   ipDay: 3,
-  globalHour: 10,
-  globalDay: 30,
+  globalHour: 24,
+  globalDay: 24,
 } as const;
 
 export type SponsoredKind = "create" | "curve";
 const TABLE: Record<SponsoredKind, string> = { create: "create_mints", curve: "curve_launches" };
 const LIMITS: Record<SponsoredKind, typeof MINT_LIMITS> = { create: MINT_LIMITS, curve: CURVE_LIMITS };
+const KINDS: SponsoredKind[] = ["create", "curve"];
 const NOUN: Record<SponsoredKind, string> = { create: "free token creations", curve: "free curve launches" };
 
 /** Legacy blockhashes live ~60–90 s; anything older that hasn't landed is dead. */
@@ -143,6 +152,40 @@ async function resolvePending(conn: Connection, nowSec: number, kind: SponsoredK
 }
 
 /**
+ * Sponsored (self_funded = 0) Curve + Flat launches so far in the current UTC day
+ * that are landed, or still-pending and younger than the blockhash lifetime.
+ * Optionally always include reservation includeId (the row being decided).
+ */
+export async function countSponsoredFreeToday(opts: {
+  conn?: Connection;
+  includeId?: string;
+  nowSec?: number;
+} = {}): Promise<number> {
+  const nowSec = opts.nowSec ?? Math.floor(Date.now() / 1000);
+  const dayStart = utcDayStartSec(nowSec * 1000);
+  let total = 0;
+  for (const kind of KINDS) {
+    const t = TABLE[kind];
+    await ensureTable(kind);
+    if (opts.conn) await resolvePending(opts.conn, nowSec, kind).catch(() => {});
+    const r = await db.execute({
+      sql: `SELECT COUNT(*) AS n FROM ${t}
+            WHERE COALESCE(self_funded, 0) = 0 AND created_at >= ?
+              AND (status = 'landed' OR (status = 'pending' AND created_at > ?) OR id = ?)`,
+      args: [dayStart, nowSec - PENDING_TTL_SEC, opts.includeId ?? ""],
+    });
+    total += Number(r.rows[0]?.n ?? 0);
+  }
+  return total;
+}
+
+export type MintReservation = {
+  id: string;
+  /** True when this build must be self-funded because today's 24 free launches are used. */
+  dailyLimitReached: boolean;
+};
+
+/**
  * Reserve one mint slot for this wallet/IP. Returns the reservation id.
  * - Sponsored builds (selfFunded = false): enforces wallet/IP/global quotas and
  *   fails closed (503) if DB/RPC is unavailable so dev SOL is never spent unchecked.
@@ -155,7 +198,7 @@ export async function reserveMint(opts: {
   conn: Connection;
   kind?: SponsoredKind;
   selfFunded?: boolean;
-}): Promise<string> {
+}): Promise<MintReservation> {
   const kind = opts.kind ?? "create";
   const selfFunded = opts.selfFunded === true;
   const t = TABLE[kind];
@@ -175,7 +218,7 @@ export async function reserveMint(opts: {
     } catch {
       /* Self-funded launches spend zero dev SOL — never hard-block if Turso is briefly unavailable. */
     }
-    return id;
+    return { id, dailyLimitReached: false };
   }
 
   let counts: Record<string, number>;
@@ -191,10 +234,9 @@ export async function reserveMint(opts: {
       sql: `SELECT
         SUM(CASE WHEN wallet = ? THEN 1 ELSE 0 END) AS wallet_total,
         SUM(CASE WHEN ip_hash = ? AND created_at > ? THEN 1 ELSE 0 END) AS ip_day,
-        SUM(CASE WHEN created_at > ? THEN 1 ELSE 0 END) AS global_hour,
-        SUM(CASE WHEN created_at > ? THEN 1 ELSE 0 END) AS global_day
+        SUM(CASE WHEN created_at > ? THEN 1 ELSE 0 END) AS global_hour
         FROM ${t} WHERE ${live}`,
-      args: [opts.wallet, ipHash, nowSec - 86_400, nowSec - 3600, nowSec - 86_400, id],
+      args: [opts.wallet, ipHash, nowSec - 86_400, nowSec - 3600, id],
     });
     const row = r.rows[0] ?? {};
     counts = Object.fromEntries(
@@ -204,17 +246,36 @@ export async function reserveMint(opts: {
     await releaseMint(id, kind);
     throw new MintLimitError("Free launches are temporarily unavailable. Try again in a minute.", 503);
   }
+  // Global daily free quota (24 per UTC day, Curve + Flat combined).
+  let usedToday: number;
+  try {
+    usedToday = await countSponsoredFreeToday({ includeId: id, nowSec });
+  } catch {
+    await releaseMint(id, kind);
+    throw new MintLimitError("Free launches are temporarily unavailable. Try again in a minute.", 503);
+  }
+  if (usedToday > FREE_DAILY_LIMIT) {
+    // Today's free launches are used up: keep the row for vanity reconciliation,
+    // but mark it self-funded so it never consumes the free quota.
+    try {
+      await db.execute({ sql: `UPDATE ${t} SET self_funded = 1 WHERE id = ?`, args: [id] });
+    } catch {
+      await releaseMint(id, kind);
+      throw new MintLimitError("Free launches are temporarily unavailable. Try again in a minute.", 503);
+    }
+    return { id, dailyLimitReached: true };
+  }
   let msg: string | null = null;
   if (counts.wallet_total! > L.walletTotal) msg = `This wallet has used all ${L.walletTotal} ${NOUN[kind]}.`;
   else if (counts.ip_day! > L.ipDay) msg = "Daily free-launch limit reached on this network. Try again tomorrow.";
-  else if (counts.global_hour! > L.globalHour || counts.global_day! > L.globalDay) {
+  else if (counts.global_hour! > L.globalHour) {
     msg = "Free launches are busy right now. Try again later.";
   }
   if (msg) {
     await releaseMint(id, kind);
     throw new MintLimitError(msg, 429);
   }
-  return id;
+  return { id, dailyLimitReached: false };
 }
 
 export async function attachMintTx(id: string, mint: string, signature: string, kind: SponsoredKind = "create"): Promise<void> {

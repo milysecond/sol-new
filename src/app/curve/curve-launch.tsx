@@ -13,6 +13,7 @@ import { AnimatedIcon } from "@/components/animated-icon";
 import { Spinner } from "@/components/spinner";
 import { ImageDropZone } from "@/components/image-drop";
 import { LaunchTypeChoice } from "@/components/launch-type-choice";
+import { FreeLaunchCounter, parseFreeLaunchQuota, type FreeLaunchQuotaView } from "@/components/free-launch-counter";
 import { VanityStylePicker, useVanityCategories } from "@/components/vanity-style-picker";
 import { useWallet } from "@/lib/wallet-context";
 import { useNetwork } from "@/lib/network";
@@ -31,6 +32,7 @@ import {
   insufficientSolMessage,
   rentSolLabel,
   selfFundedBannerCopy,
+  type SelfFundedReason,
 } from "@/lib/self-funded-launch";
 import {
   CURVE_ANTI_SNIPER_DURATION_SEC,
@@ -101,12 +103,15 @@ export function CurveLaunchPage() {
   const [done, setDone] = useState<Done | null>(null);
   const [shared, setShared] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const [quota, setQuota] = useState<FreeLaunchQuotaView | null>(null);
   const [funding, setFunding] = useState<{
     selfFunded: boolean;
+    selfFundedReason: SelfFundedReason | null;
     estimatedRentLamports: number;
     balanceLamports: number | null;
   }>({
     selfFunded: false,
+    selfFundedReason: null,
     estimatedRentLamports: CURVE_SELF_FUNDED_RENT_LAMPORTS,
     balanceLamports: null,
   });
@@ -114,20 +119,25 @@ export function CurveLaunchPage() {
   useEffect(() => {
     let alive = true;
     const q = publicKey ? "?owner=" + encodeURIComponent(publicKey) : "";
-    fetch("/api/curve/build" + q, { cache: "no-store" })
+    const load = () =>
+    fetch("/api/curve/status" + q, { cache: "no-store" })
       .then(
         (r) =>
           r.json() as Promise<{
             ok?: boolean;
             selfFunded?: boolean;
+            selfFundedReason?: SelfFundedReason | null;
             estimatedRentLamports?: number;
             balanceLamports?: number;
           }>,
       )
       .then((d) => {
         if (!alive || !d.ok) return;
+        setQuota(parseFreeLaunchQuota(d as unknown as Record<string, unknown>));
         setFunding({
           selfFunded: d.selfFunded === true,
+          selfFundedReason:
+            d.selfFundedReason === "daily_limit" || d.selfFundedReason === "low_balance" ? d.selfFundedReason : null,
           estimatedRentLamports:
             typeof d.estimatedRentLamports === "number" ? d.estimatedRentLamports : CURVE_SELF_FUNDED_RENT_LAMPORTS,
           balanceLamports: typeof d.balanceLamports === "number" ? d.balanceLamports : null,
@@ -136,8 +146,12 @@ export function CurveLaunchPage() {
       .catch(() => {
         /* keep default until build runs */
       });
+    void load();
+    // Keep the daily counter fresh while the page is open.
+    const poll = setInterval(() => void load(), 30_000);
     return () => {
       alive = false;
+      clearInterval(poll);
     };
   }, [publicKey, done]);
 
@@ -242,10 +256,12 @@ export function CurveLaunchPage() {
         selfFunded?: boolean;
         estimatedRentLamports?: number;
       };
+      const builtReason = (built as { selfFundedReason?: SelfFundedReason | null }).selfFundedReason ?? null;
       if (built.selfFunded === true) {
         setFunding((prev) => ({
           ...prev,
           selfFunded: true,
+          selfFundedReason: builtReason ?? prev.selfFundedReason,
           estimatedRentLamports:
             typeof built.estimatedRentLamports === "number"
               ? built.estimatedRentLamports
@@ -259,7 +275,9 @@ export function CurveLaunchPage() {
       if (isSelfFunded && !funding.selfFunded && passkey) {
         const rent = rentSolLabel(built.estimatedRentLamports ?? funding.estimatedRentLamports);
         throw new Error(
-          `Free launch treasury just ran low — you'll pay ${rent} network rent directly. Tap Launch again to confirm.`,
+          builtReason === "daily_limit"
+            ? `Today's free launches are used up — you'll pay ${rent} network rent directly. Tap Launch again to confirm.`
+            : `Free launch treasury just ran low — you'll pay ${rent} network rent directly. Tap Launch again to confirm.`,
         );
       }
 
@@ -439,12 +457,14 @@ export function CurveLaunchPage() {
 
             <LaunchTypeChoice active="curve" />
 
+            <FreeLaunchCounter quota={quota} selfFunded={funding.selfFunded} kind="curve" />
+
             {funding.selfFunded && (
               <div
                 data-testid="curve-self-funded-banner"
                 className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs font-medium text-amber-700 dark:text-amber-300"
               >
-                {selfFundedBannerCopy("curve", funding.estimatedRentLamports)}
+                {selfFundedBannerCopy("curve", funding.estimatedRentLamports, funding.selfFundedReason)}
               </div>
             )}
 

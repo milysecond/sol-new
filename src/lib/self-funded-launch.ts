@@ -85,14 +85,85 @@ export function rentSolLabel(lamports: number): string {
 }
 
 /** Clear pre-sign banner explaining the temporary user-pays-rent fallback. */
-export function selfFundedBannerCopy(kind: "curve" | "flat", rentLamports?: number): string {
+export function selfFundedBannerCopy(
+  kind: "curve" | "flat",
+  rentLamports?: number,
+  reason?: SelfFundedReason | null,
+): string {
   const rent = rentSolLabel(
     rentLamports ?? (kind === "curve" ? CURVE_SELF_FUNDED_RENT_LAMPORTS : FLAT_SELF_FUNDED_RENT_LAMPORTS),
   );
+  const why =
+    reason === "daily_limit"
+      ? `Today's ${FREE_DAILY_LIMIT} free launches are used up`
+      : "Free launch treasury is temporarily empty";
   if (kind === "curve") {
-    return `Free launch treasury is temporarily empty — you'll pay ${rent} network rent directly to launch now.`;
+    return `${why} — you'll pay ${rent} network rent directly to launch now.`;
   }
-  return `Free launch treasury is temporarily empty — you'll pay ${rent} network rent + $1 launch fee directly to launch now.`;
+  return `${why} — you'll pay ${rent} network rent + $1 launch fee directly to launch now.`;
+}
+
+
+// ─── Global daily free-launch quota (UTC day) ────────────────────────────────
+
+/**
+ * Global free (sponsored) launches per UTC day, shared by Curve (/curve) and
+ * Flat (/create?type=flat): both spend devWk SOL, so they draw from one pool.
+ * Once 24 sponsored launches are used today, further launches fall back to
+ * self-funded (creator pays rent) until 00:00 UTC.
+ */
+export const FREE_DAILY_LIMIT = 24;
+
+export type SelfFundedReason = "low_balance" | "daily_limit";
+
+/** Unix seconds of 00:00 UTC for the UTC day containing nowMs. */
+export function utcDayStartSec(nowMs: number = Date.now()): number {
+  const d = new Date(nowMs);
+  return Math.floor(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) / 1000);
+}
+
+/** ISO timestamp of the next 00:00 UTC after nowMs. */
+export function nextUtcMidnightIso(nowMs: number = Date.now()): string {
+  return new Date((utcDayStartSec(nowMs) + 86_400) * 1000).toISOString();
+}
+
+export type FreeDailyQuota = {
+  freeDailyLimit: number;
+  freeUsedToday: number;
+  freeRemainingToday: number;
+  freeResetsAt: string;
+};
+
+export function freeDailyQuota(usedToday: number, nowMs: number = Date.now(), limit: number = FREE_DAILY_LIMIT): FreeDailyQuota {
+  const used = Math.max(0, Math.floor(Number.isFinite(usedToday) ? usedToday : 0));
+  return {
+    freeDailyLimit: limit,
+    freeUsedToday: used,
+    freeRemainingToday: Math.max(0, limit - used),
+    freeResetsAt: nextUtcMidnightIso(nowMs),
+  };
+}
+
+/** True when today's sponsored free launches have reached the daily cap. */
+export function dailyFreeLimitReached(usedToday: number, limit: number = FREE_DAILY_LIMIT): boolean {
+  return usedToday >= limit;
+}
+
+/** Countdown label, e.g. "11h 42m", "42m 05s", "9s". */
+export function formatResetCountdown(msLeft: number): string {
+  const total = Math.max(0, Math.floor(msLeft / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) return h + "h " + String(m).padStart(2, "0") + "m";
+  if (m > 0) return m + "m " + String(s).padStart(2, "0") + "s";
+  return s + "s";
+}
+
+/** Counter label, e.g. "17 / 24 free launches left today". */
+export function freeCounterLabel(remaining: number, limit: number = FREE_DAILY_LIMIT): string {
+  const n = (v: number) => Math.max(0, Math.floor(v)).toLocaleString("en-US");
+  return n(remaining) + " / " + n(limit) + " free launches left today";
 }
 
 export function insufficientSolMessage(kind: "curve" | "flat", s: Shortfall): string {

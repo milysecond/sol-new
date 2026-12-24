@@ -32,6 +32,13 @@ import {
   rentSolLabel,
   selfFundedBannerCopy,
   sponsorBelowFloor,
+  freeDailyQuota,
+  dailyFreeLimitReached,
+  nextUtcMidnightIso,
+  utcDayStartSec,
+  formatResetCountdown,
+  freeCounterLabel,
+  FREE_DAILY_LIMIT,
 } from "./self-funded-launch";
 import {
   CURVE_SPONSOR,
@@ -420,4 +427,42 @@ test("self-funded cosign signs ONLY with ephemeral mint (never loads devWk) for 
     if (prevSecret === undefined) delete process.env.COSIGN_SECRET;
     else process.env.COSIGN_SECRET = prevSecret;
   }
+});
+
+test("daily free quota: 24 per UTC day, remaining decrements, never negative", () => {
+  const now = Date.parse("2026-12-24T05:30:00.000Z");
+  assert.equal(FREE_DAILY_LIMIT, 24);
+  for (let used = 0; used <= 23; used++) {
+    const q = freeDailyQuota(used, now);
+    assert.equal(q.freeDailyLimit, 24);
+    assert.equal(q.freeUsedToday, used);
+    assert.equal(q.freeRemainingToday, 24 - used);
+    assert.equal(dailyFreeLimitReached(used), false, used + " used -> sponsored allowed");
+  }
+  const full = freeDailyQuota(24, now);
+  assert.equal(full.freeRemainingToday, 0);
+  assert.equal(dailyFreeLimitReached(24), true);
+  assert.equal(freeDailyQuota(30, now).freeRemainingToday, 0);
+  assert.equal(freeDailyQuota(-3, now).freeUsedToday, 0);
+});
+
+test("next UTC midnight reset + countdown formatting", () => {
+  assert.equal(nextUtcMidnightIso(Date.parse("2026-12-24T00:57:00.000Z")), "2026-12-25T00:00:00.000Z");
+  assert.equal(nextUtcMidnightIso(Date.parse("2026-12-31T23:59:59.000Z")), "2027-01-01T00:00:00.000Z");
+  assert.equal(nextUtcMidnightIso(Date.parse("2026-12-25T00:00:00.000Z")), "2026-12-26T00:00:00.000Z");
+  assert.equal(utcDayStartSec(Date.parse("2026-12-24T23:59:59.000Z")), Date.parse("2026-12-24T00:00:00.000Z") / 1000);
+  // Melbourne 24 Dec 11:57 AEDT = 00:57 UTC -> 23h 03m left
+  assert.equal(formatResetCountdown(Date.parse("2026-12-25T00:00:00.000Z") - Date.parse("2026-12-24T00:57:00.000Z")), "23h 03m");
+  assert.equal(formatResetCountdown((11 * 3600 + 42 * 60) * 1000), "11h 42m");
+  assert.equal(formatResetCountdown((42 * 60 + 5) * 1000), "42m 05s");
+  assert.equal(formatResetCountdown(9_000), "9s");
+  assert.equal(formatResetCountdown(-5), "0s");
+  assert.equal(freeCounterLabel(24), "24 / 24 free launches left today");
+  assert.equal(freeCounterLabel(0), "0 / 24 free launches left today");
+});
+
+test("daily-limit banner copy explains the 24/day cap; default copy unchanged", () => {
+  assert.match(selfFundedBannerCopy("curve", undefined, "daily_limit"), /^Today's 24 free launches are used up — you'll pay ~0\.016 SOL network rent/);
+  assert.match(selfFundedBannerCopy("flat", undefined, "daily_limit"), /used up — you'll pay ~0\.015 SOL network rent \+ \$1 launch fee/);
+  assert.match(selfFundedBannerCopy("curve", undefined, "low_balance"), /^Free launch treasury is temporarily empty/);
 });
