@@ -23,7 +23,7 @@ import { mainnetFailoverConnection } from "@/lib/rpc-server";
 import { clientIpFrom, enforceRateLimits } from "@/lib/rate-limit";
 import { notifyEvent } from "@/lib/notify";
 import { DEV_ALERT_LAMPORTS, DEV_MIN_LAMPORTS, devWalletConfigured, loadDevWallet } from "@/lib/create-token/dev-wallet";
-import { MintLimitError, attachMintTx, releaseMint, reserveMint } from "@/lib/create-token/limits";
+import { MintLimitError, attachMintTx, countSponsoredFreeToday, releaseMint, reserveMint } from "@/lib/create-token/limits";
 import { IrysBalanceError, isIrysGatewayUrl, uploadToIrys } from "@/lib/create-token/irys";
 import { DEFAULT_DECIMALS, DEFAULT_SUPPLY, buildMetadataJson, validateCreateInput } from "@/lib/create-token/token";
 import { alertOncePerHour } from "@/lib/create-token/alerts";
@@ -41,6 +41,9 @@ import {
   fundingModeFor,
   insufficientSolPayload,
   sponsorBelowFloor,
+  dailyFreeLimitReached,
+  freeDailyQuota,
+  type SelfFundedReason,
 } from "@/lib/self-funded-launch";
 import {
   CURVE_MAX_SPEND_LAMPORTS,
@@ -119,24 +122,53 @@ export async function POST(req: NextRequest) {
     });
   }
   // Reserve floor reached: don't block — fall back to the creator paying rent (self-funded).
-  const selfFunded = decideSelfFunded(devBalance, body.selfFunded, DEV_MIN_LAMPORTS);
+  let selfFunded = decideSelfFunded(devBalance, body.selfFunded, DEV_MIN_LAMPORTS);
+  let selfFundedReason: SelfFundedReason | null = selfFunded
+    ? sponsorBelowFloor(devBalance, DEV_MIN_LAMPORTS)
+      ? "low_balance"
+      : null
+    : null;
   let ownerBalance = 0;
-  if (selfFunded) {
+  const loadOwnerBalance = async (): Promise<boolean> => {
     try {
       ownerBalance = await conn.getBalance(owner, "confirmed");
+      return true;
     } catch {
-      return fail("Network busy — try again in a moment", 503);
+      return false;
     }
+  };
+  if (selfFunded) {
+    if (!(await loadOwnerBalance())) return fail("Network busy — try again in a moment", 503);
     const short = computeShortfall(curveSelfFundedRequired(), ownerBalance);
     if (short) return NextResponse.json(insufficientSolPayload("curve", short), { status: 402 });
   }
 
   let reservation: string;
   try {
-    reservation = await reserveMint({ wallet: owner.toBase58(), ip, conn, kind: "curve" });
+    const reserved = await reserveMint({ wallet: owner.toBase58(), ip, conn, kind: "curve", selfFunded });
+    reservation = reserved.id;
+    if (reserved.dailyLimitReached && !selfFunded) {
+      // Today's 24 free launches (Curve + Flat, UTC day) are used: fall back to user-pays-rent.
+      selfFunded = true;
+      selfFundedReason = "daily_limit";
+    }
   } catch (e) {
     if (e instanceof MintLimitError) return fail(e.message, e.status);
     return fail("Free curve launches are temporarily unavailable", 503);
+  }
+  if (selfFundedReason === "daily_limit") {
+    const release = async () => {
+      await releaseMint(reservation, "curve");
+    };
+    if (!(await loadOwnerBalance())) {
+      await release();
+      return fail("Network busy — try again in a moment", 503);
+    }
+    const short = computeShortfall(curveSelfFundedRequired(), ownerBalance);
+    if (short) {
+      await release();
+      return NextResponse.json({ ...insufficientSolPayload("curve", short), selfFundedReason }, { status: 402 });
+    }
   }
 
   const config = DBC_PARTNER_CONFIG_MAINNET;
@@ -290,6 +322,7 @@ export async function POST(req: NextRequest) {
       sponsoredLamports: selfFunded ? 0 : spend,
       selfFunded,
       fundingMode: fundingModeFor(selfFunded),
+      selfFundedReason,
       estimatedRentLamports: CURVE_SELF_FUNDED_RENT_LAMPORTS,
       vanity: !!groundKey,
     });
@@ -318,11 +351,24 @@ export async function GET(req: NextRequest) {
   } catch {
     return fail("Network busy — try again in a moment", 503);
   }
-  const selfFunded = sponsorBelowFloor(devBalance, DEV_MIN_LAMPORTS);
+  let usedToday: number | null = null;
+  try {
+    usedToday = await countSponsoredFreeToday({ conn });
+  } catch {
+    /* quota fields fall back to "unknown" below; funding status still usable */
+  }
+  const quota = freeDailyQuota(usedToday ?? 0);
+  const dailyReached = usedToday !== null && dailyFreeLimitReached(usedToday);
+  const lowBalance = sponsorBelowFloor(devBalance, DEV_MIN_LAMPORTS);
+  const selfFunded = lowBalance || dailyReached;
+  const selfFundedReason: SelfFundedReason | null = lowBalance ? "low_balance" : dailyReached ? "daily_limit" : null;
   const out: Record<string, unknown> = {
     ok: true,
     selfFunded,
     fundingMode: fundingModeFor(selfFunded),
+    selfFundedReason,
+    ...quota,
+    freeQuotaKnown: usedToday !== null,
     estimatedRentLamports: CURVE_SELF_FUNDED_RENT_LAMPORTS,
     requiredLamports: selfFunded ? curveSelfFundedRequired() : 0,
   };

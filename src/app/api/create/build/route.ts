@@ -25,7 +25,7 @@ import { clientIpFrom } from "@/lib/rate-limit";
 import { notifyEvent } from "@/lib/notify";
 import { DEV_ALERT_LAMPORTS, DEV_MIN_LAMPORTS, devWalletConfigured, loadDevWallet } from "@/lib/create-token/dev-wallet";
 import { IrysBalanceError, isIrysGatewayUrl, uploadToIrys } from "@/lib/create-token/irys";
-import { MintLimitError, attachMintTx, releaseMint, reserveMint } from "@/lib/create-token/limits";
+import { MintLimitError, attachMintTx, countSponsoredFreeToday, releaseMint, reserveMint } from "@/lib/create-token/limits";
 import {
   CREATE_CU_LIMIT,
   CREATE_V1_LOADED_ACCOUNTS_DATA_SIZE_LIMIT,
@@ -54,6 +54,9 @@ import {
   fundingModeFor,
   insufficientSolPayload,
   sponsorBelowFloor,
+  dailyFreeLimitReached,
+  freeDailyQuota,
+  type SelfFundedReason,
 } from "@/lib/self-funded-launch";
 import { verifyCreateTx } from "@/lib/verify-tx";
 
@@ -84,10 +87,23 @@ export async function GET(req: NextRequest) {
       : Promise.resolve(null),
   ]);
   const lamports = flatLaunchFeeLamports(price.solUsd);
-  const selfFunded = typeof devBalance === "number" ? sponsorBelowFloor(devBalance, DEV_MIN_LAMPORTS) : false;
+  let usedToday: number | null = null;
+  try {
+    usedToday = await countSponsoredFreeToday({ conn });
+  } catch {
+    /* quota fields fall back to "unknown" below; funding status still usable */
+  }
+  const quota = freeDailyQuota(usedToday ?? 0);
+  const dailyReached = usedToday !== null && dailyFreeLimitReached(usedToday);
+  const lowBalance = typeof devBalance === "number" ? sponsorBelowFloor(devBalance, DEV_MIN_LAMPORTS) : false;
+  const selfFunded = lowBalance || dailyReached;
+  const selfFundedReason: SelfFundedReason | null = lowBalance ? "low_balance" : dailyReached ? "daily_limit" : null;
   const requiredLamports = selfFunded ? flatSelfFundedRequired(lamports) : flatLaunchFeeRequiredBalance(lamports);
 
   const base: Record<string, unknown> = {
+    selfFundedReason,
+    ...quota,
+    freeQuotaKnown: usedToday !== null,
     ok: true,
     feeUsd: FLAT_LAUNCH_FEE_USD,
     lamports,
@@ -162,7 +178,12 @@ export async function POST(req: NextRequest) {
   }
 
   // Reserve floor reached: don't block — fall back to the creator paying rent + $1 fee.
-  const selfFunded = decideSelfFunded(devBalance, body.selfFunded, DEV_MIN_LAMPORTS);
+  let selfFunded = decideSelfFunded(devBalance, body.selfFunded, DEV_MIN_LAMPORTS);
+  let selfFundedReason: SelfFundedReason | null = selfFunded
+    ? sponsorBelowFloor(devBalance, DEV_MIN_LAMPORTS)
+      ? "low_balance"
+      : null
+    : null;
 
   // $1 Flat launch fee (same live SOL/USD quoting as the $1 Fair launch fee).
   const feePrice = await fetchFairFeeSolUsd();
@@ -184,10 +205,23 @@ export async function POST(req: NextRequest) {
   const ip = clientIpFrom(req.headers);
   let reservation: string;
   try {
-    reservation = await reserveMint({ wallet: owner.toBase58(), ip, conn, kind: "create", selfFunded });
+    const reserved = await reserveMint({ wallet: owner.toBase58(), ip, conn, kind: "create", selfFunded });
+    reservation = reserved.id;
+    if (reserved.dailyLimitReached && !selfFunded) {
+      // Today's 24 free launches (Curve + Flat, UTC day) are used: fall back to user-pays-rent.
+      selfFunded = true;
+      selfFundedReason = "daily_limit";
+    }
   } catch (e) {
     if (e instanceof MintLimitError) return fail(e.message, e.status);
     return fail("Token creation is temporarily unavailable", 503);
+  }
+  if (selfFundedReason === "daily_limit") {
+    const short = computeShortfall(flatSelfFundedRequired(feeLamports), ownerBalance);
+    if (short) {
+      await releaseMint(reservation);
+      return NextResponse.json({ ...insufficientSolPayload("flat", short), selfFundedReason }, { status: 402 });
+    }
   }
 
   try {
@@ -490,6 +524,7 @@ export async function POST(req: NextRequest) {
       sponsoredLamports: selfFunded ? 0 : rentSpend,
       selfFunded,
       fundingMode: fundingModeFor(selfFunded),
+      selfFundedReason,
       estimatedRentLamports: FLAT_SELF_FUNDED_RENT_LAMPORTS,
       feeUsd: FLAT_LAUNCH_FEE_USD,
       feeLamports,
