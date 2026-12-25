@@ -15,7 +15,10 @@ import {
   PERM_EXECUTE,
   PERM_INITIATE,
   PERM_VOTE,
+  CLAIM_MULTISIG,
   formatSolGrouped,
+  isSolanaAddress,
+  poolRowId,
   hasPerm,
   isClaimable,
   memberOf,
@@ -34,6 +37,8 @@ if (typeof window !== "undefined") {
 }
 
 const SOLSCAN = "https://solscan.io";
+
+type SavedSquad = { address: string; name: string | null };
 
 type Note = { kind: "ok" | "err" | "info"; text: string; sig?: string } | null;
 
@@ -84,11 +89,81 @@ function ClaimApp() {
   /** Pool addresses the user has ticked. null until the first load, then defaults to every claimable pool. */
   const [selected, setSelected] = useState<Set<string> | null>(null);
   const [query, setQuery] = useState("");
+  /** Squads address applied to the page ("" = sol.new default). */
+  const [squad, setSquad] = useState("");
+  const [squadDraft, setSquadDraft] = useState("");
+  const [squadErr, setSquadErr] = useState<string | null>(null);
+  const [saved, setSaved] = useState<SavedSquad[]>([]);
+
+  // Pick up ?squad= from the URL on first render.
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get("squad")?.trim() ?? "";
+    if (q) {
+      setSquadDraft(q);
+      if (isSolanaAddress(q)) setSquad(q);
+      else setSquadErr("That isn't a valid Solana address. Paste a Squads multisig or vault address.");
+    }
+  }, []);
+
+  const applySquad = (value: string) => {
+    const v = value.trim();
+    if (v && !isSolanaAddress(v)) {
+      setSquadErr("That isn't a valid Solana address. Paste a Squads multisig or vault address.");
+      return;
+    }
+    setSquadErr(null);
+    setSquadDraft(v);
+    setSelected(null);
+    setQuery("");
+    setNote(null);
+    setSquad(v);
+    const url = new URL(window.location.href);
+    if (v) url.searchParams.set("squad", v);
+    else url.searchParams.delete("squad");
+    window.history.replaceState(null, "", url.toString());
+  };
+
+  // Saved / known multisigs for the connected wallet, shown as quick-pick pills.
+  useEffect(() => {
+    if (!me) {
+      setSaved([]);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      const [dbResp, idxResp] = (await Promise.all([
+        fetch(`/api/multisig?wallet=${me}`).then((r) => r.json()).catch(() => ({ multisigs: [] })),
+        fetch(`/api/multisig/onchain?wallet=${me}`).then((r) => r.json()).catch(() => ({ multisigs: [] })),
+      ])) as [{ multisigs?: unknown[] } | null, { multisigs?: unknown[] } | null];
+      const out: SavedSquad[] = [];
+      const seen = new Set<string>();
+      for (const m of (dbResp?.multisigs ?? []) as { multisig_pda?: string; name?: string | null }[]) {
+        if (m?.multisig_pda && isSolanaAddress(m.multisig_pda) && !seen.has(m.multisig_pda)) {
+          seen.add(m.multisig_pda);
+          out.push({ address: m.multisig_pda, name: m.name || null });
+        }
+      }
+      for (const m of (idxResp?.multisigs ?? []) as { address?: string; name?: string | null }[]) {
+        if (m?.address && isSolanaAddress(m.address) && !seen.has(m.address)) {
+          seen.add(m.address);
+          out.push({ address: m.address, name: m.name || null });
+        }
+      }
+      if (!cancelled) setSaved(out);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [me]);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/claim-fees", { cache: "no-store" });
+      const params = new URLSearchParams();
+      if (squad) params.set("squad", squad);
+      if (me) params.set("member", me);
+      const qs = params.toString();
+      const res = await fetch(`/api/claim-fees${qs ? `?${qs}` : ""}`, { cache: "no-store" });
       const j = (await res.json()) as ClaimOverview & { error?: string };
       if (!res.ok) throw new Error(j.error || "Couldn't load");
       setData(j);
@@ -98,7 +173,7 @@ function ClaimApp() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [squad, me]);
 
   useEffect(() => {
     void load();
@@ -115,7 +190,7 @@ function ClaimApp() {
     [claimable, unknownPending, coveredKey],
   );
   const nothingToPropose = uncovered.length === 0;
-  const uncoveredIds = useMemo(() => new Set(uncovered.map((p) => p.pool)), [uncovered]);
+  const uncoveredIds = useMemo(() => new Set(uncovered.map((p) => poolRowId(p))), [uncovered]);
   // Drop pools that are no longer claimable (or are now in a pending proposal) from the selection.
   useEffect(() => {
     if (!data) return;
@@ -126,7 +201,7 @@ function ClaimApp() {
     });
   }, [data, uncoveredIds]);
   const selectedPools = useMemo(
-    () => (selected ? uncovered.filter((p) => selected.has(p.pool)) : uncovered),
+    () => (selected ? uncovered.filter((p) => selected.has(poolRowId(p))) : uncovered),
     [selected, uncovered],
   );
   const selectedLamports = totalClaimableLamports(selectedPools);
@@ -156,7 +231,8 @@ function ClaimApp() {
       return;
     }
     // Only send a filter when the user picked a subset, so "all" keeps the original behaviour.
-    const filter = only || chosen.length !== uncovered.length ? { pools: chosen.map((p) => p.pool) } : {};
+    const filter = only || chosen.length !== uncovered.length ? { pools: chosen.map((p) => poolRowId(p)) } : {};
+    const squadField = squad ? { squad } : {};
     setBusy("create");
     setNote({ kind: "info", text: "Building proposal…" });
     let last = "";
@@ -168,7 +244,7 @@ function ClaimApp() {
         const built = await postJson<{
           proposal: { transactionIndex: number; transaction: string } | null;
           remainingBatches: number;
-        }>("/api/claim-fees/build", { action: "create", creator: me, ...filter });
+        }>("/api/claim-fees/build", { action: "create", creator: me, ...filter, ...squadField });
         if (!built.proposal) break;
         setNote({
           kind: "info",
@@ -205,6 +281,7 @@ function ClaimApp() {
         action,
         member: me,
         index: p.index,
+        ...(squad ? { squad } : {}),
       });
       const sig = await signAndSend(built.transaction);
       setNote({
@@ -227,7 +304,11 @@ function ClaimApp() {
       <header className="mx-auto flex w-full max-w-2xl items-center justify-between gap-3 px-4 pt-5">
         <div>
           <h1 className="text-xl font-bold">Claim curve fees</h1>
-          <p className="text-xs text-gray-500 dark:text-white/50">sol.new multisig · 2 of 3</p>
+          <p className="text-xs text-gray-500 dark:text-white/50">
+            {data && data.squad && !data.squad.isDefault
+              ? `Custom Squads${data.threshold ? ` · ${data.threshold} of ${data.members.length}` : ""}`
+              : "sol.new multisig · 2 of 3"}
+          </p>
         </div>
         <div className="claim-wallet-btn">
           <WalletMultiButton />
@@ -236,6 +317,112 @@ function ClaimApp() {
 
       <main className="mx-auto w-full max-w-2xl space-y-4 px-4 py-5 pb-16">
         {loadErr && <div className={`${card} text-sm text-red-600`}>{loadErr}</div>}
+
+        <section className={`${card} space-y-2`} data-testid="squad-picker">
+          <label htmlFor="squad-address" className="block text-xs text-gray-500 dark:text-white/50">
+            Squads address <span className="opacity-70">(optional — multisig or vault; blank = sol.new)</span>
+          </label>
+          <form
+            className="flex flex-wrap gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              applySquad(squadDraft);
+            }}
+          >
+            <input
+              id="squad-address"
+              type="text"
+              inputMode="text"
+              autoComplete="off"
+              spellCheck={false}
+              value={squadDraft}
+              onChange={(e) => {
+                const v = e.target.value;
+                setSquadDraft(v);
+                setSquadErr(
+                  v.trim() && !isSolanaAddress(v.trim())
+                    ? "That isn't a valid Solana address. Paste a Squads multisig or vault address."
+                    : null,
+                );
+              }}
+              placeholder={CLAIM_MULTISIG}
+              aria-invalid={squadErr ? true : undefined}
+              data-testid="squad-input"
+              className="min-w-0 flex-1 rounded-xl border border-black/10 dark:border-white/15 bg-transparent px-3 py-2 font-mono text-xs outline-none focus:border-black/30 dark:focus:border-white/40"
+            />
+            <button
+              type="submit"
+              className={btnSecondary}
+              disabled={!!squadErr || squadDraft.trim() === squad || busy !== null}
+              data-testid="squad-load"
+            >
+              Load
+            </button>
+            {(squad || squadDraft) && (
+              <button
+                type="button"
+                className="text-xs underline text-gray-500 dark:text-white/50"
+                onClick={() => applySquad("")}
+                data-testid="squad-reset"
+              >
+                Reset
+              </button>
+            )}
+          </form>
+          {squadErr && (
+            <p className="text-xs text-red-600" role="alert" data-testid="squad-error">
+              {squadErr}
+            </p>
+          )}
+          {saved.filter((m) => m.address !== squad).length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5" data-testid="squad-saved">
+              <span className="text-xs text-gray-500 dark:text-white/50">Your multisigs:</span>
+              {saved
+                .filter((m) => m.address !== squad)
+                .map((m) => (
+                  <button
+                    key={m.address}
+                    type="button"
+                    className="rounded-full border border-black/15 dark:border-white/20 px-2.5 py-0.5 text-xs hover:border-black/40 dark:hover:border-white/40"
+                    onClick={() => applySquad(m.address)}
+                    title={m.address}
+                  >
+                    {m.address === CLAIM_MULTISIG ? "sol.new" : m.name || shortKey(m.address)}
+                  </button>
+                ))}
+            </div>
+          )}
+          {data?.squad && !data.squad.isDefault && (
+            <div className="flex flex-wrap gap-1.5 text-xs" data-testid="squad-resolved">
+              {data.squad.multisig && (
+                <a
+                  className="rounded-full bg-black/5 dark:bg-white/10 px-2.5 py-0.5 underline"
+                  href={`${SOLSCAN}/account/${data.squad.multisig}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Multisig {shortKey(data.squad.multisig)}
+                </a>
+              )}
+              <a
+                className="rounded-full bg-black/5 dark:bg-white/10 px-2.5 py-0.5 underline"
+                href={`${SOLSCAN}/account/${data.squad.vault}`}
+                target="_blank"
+                rel="noreferrer"
+                data-testid="squad-vault-chip"
+              >
+                {data.squad.resolvedFromMultisig ? "Resolved vault" : "Vault"} {shortKey(data.squad.vault)}
+                {data.squad.vaultIndex > 0 ? ` (#${data.squad.vaultIndex})` : ""}
+              </a>
+            </div>
+          )}
+          {data?.squad && !data.squad.isDefault && !data.squad.multisig && (
+            <p className="text-xs text-amber-600" data-testid="squad-vault-hint">
+              This looks like a vault address, and its Squads multisig couldn&apos;t be found from here, so fees are shown
+              read-only. Paste the Squads multisig address instead to create, approve or execute claim proposals.
+            </p>
+          )}
+        </section>
 
         <section className={`${card} grid grid-cols-2 gap-3`}>
           <div>
@@ -314,12 +501,13 @@ function ClaimApp() {
           )}
           <ul className="space-y-2" data-testid="pool-list">
             {visiblePools.map((p) => {
-              const selectable = uncoveredIds.has(p.pool);
-              const checked = selectable && (selected ? selected.has(p.pool) : true);
+              const rowId = poolRowId(p);
+              const selectable = uncoveredIds.has(rowId);
+              const checked = selectable && (selected ? selected.has(rowId) : true);
               const pendingHere = coveredPools.has(p.pool);
               return (
               <li
-                key={p.pool}
+                key={rowId}
                 className={`${card} flex items-center gap-3 ${checked ? "border-black/40 dark:border-white/40" : ""}`}
                 data-selected={checked ? "true" : "false"}
               >
@@ -328,7 +516,7 @@ function ClaimApp() {
                   className="h-5 w-5 shrink-0 accent-black dark:accent-white disabled:opacity-30"
                   checked={checked}
                   disabled={!selectable}
-                  onChange={() => togglePool(p.pool)}
+                  onChange={() => togglePool(rowId)}
                   aria-label={`Select ${p.name || p.symbol || shortKey(p.baseMint)}`}
                   data-testid="pool-checkbox"
                 />
@@ -343,7 +531,7 @@ function ClaimApp() {
                     {p.name || shortKey(p.baseMint)} {p.symbol && <span className="text-gray-500 dark:text-white/50">{p.symbol}</span>}
                   </div>
                   <div className="flex flex-wrap gap-x-3 text-xs text-gray-500 dark:text-white/50">
-                    <span>Partner fee · config {p.configLabel}</span>
+                    <span>{p.feeKind === "creator" ? "Creator fee" : "Partner fee"} · config {p.configLabel}</span>
                     <span>{shortKey(p.baseMint)}</span>
                     {pendingHere && <span className="text-amber-600">In pending proposal</span>}
                     <span>{p.graduated ? "Graduated" : "On curve"}</span>
@@ -490,7 +678,7 @@ function ClaimApp() {
                   ) : (
                     <a
                       className="text-xs underline text-gray-500 dark:text-white/50"
-                      href={`https://app.squads.so/squads/${data.multisig}/transactions`}
+                      href={data.multisig ? `https://app.squads.so/squads/${data.multisig}/transactions` : `${SOLSCAN}/account/${data.vault}`}
                       target="_blank"
                       rel="noreferrer"
                     >
