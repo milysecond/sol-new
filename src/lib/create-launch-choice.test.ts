@@ -65,7 +65,7 @@ test("launch picker is Curve-first with Flat and Fair under a secondary disclosu
   assert.ok(picker.indexOf('data-testid="launch-type-more"') < picker.indexOf('data-testid="launch-type-flat"'));
   assert.match(picker, /launch-type-fair/);
   assert.match(src("src/app/create/flat-create.tsx"), /<LaunchTypeChoice active="flat" \/>/);
-  assert.match(src("src/app/curve/curve-launch.tsx"), /<LaunchTypeChoice active="curve" \/>/);
+  assert.match(src("src/app/curve/curve-launch.tsx"), /<LaunchTypeChoice active="curve"( curveFreeActive=\{!funding\.selfFunded\})? \/>/);
   assert.match(src("src/app/fair/fair-launch.tsx"), /<LaunchTypeChoice active="fair" \/>/);
 });
 

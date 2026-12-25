@@ -48,3 +48,36 @@ export function redactRpcError(err: unknown, fallback = "Request failed"): strin
   if (!clean || /^(\[redacted-[a-z]+\]\s*)+$/.test(clean)) return fallback;
   return clean;
 }
+
+/** Calm, provider-free message shown when claim-fee data can't be loaded. */
+export const CLAIM_LOAD_ERROR = "Couldn't load fees right now.";
+
+/**
+ * True when an error message looks like raw upstream RPC / HTTP / provider output
+ * (status codes, JSON-RPC bodies, gateway errors, fetch failures) that must never
+ * reach the UI.
+ */
+export function looksLikeUpstreamError(msg: string): boolean {
+  const m = String(msg ?? "");
+  return (
+    /\b[45]\d\d\b/.test(m) ||
+    /jsonrpc|"error"\s*:|\{\s*"/i.test(m) ||
+    /payment required|too many requests|bad gateway|gateway time-?out|service (temporarily )?unavailable|internal server error|failed to get|fetch failed|network ?error|econn|etimedout|socket hang up|timed? ?out|unexpected token|is not valid json|aborterror/i.test(
+      m,
+    )
+  );
+}
+
+/**
+ * User-facing message for a failed /api/claim-fees load. Validation errors from the
+ * server (HTTP 400, e.g. an address that isn't a Squads multisig or vault) are kept
+ * when they are plain text; everything upstream becomes CLAIM_LOAD_ERROR.
+ */
+export function claimLoadErrorMessage(err: unknown, status?: number): string {
+  const raw = err instanceof Error ? err.message : typeof err === "string" ? err : "";
+  if (status === 400) {
+    const clean = sanitizeErrorMessage(raw);
+    if (clean && !looksLikeUpstreamError(clean)) return clean;
+  }
+  return CLAIM_LOAD_ERROR;
+}

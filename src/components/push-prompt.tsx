@@ -13,7 +13,11 @@ export function PushPrompt({ wallet }: { wallet?: string }) {
   const [loading, setLoading] = useState(false);
   const pathname = usePathname();
   // /create, /manage, /pool and /strangers have action buttons above the mobile nav; the prompt would cover them.
-  const hiddenHere = /^\/(create|manage|pool|strangers)(\/|$)/.test(pathname || "");
+  // /claim-fees, /curve and claim.sol.new (path "/") also have lists and action buttons the prompt would cover.
+  const onClaimHost = typeof window !== "undefined" && window.location.hostname.startsWith("claim.");
+  const hiddenHere =
+    /^\/(create|curve|claim-fees|manage|pool|strangers)(\/|$)/.test(pathname || "") ||
+    (onClaimHost && (pathname === "/" || pathname === ""));
 
   useEffect(() => {
     const p = getPushPermission();

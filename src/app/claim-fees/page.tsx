@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Buffer } from "buffer";
 import {
   ConnectionProvider,
@@ -9,7 +9,7 @@ import {
 } from "@solana/wallet-adapter-react";
 import { WalletModalProvider, WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import { VersionedTransaction } from "@solana/web3.js";
-import { ExternalLink, RefreshCw, Search } from "lucide-react";
+import { Check, Copy, ExternalLink, RefreshCw, Search } from "lucide-react";
 import "@solana/wallet-adapter-react-ui/styles.css";
 import {
   PERM_EXECUTE,
@@ -29,7 +29,8 @@ import {
   type ClaimPool,
   type ClaimProposal,
 } from "@/lib/claim-fees";
-import { btnPrimary, btnSecondary } from "@/lib/ui-buttons";
+import { btnSecondary } from "@/lib/ui-buttons";
+import { CLAIM_LOAD_ERROR, claimLoadErrorMessage } from "@/lib/redact-error";
 
 if (typeof window !== "undefined") {
   const w = window as unknown as { Buffer?: unknown };
@@ -37,6 +38,88 @@ if (typeof window !== "undefined") {
 }
 
 const SOLSCAN = "https://solscan.io";
+
+/** Flat brand-violet primary pill (#8D54FF), matching the sidebar "Launch token" button. */
+const btnViolet =
+  "inline-flex items-center justify-center gap-2 rounded-full touch-manipulation select-none whitespace-nowrap transition active:scale-[0.98] cursor-pointer disabled:opacity-50 disabled:pointer-events-none min-h-[48px] px-6 font-bold bg-[#8D54FF] text-white hover:bg-[#7C3FF0] tabular-nums";
+
+/** Rounded custom checkbox with a flat violet checked state (replaces the native square box). */
+function PoolCheckbox({
+  checked,
+  disabled,
+  onChange,
+  label,
+}: {
+  checked: boolean;
+  disabled: boolean;
+  onChange: () => void;
+  label: string;
+}) {
+  return (
+    <span className="relative inline-flex h-5 w-5 shrink-0">
+      <input
+        type="checkbox"
+        className="peer absolute inset-0 z-10 m-0 h-full w-full cursor-pointer appearance-none rounded-md opacity-0 disabled:cursor-not-allowed"
+        checked={checked}
+        disabled={disabled}
+        onChange={onChange}
+        aria-label={label}
+        data-testid="pool-checkbox"
+      />
+      <span
+        aria-hidden
+        className={
+          "pointer-events-none flex h-5 w-5 items-center justify-center rounded-md border transition peer-focus-visible:ring-2 peer-focus-visible:ring-[#8D54FF]/60 peer-focus-visible:ring-offset-1 " +
+          (checked
+            ? "border-[#8D54FF] bg-[#8D54FF] text-white"
+            : "border-black/25 bg-transparent dark:border-white/30") +
+          (disabled ? " opacity-30" : "")
+        }
+      >
+        {checked && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
+      </span>
+    </span>
+  );
+}
+
+/** Small one-tap copy button with inline "Copied" feedback (resets after 1.5s). */
+function CopyChipButton({ value, label }: { value: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+    },
+    [],
+  );
+  return (
+    <button
+      type="button"
+      aria-label={copied ? "Copied" : label}
+      title={copied ? "Copied" : label}
+      data-testid="copy-address"
+      onClick={() => {
+        void navigator.clipboard
+          ?.writeText(value)
+          .then(() => {
+            setCopied(true);
+            if (timer.current) clearTimeout(timer.current);
+            timer.current = setTimeout(() => setCopied(false), 1500);
+          })
+          .catch(() => {});
+      }}
+      className="inline-flex h-6 min-w-6 items-center justify-center gap-1 rounded-full px-1.5 text-[11px] text-gray-500 hover:bg-black/10 dark:text-white/60 dark:hover:bg-white/15"
+    >
+      {copied ? (
+        <>
+          <Check className="h-3 w-3 text-emerald-600" /> Copied
+        </>
+      ) : (
+        <Copy className="h-3 w-3" />
+      )}
+    </button>
+  );
+}
 
 type SavedSquad = { address: string; name: string | null };
 
@@ -156,27 +239,62 @@ function ClaimApp() {
     };
   }, [me]);
 
+  // Request sequencing: every load gets an id; a newer load aborts the previous one,
+  // and responses from superseded loads are ignored so an older (e.g. default-vault)
+  // response can never overwrite a newer ?squad= result or clear its error.
+  const loadSeq = useRef(0);
+  const loadAbort = useRef<AbortController | null>(null);
+  /** Squad the currently displayed data belongs to (null = nothing loaded). */
+  const dataSquad = useRef<string | null>(null);
+
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
+    loadAbort.current?.abort();
+    const ctrl = new AbortController();
+    loadAbort.current = ctrl;
+    const isCurrent = () => seq === loadSeq.current && !ctrl.signal.aborted;
     setLoading(true);
+    // Never keep another Squads address's balances on screen while this one loads.
+    if (dataSquad.current !== null && dataSquad.current !== squad) {
+      dataSquad.current = null;
+      setData(null);
+    }
     try {
       const params = new URLSearchParams();
       if (squad) params.set("squad", squad);
       if (me) params.set("member", me);
       const qs = params.toString();
-      const res = await fetch(`/api/claim-fees${qs ? `?${qs}` : ""}`, { cache: "no-store" });
-      const j = (await res.json()) as ClaimOverview & { error?: string };
-      if (!res.ok) throw new Error(j.error || "Couldn't load");
+      const res = await fetch(`/api/claim-fees${qs ? `?${qs}` : ""}`, { cache: "no-store", signal: ctrl.signal });
+      const j = (await res.json().catch(() => ({}))) as ClaimOverview & { error?: string };
+      if (!isCurrent()) return;
+      if (!res.ok) {
+        const err = new Error(j.error || "Couldn't load") as Error & { status?: number };
+        err.status = res.status;
+        throw err;
+      }
+      if (!j || !Array.isArray(j.pools)) throw new Error(CLAIM_LOAD_ERROR);
+      dataSquad.current = squad;
       setData(j);
       setLoadErr(null);
     } catch (e) {
-      setLoadErr(e instanceof Error ? e.message : "Couldn't load");
+      if (!isCurrent()) return;
+      // Active request failed: drop stale data so the wrong vault's balances are never shown.
+      dataSquad.current = null;
+      setData(null);
+      setLoadErr(claimLoadErrorMessage(e, (e as { status?: number } | null)?.status));
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
   }, [squad, me]);
 
   useEffect(() => {
     void load();
+    const seqRef = loadSeq;
+    return () => {
+      // Invalidate anything still in flight for the previous squad/member.
+      seqRef.current++;
+      loadAbort.current?.abort();
+    };
   }, [load]);
 
   const member = data ? memberOf(data.members, me) : null;
@@ -206,7 +324,21 @@ function ClaimApp() {
   );
   const selectedLamports = totalClaimableLamports(selectedPools);
   const allSelected = uncovered.length > 0 && selectedPools.length === uncovered.length;
-  const visiblePools = useMemo(() => (data ? data.pools.filter((p) => poolMatchesQuery(p, query)) : []), [data, query]);
+  const [showZeroFee, setShowZeroFee] = useState(false);
+  const matchingPools = useMemo(() => (data ? data.pools.filter((p) => poolMatchesQuery(p, query)) : []), [data, query]);
+  // Pools with fees (claimable or already in a pending proposal) are listed first;
+  // zero-fee pools sit behind a "Show N pools with no fees" toggle unless a search is active.
+  const feePools = useMemo(() => matchingPools.filter((p) => isClaimable(p) || coveredPools.has(p.pool)), [matchingPools, coveredPools]);
+  const zeroFeePools = useMemo(
+    () => matchingPools.filter((p) => !isClaimable(p) && !coveredPools.has(p.pool)),
+    [matchingPools, coveredPools],
+  );
+  const searching = query.trim().length > 0;
+  const zeroFeeOpen = showZeroFee || searching;
+  const visiblePools = useMemo(
+    () => (zeroFeeOpen ? [...feePools, ...zeroFeePools] : feePools),
+    [zeroFeeOpen, feePools, zeroFeePools],
+  );
   const togglePool = (id: string) =>
     setSelected((prev) => {
       const next = new Set(prev ?? uncoveredIds);
@@ -305,8 +437,8 @@ function ClaimApp() {
         <div>
           <h1 className="text-xl font-bold">Claim curve fees</h1>
           <p className="text-xs text-gray-500 dark:text-white/50">
-            {data && data.squad && !data.squad.isDefault
-              ? `Custom Squads${data.threshold ? ` · ${data.threshold} of ${data.members.length}` : ""}`
+            {squad && (!data || (data.squad && !data.squad.isDefault))
+              ? `Custom Squads${data?.threshold ? ` · ${data.threshold} of ${data.members.length}` : ""}`
               : "sol.new multisig · 2 of 3"}
           </p>
         </div>
@@ -316,7 +448,24 @@ function ClaimApp() {
       </header>
 
       <main className="mx-auto w-full max-w-2xl space-y-4 px-4 py-5 pb-16">
-        {loadErr && <div className={`${card} text-sm text-red-600`}>{loadErr}</div>}
+        {loadErr && (
+          <div
+            className={`${card} flex flex-wrap items-center justify-between gap-3 text-sm`}
+            role="alert"
+            data-testid="claim-load-error"
+          >
+            <span className="text-gray-700 dark:text-white/80">{loadErr}</span>
+            <button
+              type="button"
+              className={btnSecondary}
+              onClick={() => void load()}
+              disabled={loading}
+              data-testid="claim-load-retry"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} /> Retry
+            </button>
+          </div>
+        )}
 
         <section className={`${card} space-y-2`} data-testid="squad-picker">
           <label htmlFor="squad-address" className="block text-xs text-gray-500 dark:text-white/50">
@@ -345,7 +494,7 @@ function ClaimApp() {
                     : null,
                 );
               }}
-              placeholder={CLAIM_MULTISIG}
+              placeholder="Paste a Squads multisig or vault address"
               aria-invalid={squadErr ? true : undefined}
               data-testid="squad-input"
               className="min-w-0 flex-1 rounded-xl border border-black/10 dark:border-white/15 bg-transparent px-3 py-2 font-mono text-xs outline-none focus:border-black/30 dark:focus:border-white/40"
@@ -395,25 +544,31 @@ function ClaimApp() {
           {data?.squad && !data.squad.isDefault && (
             <div className="flex flex-wrap gap-1.5 text-xs" data-testid="squad-resolved">
               {data.squad.multisig && (
+                <span className="inline-flex items-center gap-0.5 rounded-full bg-black/5 dark:bg-white/10 pl-2.5 pr-0.5 py-0.5">
+                  <a
+                    className="underline"
+                    href={`${SOLSCAN}/account/${data.squad.multisig}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Multisig {shortKey(data.squad.multisig)}
+                  </a>
+                  <CopyChipButton value={data.squad.multisig} label="Copy multisig address" />
+                </span>
+              )}
+              <span className="inline-flex items-center gap-0.5 rounded-full bg-black/5 dark:bg-white/10 pl-2.5 pr-0.5 py-0.5">
                 <a
-                  className="rounded-full bg-black/5 dark:bg-white/10 px-2.5 py-0.5 underline"
-                  href={`${SOLSCAN}/account/${data.squad.multisig}`}
+                  className="underline"
+                  href={`${SOLSCAN}/account/${data.squad.vault}`}
                   target="_blank"
                   rel="noreferrer"
+                  data-testid="squad-vault-chip"
                 >
-                  Multisig {shortKey(data.squad.multisig)}
+                  {data.squad.resolvedFromMultisig ? "Resolved vault" : "Vault"} {shortKey(data.squad.vault)}
+                  {data.squad.vaultIndex > 0 ? ` (#${data.squad.vaultIndex})` : ""}
                 </a>
-              )}
-              <a
-                className="rounded-full bg-black/5 dark:bg-white/10 px-2.5 py-0.5 underline"
-                href={`${SOLSCAN}/account/${data.squad.vault}`}
-                target="_blank"
-                rel="noreferrer"
-                data-testid="squad-vault-chip"
-              >
-                {data.squad.resolvedFromMultisig ? "Resolved vault" : "Vault"} {shortKey(data.squad.vault)}
-                {data.squad.vaultIndex > 0 ? ` (#${data.squad.vaultIndex})` : ""}
-              </a>
+                <CopyChipButton value={data.squad.vault} label="Copy vault address" />
+              </span>
             </div>
           )}
           {data?.squad && !data.squad.isDefault && !data.squad.multisig && (
@@ -427,13 +582,13 @@ function ClaimApp() {
         <section className={`${card} grid grid-cols-2 gap-3`}>
           <div>
             <div className="text-xs text-gray-500 dark:text-white/50">Total claimable</div>
-            <div className="text-2xl font-bold" data-testid="total-claimable">
+            <div className="text-2xl font-bold tabular-nums" data-testid="total-claimable">
               {data ? `${formatSolGrouped(data.totalClaimableLamports)} SOL` : loading ? "…" : "—"}
             </div>
           </div>
           <div>
             <div className="text-xs text-gray-500 dark:text-white/50">Vault balance</div>
-            <div className="text-2xl font-bold" data-testid="vault-balance">
+            <div className="text-2xl font-bold tabular-nums" data-testid="vault-balance">
               {data ? `${formatSolGrouped(data.vaultLamports)} SOL` : loading ? "…" : "—"}
             </div>
             {data && (
@@ -448,6 +603,58 @@ function ClaimApp() {
             )}
           </div>
         </section>
+
+        {data && (
+        <section className={`${card} space-y-3`} data-testid="claim-actions">
+          {!connected && <p className="text-sm text-gray-500 dark:text-white/50">Connect a multisig member wallet to create a claim proposal.</p>}
+          {connected && !member && (
+            <p className="text-sm text-amber-600">Wallet {shortKey(me || "")} isn&apos;t a member of this multisig.</p>
+          )}
+          {member && (
+            <p className="text-sm text-gray-500 dark:text-white/50">
+              Connected as {shortKey(member.key)} ·{" "}
+              {[hasPerm(member.mask, PERM_INITIATE) && "propose", hasPerm(member.mask, PERM_VOTE) && "vote", hasPerm(member.mask, PERM_EXECUTE) && "execute"]
+                .filter(Boolean)
+                .join(", ")}
+            </p>
+          )}
+          <button
+            className={`${btnViolet} w-full`}
+            disabled={
+              !member ||
+              !hasPerm(member.mask, PERM_INITIATE) ||
+              nothingToPropose ||
+              selectedPools.length === 0 ||
+              busy !== null
+            }
+            onClick={() => void createProposals()}
+            data-testid="claim-selected"
+          >
+            {busy === "create"
+              ? "Working…"
+              : nothingToPropose && pendingClaims.length > 0
+                ? "Claim proposal pending"
+                : nothingToPropose
+                  ? "Nothing to claim"
+                  : selectedPools.length === 0
+                    ? "Select a token to claim"
+                    : `Claim ${allSelected ? "all" : "selected"} (${selectedPools.length} token${selectedPools.length === 1 ? "" : "s"} — ${formatSolGrouped(selectedLamports)} SOL)`}
+          </button>
+          <p className="text-xs text-gray-500 dark:text-white/50">
+            The wallet creating proposals pays the proposal rent and fees: keep about 0.01 SOL in it.
+          </p>
+          {selectedPools.length > 2 && (
+            <p className="text-xs text-gray-500 dark:text-white/50">
+              {selectedPools.length} tokens need {Math.ceil(selectedPools.length / 2)} proposals (max 2 tokens per transaction). You&apos;ll sign each one.
+            </p>
+          )}
+          {connected && (
+            <button className="text-xs underline text-gray-500 dark:text-white/50" onClick={() => void disconnect()}>
+              Disconnect
+            </button>
+          )}
+        </section>
+        )}
 
         <section className="space-y-2">
           <div className="flex items-center justify-between">
@@ -511,14 +718,11 @@ function ClaimApp() {
                 className={`${card} flex items-center gap-3 ${checked ? "border-black/40 dark:border-white/40" : ""}`}
                 data-selected={checked ? "true" : "false"}
               >
-                <input
-                  type="checkbox"
-                  className="h-5 w-5 shrink-0 accent-black dark:accent-white disabled:opacity-30"
+                <PoolCheckbox
                   checked={checked}
                   disabled={!selectable}
                   onChange={() => togglePool(rowId)}
-                  aria-label={`Select ${p.name || p.symbol || shortKey(p.baseMint)}`}
-                  data-testid="pool-checkbox"
+                  label={`Select ${p.name || p.symbol || shortKey(p.baseMint)}`}
                 />
                 {p.icon ? (
                   // eslint-disable-next-line @next/next/no-img-element
@@ -544,10 +748,10 @@ function ClaimApp() {
                   </div>
                 </div>
                 <div className="flex flex-col items-end gap-1">
-                  <div className="text-right font-semibold whitespace-nowrap">{formatSolGrouped(p.partnerQuoteFee)} SOL</div>
+                  <div className="text-right font-semibold whitespace-nowrap tabular-nums">{formatSolGrouped(p.partnerQuoteFee)} SOL</div>
                   {selectable && (
                     <button
-                      className="rounded-full border border-black/15 dark:border-white/20 px-3 py-1 text-xs font-semibold disabled:opacity-40"
+                      className="inline-flex min-h-[40px] items-center justify-center rounded-full border border-black/15 dark:border-white/20 px-4 text-xs font-semibold transition hover:border-[#8D54FF]/60 disabled:cursor-not-allowed disabled:border-black/10 disabled:text-gray-400 dark:disabled:border-white/10 dark:disabled:text-white/35"
                       disabled={
                         !member || !hasPerm(member.mask, PERM_INITIATE) || busy !== null
                       }
@@ -562,55 +766,23 @@ function ClaimApp() {
               );
             })}
           </ul>
-        </section>
-
-        <section className={`${card} space-y-3`}>
-          {!connected && <p className="text-sm text-gray-500 dark:text-white/50">Connect a multisig member wallet to create a claim proposal.</p>}
-          {connected && !member && (
-            <p className="text-sm text-amber-600">Wallet {shortKey(me || "")} isn&apos;t a member of this multisig.</p>
-          )}
-          {member && (
-            <p className="text-sm text-gray-500 dark:text-white/50">
-              Connected as {shortKey(member.key)} ·{" "}
-              {[hasPerm(member.mask, PERM_INITIATE) && "propose", hasPerm(member.mask, PERM_VOTE) && "vote", hasPerm(member.mask, PERM_EXECUTE) && "execute"]
-                .filter(Boolean)
-                .join(", ")}
-            </p>
-          )}
-          <button
-            className={`${btnPrimary} w-full`}
-            disabled={
-              !member ||
-              !hasPerm(member.mask, PERM_INITIATE) ||
-              nothingToPropose ||
-              selectedPools.length === 0 ||
-              busy !== null
-            }
-            onClick={() => void createProposals()}
-            data-testid="claim-selected"
-          >
-            {busy === "create"
-              ? "Working…"
-              : nothingToPropose && pendingClaims.length > 0
-                ? "Claim proposal pending"
-                : nothingToPropose
-                  ? "Nothing to claim"
-                  : selectedPools.length === 0
-                    ? "Select a token to claim"
-                    : `Claim ${allSelected ? "all" : "selected"} (${selectedPools.length} token${selectedPools.length === 1 ? "" : "s"} — ${formatSolGrouped(selectedLamports)} SOL)`}
-          </button>
-          <p className="text-xs text-gray-500 dark:text-white/50">
-            The wallet creating proposals pays the proposal rent and fees: keep about 0.01 SOL in it.
-          </p>
-          {selectedPools.length > 2 && (
-            <p className="text-xs text-gray-500 dark:text-white/50">
-              {selectedPools.length} tokens need {Math.ceil(selectedPools.length / 2)} proposals (max 2 tokens per transaction). You&apos;ll sign each one.
-            </p>
-          )}
-          {connected && (
-            <button className="text-xs underline text-gray-500 dark:text-white/50" onClick={() => void disconnect()}>
-              Disconnect
+          {data && zeroFeePools.length > 0 && !searching && (
+            <button
+              type="button"
+              onClick={() => setShowZeroFee((v) => !v)}
+              aria-expanded={showZeroFee}
+              data-testid="toggle-zero-fee"
+              className="w-full rounded-xl border border-dashed border-black/15 dark:border-white/15 px-3 py-2.5 text-xs font-medium text-gray-600 hover:border-black/30 dark:text-white/60 dark:hover:border-white/30"
+            >
+              {showZeroFee
+                ? `Hide ${zeroFeePools.length} pool${zeroFeePools.length === 1 ? "" : "s"} with no fees`
+                : `Show ${zeroFeePools.length} pool${zeroFeePools.length === 1 ? "" : "s"} with no fees`}
             </button>
+          )}
+          {data && zeroFeePools.length > 0 && searching && (
+            <p className="text-xs text-gray-500 dark:text-white/50" data-testid="zero-fee-search-note">
+              Includes {zeroFeePools.length} matching pool{zeroFeePools.length === 1 ? "" : "s"} with no fees.
+            </p>
           )}
         </section>
 
@@ -666,7 +838,7 @@ function ClaimApp() {
                         {busy === `approve-${p.index}` ? "Approving…" : approvedByMe ? "Approved by you" : "Approve"}
                       </button>
                       <button
-                        className={btnPrimary}
+                        className={btnViolet}
                         disabled={
                           !member || !hasPerm(member.mask, PERM_EXECUTE) || p.status !== "Approved" || busy !== null
                         }
@@ -696,6 +868,7 @@ function ClaimApp() {
           height: 40px;
           border-radius: 9999px;
           font-size: 14px;
+          font-family: var(--font-bricolage), "Bricolage Grotesque", system-ui, sans-serif;
           background: #000;
           padding: 0 14px;
         }
