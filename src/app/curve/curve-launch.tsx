@@ -32,7 +32,6 @@ import {
   insufficientSolMessage,
   parseSelfFundedReason,
   rentSolLabel,
-  selfFundedBannerCopy,
   type SelfFundedReason,
 } from "@/lib/self-funded-launch";
 import {
@@ -500,7 +499,7 @@ export function CurveLaunchPage() {
   return (
     <div className="min-h-dvh bg-white dark:bg-black text-gray-900 dark:text-white flex flex-col">
       <Navbar />
-      <main className="flex-1 w-full max-w-md lg:max-w-5xl xl:max-w-6xl mx-auto px-4 sm:px-6 pt-4 sm:pt-8 pb-[calc(10rem+env(safe-area-inset-bottom))] sm:pb-12">
+      <main className="flex-1 w-full max-w-md lg:max-w-5xl xl:max-w-6xl mx-auto px-4 sm:px-6 pt-4 sm:pt-8 pb-[calc(14rem+env(safe-area-inset-bottom))] sm:pb-28 lg:pb-12">
         <PageTransition>
           <div className="space-y-4 lg:space-y-6">
             {/* Header strip: title left, live free-launch counter right on desktop */}
@@ -524,20 +523,11 @@ export function CurveLaunchPage() {
             <div className="space-y-4 lg:grid lg:grid-cols-12 lg:gap-8 xl:gap-10 lg:space-y-0 lg:items-start">
               {/* Left: launch form */}
               <div className="space-y-4 lg:col-span-7">
-                <LaunchTypeChoice active="curve" />
+                <LaunchTypeChoice active="curve" curveFreeActive={!funding.selfFunded} />
 
                 <div className="lg:hidden">
                   <FreeLaunchCounter quota={quota} selfFunded={funding.selfFunded} kind="curve" />
                 </div>
-
-                {funding.selfFunded && (
-                  <div
-                    data-testid="curve-self-funded-banner"
-                    className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs font-medium text-amber-700 dark:text-amber-300"
-                  >
-                    {selfFundedBannerCopy("curve", funding.estimatedRentLamports, funding.selfFundedReason)}
-                  </div>
-                )}
 
                 {fromMeme && (
                   <div data-testid="from-meme-note" className="flex items-center gap-2 rounded-xl border border-violet-500/30 bg-violet-500/10 px-3 py-2 text-xs font-medium text-violet-700 dark:text-violet-300">
@@ -616,6 +606,8 @@ export function CurveLaunchPage() {
                   onChange={vanity.setCategory}
                   disabled={busy}
                   testIdPrefix="curve-vanity"
+                  accent="violet"
+                  collapsible
                 />
 
                 <SocialLinksInput
@@ -654,7 +646,7 @@ export function CurveLaunchPage() {
                       onClick={onPrimary}
                       disabled={primaryDisabled}
                       data-testid="curve-launch"
-                      className="w-full rounded-2xl bg-orange-500 hover:bg-orange-400 disabled:opacity-40 text-white font-semibold min-h-[52px] flex items-center justify-center gap-2"
+                      className="w-full rounded-full bg-[#8D54FF] hover:bg-[#7C3FF0] disabled:opacity-40 text-white font-semibold min-h-[52px] flex items-center justify-center gap-2"
                     >
                       {busy && <Spinner size={16} className="w-4 h-4" />}
                       {primaryLabel}
@@ -669,7 +661,7 @@ export function CurveLaunchPage() {
                 data-testid="curve-desktop-panel"
               >
                 <div className="rounded-2xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] p-4">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-white/45">Preview</p>
+                  <p className="text-xs font-semibold text-gray-500 dark:text-white/50">Preview</p>
                   <div className="mt-3 flex items-center gap-3">
                     <div className="h-16 w-16 shrink-0 overflow-hidden rounded-2xl border border-black/10 dark:border-white/10 bg-black/[0.04] dark:bg-white/[0.05] flex items-center justify-center">
                       {imagePreview ? (
@@ -707,19 +699,15 @@ export function CurveLaunchPage() {
                 </div>
 
                 <div className="rounded-2xl border border-black/10 dark:border-white/10 p-4" data-testid="curve-mechanics">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-white/45">How the curve works</p>
-                  <dl className="mt-3 grid grid-cols-2 gap-2">
-                    {mechanics.map((m, i) => (
-                      <div
-                        key={m.label}
-                        className={
-                          "rounded-xl bg-black/[0.03] dark:bg-white/[0.04] px-3 py-2.5 " +
-                          (i === mechanics.length - 1 && mechanics.length % 2 === 1 ? "col-span-2" : "")
-                        }
-                      >
-                        <dt className="text-[11px] text-gray-500 dark:text-white/45">{m.label}</dt>
-                        <dd className="text-sm font-semibold tabular-nums">{m.value}</dd>
-                        <dd className="mt-0.5 text-[11px] leading-snug text-gray-500 dark:text-white/50">{m.detail}</dd>
+                  <p className="text-xs font-semibold text-gray-500 dark:text-white/50">How the curve works</p>
+                  <dl className="mt-2 divide-y divide-black/[0.06] dark:divide-white/[0.08]">
+                    {mechanics.map((m) => (
+                      <div key={m.label} className="flex items-baseline justify-between gap-4 py-2.5">
+                        <div className="min-w-0">
+                          <dt className="text-[11px] text-gray-500 dark:text-white/45">{m.label}</dt>
+                          <dd className="mt-0.5 text-[11px] leading-snug text-gray-500 dark:text-white/50">{m.detail}</dd>
+                        </div>
+                        <dd className="shrink-0 text-right text-sm font-semibold tabular-nums">{m.value}</dd>
                       </div>
                     ))}
                   </dl>
@@ -733,7 +721,7 @@ export function CurveLaunchPage() {
                     onClick={onPrimary}
                     disabled={primaryDisabled}
                     data-testid="curve-launch-desktop"
-                    className="w-full rounded-2xl bg-orange-500 hover:bg-orange-400 disabled:opacity-40 text-white font-semibold min-h-[52px] flex items-center justify-center gap-2 shadow-lg shadow-orange-500/20"
+                    className="w-full rounded-full bg-[#8D54FF] hover:bg-[#7C3FF0] disabled:opacity-40 text-white font-semibold min-h-[52px] flex items-center justify-center gap-2"
                   >
                     {busy && <Spinner size={16} className="w-4 h-4" />}
                     {primaryLabel}
@@ -754,7 +742,7 @@ export function CurveLaunchPage() {
           type="button"
           onClick={onPrimary}
           disabled={primaryDisabled}
-          className="pointer-events-auto w-full rounded-2xl bg-orange-500 active:bg-orange-400 disabled:opacity-40 text-white font-semibold min-h-[52px] flex items-center justify-center gap-2 shadow-lg shadow-orange-500/25"
+          className="pointer-events-auto w-full rounded-full bg-[#8D54FF] active:bg-[#7C3FF0] disabled:opacity-40 text-white font-semibold min-h-[52px] flex items-center justify-center gap-2"
         >
           {busy && <Spinner size={16} className="w-4 h-4" />}
           {primaryLabel}

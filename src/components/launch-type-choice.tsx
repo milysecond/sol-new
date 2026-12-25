@@ -17,7 +17,14 @@ import { createLaunchHref, type CreateLaunchChoice } from "@/lib/create-launch-c
 const subscribeNoop = () => () => {};
 const readFromMeme = () => new URLSearchParams(window.location.search).get("from") === "meme";
 
-export function LaunchTypeChoice({ active }: { active: CreateLaunchChoice }) {
+export function LaunchTypeChoice({
+  active,
+  curveFreeActive = true,
+}: {
+  active: CreateLaunchChoice;
+  /** False when Curve launches are currently self-funded (paused treasury, quota used, region). */
+  curveFreeActive?: boolean;
+}) {
   // Keep ?from=meme when switching Curve / Flat / Fair so the meme handoff survives.
   const fromMeme = useSyncExternalStore(subscribeNoop, readFromMeme, () => false);
   const hrefFor = (choice: CreateLaunchChoice) => {
@@ -52,12 +59,12 @@ export function LaunchTypeChoice({ active }: { active: CreateLaunchChoice }) {
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-2">
             <span className="text-sm font-bold text-gray-900 dark:text-white">Curve launch</span>
-            <span className="rounded-full bg-orange-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-orange-600 dark:text-orange-400">
+            <span className="rounded-full bg-orange-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-orange-600 dark:text-orange-400">
               Recommended
             </span>
           </span>
           <span className="mt-0.5 block text-[11px] leading-snug text-gray-500 dark:text-white/50">
-            Free launch · tradable instantly on Jupiter, Photon, Axiom &amp; GMGN · graduates at{" "}
+            {curveFreeActive ? "Free launch" : "~0.016 SOL rent"} · tradable instantly on Jupiter, Photon, Axiom &amp; GMGN · graduates at{" "}
             {CURVE_GRADUATION_SOL} SOL to Meteora
           </span>
         </span>

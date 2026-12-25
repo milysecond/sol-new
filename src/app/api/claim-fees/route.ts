@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ClaimBuildError, loadOverview } from "@/lib/claim-fees-server";
-import { redactRpcError } from "@/lib/redact-error";
+import { CLAIM_LOAD_ERROR, redactRpcError } from "@/lib/redact-error";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +18,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(data, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {
     if (e instanceof ClaimBuildError) return NextResponse.json({ error: e.message }, { status: e.status });
-    return NextResponse.json({ error: redactRpcError(e, "Couldn't load claim data") }, { status: 502 });
+    console.error("[claim-fees] load failed:", redactRpcError(e, "unknown"));
+    return NextResponse.json({ error: CLAIM_LOAD_ERROR }, { status: 502 });
   }
 }

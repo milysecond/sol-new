@@ -34,6 +34,10 @@ export function useVanityCategories() {
   return { categories, loading, category, setCategory };
 }
 
+/** Curated default picks (after Random) shown when the picker is collapsible. */
+const CURATED_IDS = ["NEW", "FA1R", "new", "meme", "coin", "token"];
+const CURATED_COUNT = 8; // Random + 7 styles
+
 export function VanityStylePicker({
   categories,
   loading,
@@ -43,23 +47,31 @@ export function VanityStylePicker({
   accent = "orange",
   testIdPrefix = "vanity",
   className = "",
+  collapsible = false,
 }: {
   categories: VanityCategoryOption[];
   loading: boolean;
   value: string;
   onChange: (id: string) => void;
   disabled?: boolean;
-  accent?: "orange" | "green";
+  accent?: "orange" | "green" | "violet";
   testIdPrefix?: string;
   className?: string;
+  /** Show ~8 curated picks plus a "More (+N)" / "Less" toggle (expands if a hidden style is selected). */
+  collapsible?: boolean;
 }) {
+  const [expanded, setExpanded] = useState(false);
   if (!loading && categories.length === 0) return null;
   const onCls =
-    accent === "green"
+    accent === "violet"
+      ? "border-[#8D54FF] bg-[#8D54FF]/10 text-[#7C3FF0] dark:text-[#b79bff]"
+      : accent === "green"
       ? "border-green-500 bg-green-500/10 text-green-600 dark:text-green-400"
       : "border-orange-500 bg-orange-500/10 text-orange-600 dark:text-orange-400";
   const offCls =
-    accent === "green"
+    accent === "violet"
+      ? "border-black/10 dark:border-white/10 text-gray-600 dark:text-white/60 hover:border-[#8D54FF]/50"
+      : accent === "green"
       ? "border-black/10 dark:border-white/15 text-gray-700 dark:text-white/75 hover:border-green-500/50"
       : "border-black/10 dark:border-white/10 text-gray-600 dark:text-white/60";
   return (
@@ -74,7 +86,7 @@ export function VanityStylePicker({
           role="radiogroup"
           aria-label="Token address style"
         >
-          {[{ id: "", label: "Random", available: 0 } as VanityCategoryOption, ...categories].map((c) => {
+          {visibleCategories(categories, collapsible, expanded, value).map((c) => {
             const on = value === c.id;
             return (
               <button
@@ -94,8 +106,51 @@ export function VanityStylePicker({
               </button>
             );
           })}
+          {collapsible && categories.length + 1 > CURATED_COUNT && !hiddenSelected(categories, value) && (
+            <button
+              type="button"
+              aria-expanded={expanded}
+              data-testid={testIdPrefix + "-more"}
+              onClick={() => setExpanded((v) => !v)}
+              disabled={disabled}
+              className="rounded-full border border-dashed border-black/20 dark:border-white/20 px-3 py-1.5 text-xs font-semibold text-gray-600 dark:text-white/65 transition cursor-pointer hover:border-[#8D54FF]/60 disabled:opacity-60"
+            >
+              {expanded
+                ? "Less"
+                : "More (+" + (categories.length + 1 - curatedList(categories).length) + ")"}
+            </button>
+          )}
         </div>
       )}
     </div>
   );
+}
+
+function curatedList(categories: VanityCategoryOption[]): VanityCategoryOption[] {
+  const all: VanityCategoryOption[] = [{ id: "", label: "Random", available: 0 } as VanityCategoryOption, ...categories];
+  const picked: VanityCategoryOption[] = [all[0]];
+  for (const id of CURATED_IDS) {
+    const c = categories.find((x) => x.id === id);
+    if (c && picked.length < CURATED_COUNT) picked.push(c);
+  }
+  for (const c of categories) {
+    if (picked.length >= CURATED_COUNT) break;
+    if (!picked.includes(c)) picked.push(c);
+  }
+  return picked;
+}
+
+function hiddenSelected(categories: VanityCategoryOption[], value: string): boolean {
+  return value !== "" && !curatedList(categories).some((c) => c.id === value);
+}
+
+function visibleCategories(
+  categories: VanityCategoryOption[],
+  collapsible: boolean,
+  expanded: boolean,
+  value: string,
+): VanityCategoryOption[] {
+  const all: VanityCategoryOption[] = [{ id: "", label: "Random", available: 0 } as VanityCategoryOption, ...categories];
+  if (!collapsible || expanded || hiddenSelected(categories, value)) return all;
+  return curatedList(categories);
 }
