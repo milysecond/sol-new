@@ -26,8 +26,13 @@ export const PERM_INITIATE = 1;
 export const PERM_VOTE = 2;
 export const PERM_EXECUTE = 4;
 
+/** Squads Protocol v4 program (multisig accounts are owned by it; vaults are PDAs). */
+export const SQUADS_V4_PROGRAM = "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf";
+
 export type ClaimPool = {
   pool: string;
+  /** "partner" = DBC partner trading fee (vault is the config fee claimer); "creator" = creator trading fee. */
+  feeKind?: "partner" | "creator";
   config: string;
   configLabel: string;
   baseMint: string;
@@ -56,8 +61,26 @@ export type ClaimProposal = {
   pools: string[];
 };
 
+/** How a user-supplied Squads address was understood. */
+export type ClaimSquadInfo = {
+  /** Address as entered. */
+  input: string;
+  /** "multisig": input is a Squads v4 multisig account; "vault": input is a vault (or other) address. */
+  kind: "multisig" | "vault";
+  /** Resolved Squads multisig, or null when only a vault address is known. */
+  multisig: string | null;
+  vault: string;
+  vaultIndex: number;
+  /** True when the input was a multisig PDA and the vault was derived from it. */
+  resolvedFromMultisig: boolean;
+  /** True when this is sol.new's own fee multisig (default behaviour). */
+  isDefault: boolean;
+};
+
 export type ClaimOverview = {
-  multisig: string;
+  /** Null when a vault address was given and its multisig could not be found. */
+  multisig: string | null;
+  squad?: ClaimSquadInfo | null;
   vault: string;
   vaultLamports: number;
   threshold: number;
@@ -79,7 +102,7 @@ export function memberOf(members: ClaimMember[], key: string | null | undefined)
   return members.find((m) => m.key === key) ?? null;
 }
 
-type BnLike = { toString(): string };
+export type BnLike = { toString(): string };
 export type PoolAccountLike = {
   config: PublicKey;
   baseMint: PublicKey;
@@ -112,6 +135,52 @@ export function filterOwnedPools(
 ): ClaimPool[] {
   const owned = new Set(configs.filter((c) => c.feeClaimer === vault).map((c) => c.key));
   return pools.filter((p) => owned.has(p.config));
+}
+
+const BASE58_ADDR_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
+/** True for a syntactically valid base58 Solana public key. */
+export function isSolanaAddress(value: unknown): value is string {
+  if (typeof value !== "string" || !BASE58_ADDR_RE.test(value)) return false;
+  try {
+    return new PublicKey(value).toBase58() === value;
+  } catch {
+    return false;
+  }
+}
+
+export class SquadAddressError extends Error {}
+
+/**
+ * Normalise an optional Squads address from a query string or request body.
+ * Empty / missing => null (default sol.new multisig). Invalid => SquadAddressError.
+ */
+export function parseSquadAddress(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") throw new SquadAddressError("Squads address must be text.");
+  const v = value.trim();
+  if (!v) return null;
+  if (!isSolanaAddress(v)) throw new SquadAddressError("That isn't a valid Solana address. Paste a Squads multisig or vault address.");
+  return v;
+}
+
+/** Squads v4 vault PDA: seeds ["multisig", multisigPda, "vault", u8(index)]. */
+export function squadVaultPda(multisigPda: string, index = 0): string {
+  const [pda] = PublicKey.findProgramAddressSync(
+    [
+      Buffer.from("multisig"),
+      new PublicKey(multisigPda).toBuffer(),
+      Buffer.from("vault"),
+      Uint8Array.from([index]),
+    ],
+    new PublicKey(SQUADS_V4_PROGRAM),
+  );
+  return pda.toBase58();
+}
+
+/** Stable row id: partner rows keep the pool address, creator rows get a suffix. */
+export function poolRowId(p: ClaimPool): string {
+  return p.feeKind === "creator" ? `${p.pool}:creator` : p.pool;
 }
 
 export function isClaimable(p: ClaimPool): boolean {
@@ -189,8 +258,11 @@ function parseAddressList(value: unknown, label: string): string[] | null {
   const out: string[] = [];
   for (const item of value) {
     const v = typeof item === "string" ? item.trim() : item;
-    if (!isAddress(v)) throw new ClaimSelectionError(`Invalid ${label === "pools" ? "pool" : "mint"} address`);
-    if (!out.includes(v)) out.push(v);
+    // Row ids: "<pool>:creator" / "<pool>:partner" pick one fee kind of a pool.
+    const rowBase = label === "pools" && typeof v === "string" ? v.replace(/:(creator|partner)$/, "") : v;
+    if (!isAddress(rowBase)) throw new ClaimSelectionError(`Invalid ${label === "pools" ? "pool" : "mint"} address`);
+    const key = v as string;
+    if (!out.includes(key)) out.push(key);
   }
   return out;
 }
@@ -213,6 +285,18 @@ export function parseClaimSelection(input: { pools?: unknown; mints?: unknown } 
 }
 
 /**
+ * Whether a pool row is named by the selected pool ids.
+ * A plain pool address is the partner row id, so it matches that pool's partner row
+ * (and legacy rows without a fee kind). Creator rows are named "<pool>:creator".
+ * "<pool>:partner" also names the partner row.
+ */
+function poolSelectionMatches(p: ClaimPool, poolSet: Set<string>): boolean {
+  const kind = p.feeKind ?? "partner";
+  if (kind === "partner" && poolSet.has(p.pool)) return true;
+  return poolSet.has(`${p.pool}:${kind}`);
+}
+
+/**
  * Apply a validated selection to the known pools.
  * A pool matches when its pool address is in `pools` or its base mint is in `mints`.
  * Returns only pools that currently have claimable fees.
@@ -224,7 +308,7 @@ export function applyClaimSelection(pools: ClaimPool[], selection: ClaimSelectio
   }
   const poolSet = new Set(selection.pools);
   const mintSet = new Set(selection.mints);
-  return pools.filter((p) => (poolSet.has(p.pool) || mintSet.has(p.baseMint)) && isClaimable(p));
+  return pools.filter((p) => (poolSelectionMatches(p, poolSet) || mintSet.has(p.baseMint)) && isClaimable(p));
 }
 
 /** Case-insensitive match on token name, symbol, mint or pool address. */

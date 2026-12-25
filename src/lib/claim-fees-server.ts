@@ -21,6 +21,10 @@ import {
   CLAIM_VAULT,
   CLAIM_VAULT_INDEX,
   DBC_PROGRAM_ID,
+  SQUADS_V4_PROGRAM,
+  SquadAddressError,
+  parseSquadAddress,
+  squadVaultPda,
   MAX_POOLS_PER_PROPOSAL,
   MAX_TX_BYTES,
   PERM_INITIATE,
@@ -39,6 +43,9 @@ import {
   type ClaimOverview,
   type ClaimPool,
   type ClaimProposal,
+  type ClaimSquadInfo,
+  type PoolAccountLike,
+  type BnLike,
 } from "@/lib/claim-fees";
 
 const PUBLIC_MAINNET = "https://api.mainnet-beta.solana.com";
@@ -111,6 +118,66 @@ async function tokenNames(mints: string[]): Promise<Map<string, { name: string; 
   return out;
 }
 
+/** PoolConfig.fee_claimer offset: 8-byte discriminator + quote_mint (32). */
+const CONFIG_FEE_CLAIMER_OFFSET = 40;
+const MAX_CUSTOM_CONFIGS = 25;
+
+type RawPool = { publicKey: PublicKey; account: PoolAccountLike & { creator?: PublicKey; creatorQuoteFee?: BnLike; creatorBaseFee?: BnLike } };
+
+/**
+ * Pools whose fees belong to a user-supplied Squads vault:
+ *  - partner trading fees of every DBC config whose fee claimer is the vault
+ *  - creator trading fees of every DBC pool whose creator is the vault
+ */
+export async function discoverPoolsForVault(conn: Connection, vault: string): Promise<ClaimPool[]> {
+  const client = new DynamicBondingCurveClient(conn, "confirmed");
+  const out: ClaimPool[] = [];
+  const configs = await conn.getProgramAccounts(new PublicKey(DBC_PROGRAM_ID), {
+    filters: [{ memcmp: { offset: CONFIG_FEE_CLAIMER_OFFSET, bytes: vault } }],
+    dataSlice: { offset: 0, length: 0 },
+  });
+  for (const [i, c] of configs.slice(0, MAX_CUSTOM_CONFIGS).entries()) {
+    const known = CLAIM_CONFIGS.find((k) => k.key === c.pubkey.toBase58());
+    const pools = (await client.state.getPoolsByConfig(c.pubkey)) as unknown as RawPool[];
+    for (const p of pools) {
+      const row = parsePoolAccount(p.publicKey, p.account, known?.label ?? (configs.length > 1 ? `partner ${i + 1}` : "partner"));
+      row.feeKind = "partner";
+      out.push(row);
+    }
+  }
+  const created = (await client.state.getPoolsByCreator(new PublicKey(vault))) as unknown as RawPool[];
+  for (const p of created) {
+    const pool = p.publicKey.toBase58();
+    const quote = BigInt(p.account.creatorQuoteFee?.toString() ?? "0");
+    const base = BigInt(p.account.creatorBaseFee?.toString() ?? "0");
+    if (quote === BigInt(0) && base === BigInt(0)) continue;
+    out.push({
+      pool,
+      config: p.account.config.toBase58(),
+      configLabel: "creator",
+      baseMint: p.account.baseMint.toBase58(),
+      name: "",
+      symbol: "",
+      icon: null,
+      partnerQuoteFee: quote.toString(),
+      partnerBaseFee: base.toString(),
+      graduated: Number(p.account.isMigrated) === 1,
+      feeKind: "creator",
+    });
+  }
+  const sorted = sortPools(out);
+  const names = await tokenNames([...new Set(sorted.map((p) => p.baseMint))]);
+  for (const p of sorted) {
+    const n = names.get(p.baseMint);
+    if (n) {
+      p.name = n.name;
+      p.symbol = n.symbol;
+      p.icon = n.icon;
+    }
+  }
+  return sorted;
+}
+
 export async function discoverPools(conn: Connection): Promise<ClaimPool[]> {
   const client = new DynamicBondingCurveClient(conn, "confirmed");
   const configs: { key: string; feeClaimer: string }[] = [];
@@ -152,8 +219,8 @@ function poolsInVaultTx(msg: VaultMsg, known: Set<string>): string[] {
   return [...found];
 }
 
-export async function loadMultisig(conn: Connection, knownPools: Set<string>) {
-  const msPda = new PublicKey(CLAIM_MULTISIG);
+export async function loadMultisig(conn: Connection, knownPools: Set<string>, multisigAddress: string = CLAIM_MULTISIG) {
+  const msPda = new PublicKey(multisigAddress);
   const ms = await multisig.accounts.Multisig.fromAccountAddress(conn, msPda);
   const txIndex = Number(ms.transactionIndex.toString());
   const stale = Number(ms.staleTransactionIndex.toString());
@@ -213,16 +280,136 @@ export async function loadMultisig(conn: Connection, knownPools: Set<string>) {
   };
 }
 
-export async function loadOverview(): Promise<ClaimOverview> {
+/** Account owner via a data-sliced getAccountInfo (Squads multisig accounts are large). */
+async function accountOwner(conn: Connection, address: string): Promise<string | null> {
+  const res = await conn.getAccountInfoAndContext(new PublicKey(address), {
+    commitment: "confirmed",
+    dataSlice: { offset: 0, length: 0 },
+  });
+  return res.value ? res.value.owner.toBase58() : null;
+}
+
+const MAX_VAULT_INDEX_SCAN = 5;
+
+/** Find which vault index of `multisigPda` equals `vault`, or null. */
+function vaultIndexOf(multisigPda: string, vault: string): number | null {
+  for (let i = 0; i < MAX_VAULT_INDEX_SCAN; i++) {
+    if (squadVaultPda(multisigPda, i) === vault) return i;
+  }
+  return null;
+}
+
+/** Candidate multisigs for a connected wallet: Squads API index + sol.new saved multisigs. */
+async function candidateMultisigs(member: string): Promise<string[]> {
+  const out = new Set<string>();
+  try {
+    const res = await fetch(`https://v4-api.squads.so/multisigs/${member}`, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (res.ok) {
+      const arr = (await res.json()) as { address?: string }[];
+      for (const m of Array.isArray(arr) ? arr : []) if (m?.address) out.add(m.address);
+    }
+  } catch {
+    // optional lookup
+  }
+  try {
+    const { getWalletMultisigs } = await import("@/lib/db");
+    const rows = await getWalletMultisigs(member);
+    for (const r of rows.rows as unknown as { multisig_pda?: string }[]) {
+      if (r?.multisig_pda) out.add(String(r.multisig_pda));
+    }
+  } catch {
+    // optional lookup
+  }
+  return [...out].filter((a) => {
+    try {
+      return new PublicKey(a).toBase58() === a;
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * Resolve an optional user-supplied Squads address.
+ *  - empty => null (default sol.new fee multisig)
+ *  - Squads v4 multisig account => its vault (index 0)
+ *  - otherwise treated as a vault address; the multisig is recovered when the vault
+ *    belongs to sol.new's multisig or to one of the connected wallet's multisigs.
+ */
+export async function resolveSquad(
+  conn: Connection,
+  input: unknown,
+  memberHint?: string | null,
+): Promise<ClaimSquadInfo | null> {
+  const addr = parseSquadAddress(input);
+  if (!addr) return null;
+  const owner = await accountOwner(conn, addr);
+  if (owner === SQUADS_V4_PROGRAM) {
+    const vault = squadVaultPda(addr, 0);
+    return {
+      input: addr,
+      kind: "multisig",
+      multisig: addr,
+      vault,
+      vaultIndex: 0,
+      resolvedFromMultisig: true,
+      isDefault: addr === CLAIM_MULTISIG,
+    };
+  }
+  const base = {
+    input: addr,
+    kind: "vault" as const,
+    vault: addr,
+    resolvedFromMultisig: false,
+  };
+  const ownIdx = vaultIndexOf(CLAIM_MULTISIG, addr);
+  if (ownIdx !== null) {
+    return { ...base, multisig: CLAIM_MULTISIG, vaultIndex: ownIdx, isDefault: ownIdx === CLAIM_VAULT_INDEX };
+  }
+  if (memberHint && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(memberHint)) {
+    for (const ms of await candidateMultisigs(memberHint)) {
+      const idx = vaultIndexOf(ms, addr);
+      if (idx !== null) return { ...base, multisig: ms, vaultIndex: idx, isDefault: false };
+    }
+  }
+  return { ...base, multisig: null, vaultIndex: 0, isDefault: false };
+}
+
+const EMPTY_MS = {
+  threshold: 0,
+  transactionIndex: 0,
+  staleTransactionIndex: 0,
+  members: [] as { key: string; mask: number }[],
+  proposals: [] as ClaimProposal[],
+};
+
+export async function loadOverview(
+  squadInput?: unknown,
+  memberHint?: string | null,
+): Promise<ClaimOverview> {
   const conn = claimConnection();
-  const pools = await discoverPools(conn);
+  let squad: ClaimSquadInfo | null = null;
+  try {
+    squad = await resolveSquad(conn, squadInput, memberHint);
+  } catch (e) {
+    if (e instanceof SquadAddressError) throw new ClaimBuildError(e.message, 400);
+    throw e;
+  }
+  const custom = !!squad && !squad.isDefault;
+  const vault = custom ? squad!.vault : CLAIM_VAULT;
+  const multisigAddr = custom ? squad!.multisig : CLAIM_MULTISIG;
+  const pools = custom ? await discoverPoolsForVault(conn, vault) : await discoverPools(conn);
   const [vaultLamports, ms] = await Promise.all([
-    conn.getBalance(new PublicKey(CLAIM_VAULT)),
-    loadMultisig(conn, new Set(pools.map((p) => p.pool))),
+    conn.getBalance(new PublicKey(vault)),
+    multisigAddr ? loadMultisig(conn, new Set(pools.map((p) => p.pool)), multisigAddr) : Promise.resolve(EMPTY_MS),
   ]);
   return {
-    multisig: CLAIM_MULTISIG,
-    vault: CLAIM_VAULT,
+    multisig: multisigAddr,
+    squad,
+    vault,
     vaultLamports,
     ...ms,
     pools,
@@ -276,10 +463,14 @@ export function buildClaimProposalInstructions(opts: {
   transactionIndex: bigint;
   inner: TransactionInstruction[];
   blockhash: string;
+  /** Defaults to sol.new's fee multisig / vault 0. */
+  multisig?: string;
+  vault?: string;
+  vaultIndex?: number;
 }): TransactionInstruction[] {
-  const msPda = new PublicKey(CLAIM_MULTISIG);
+  const msPda = new PublicKey(opts.multisig ?? CLAIM_MULTISIG);
   const tm = new TransactionMessage({
-    payerKey: new PublicKey(CLAIM_VAULT),
+    payerKey: new PublicKey(opts.vault ?? CLAIM_VAULT),
     recentBlockhash: opts.blockhash,
     instructions: opts.inner,
   });
@@ -289,7 +480,7 @@ export function buildClaimProposalInstructions(opts: {
       transactionIndex: opts.transactionIndex,
       creator: opts.creator,
       rentPayer: opts.creator,
-      vaultIndex: CLAIM_VAULT_INDEX,
+      vaultIndex: opts.vaultIndex ?? CLAIM_VAULT_INDEX,
       ephemeralSigners: 0,
       transactionMessage: tm,
     }),
@@ -315,9 +506,26 @@ export function compileOuter(payer: PublicKey, ixs: TransactionInstruction[], bl
 
 const MAX_U64 = new BN("18446744073709551615");
 
-async function claimIxsForPool(conn: Connection, pool: string): Promise<TransactionInstruction[]> {
+async function claimIxsForPool(
+  conn: Connection,
+  pool: string,
+  vaultStr: string = CLAIM_VAULT,
+  feeKind: "partner" | "creator" = "partner",
+): Promise<TransactionInstruction[]> {
   const client = new DynamicBondingCurveClient(conn, "confirmed");
-  const vault = new PublicKey(CLAIM_VAULT);
+  const vault = new PublicKey(vaultStr);
+  if (feeKind === "creator") {
+    // Creator trading fee: the pool creator (the vault) must sign; fees go to the vault.
+    const tx = await client.creator.claimCreatorTradingFee({
+      creator: vault,
+      payer: vault,
+      pool: new PublicKey(pool),
+      maxBaseAmount: MAX_U64,
+      maxQuoteAmount: MAX_U64,
+      receiver: vault,
+    });
+    return tx.instructions;
+  }
   // SDK adds: idempotent create of vault base ATA + vault wSOL ATA, the claim, and a
   // close of the vault's wSOL ATA back to the vault (unwrap to native SOL).
   const tx = await client.partner.claimPartnerTradingFee({
@@ -356,7 +564,7 @@ export class ClaimBuildError extends Error {
  */
 export async function buildClaimProposals(
   creatorStr: string,
-  selection?: { pools?: unknown; mints?: unknown } | null,
+  selection?: { pools?: unknown; mints?: unknown; squad?: unknown } | null,
 ): Promise<{
   creator: string;
   blockhash: string;
@@ -372,10 +580,19 @@ export async function buildClaimProposals(
     throw new ClaimBuildError("Invalid wallet address");
   }
   const conn = claimConnection();
-  const pools = await discoverPools(conn);
-  const ms = await loadMultisig(conn, new Set(pools.map((p) => p.pool)));
+  const resolved = await resolveTarget(conn, selection?.squad, creator.toBase58());
+  const custom = resolved.custom;
+  if (!resolved.multisig) throw new ClaimBuildError(VAULT_ONLY_HINT, 400);
+  const target = { multisig: resolved.multisig, vault: resolved.vault, vaultIndex: resolved.vaultIndex };
+  const pools = custom ? await discoverPoolsForVault(conn, target.vault) : await discoverPools(conn);
+  const ms = await loadMultisig(conn, new Set(pools.map((p) => p.pool)), target.multisig);
   const member = ms.members.find((m) => m.key === creator.toBase58());
-  if (!member) throw new ClaimBuildError("This wallet isn't a member of the sol.new multisig.", 403);
+  if (!member) {
+    throw new ClaimBuildError(
+      custom ? "This wallet isn't a member of that Squads multisig." : "This wallet isn't a member of the sol.new multisig.",
+      403,
+    );
+  }
   if (!hasPerm(member.mask, PERM_INITIATE)) {
     throw new ClaimBuildError("This wallet can vote but can't create proposals.", 403);
   }
@@ -412,10 +629,10 @@ export async function buildClaimProposals(
   const batches = chunk(targets, MAX_POOLS_PER_PROPOSAL);
   const group = batches[0];
   const perPool: TransactionInstruction[][] = [];
-  for (const p of group) perPool.push(await claimIxsForPool(conn, p.pool));
+  for (const p of group) perPool.push(await claimIxsForPool(conn, p.pool, target.vault, p.feeKind ?? "partner"));
   const inner = compactClaimInstructions(perPool);
   const transactionIndex = BigInt(ms.transactionIndex + 1);
-  const ixs = buildClaimProposalInstructions({ creator, transactionIndex, inner, blockhash });
+  const ixs = buildClaimProposalInstructions({ creator, transactionIndex, inner, blockhash, ...target });
   const tx = compileOuter(creator, ixs, blockhash);
   const size = versionedTxSize(tx);
   if (size > MAX_TX_BYTES) throw new ClaimBuildError(`Proposal transaction too large (${size} bytes).`, 500);
@@ -437,10 +654,34 @@ export async function buildClaimProposals(
   };
 }
 
+/** Resolve the multisig/vault a request targets. Throws ClaimBuildError(400) for bad input. */
+async function resolveTarget(
+  conn: Connection,
+  squadInput: unknown,
+  memberHint?: string | null,
+): Promise<{ custom: boolean; multisig: string | null; vault: string; vaultIndex: number; squad: ClaimSquadInfo | null }> {
+  let squad: ClaimSquadInfo | null = null;
+  try {
+    squad = await resolveSquad(conn, squadInput, memberHint);
+  } catch (e) {
+    if (e instanceof SquadAddressError) throw new ClaimBuildError(e.message, 400);
+    throw e;
+  }
+  const custom = !!squad && !squad.isDefault;
+  if (!custom) {
+    return { custom: false, multisig: CLAIM_MULTISIG, vault: CLAIM_VAULT, vaultIndex: CLAIM_VAULT_INDEX, squad };
+  }
+  return { custom: true, multisig: squad!.multisig, vault: squad!.vault, vaultIndex: squad!.vaultIndex, squad };
+}
+
+const VAULT_ONLY_HINT =
+  "Claiming needs the Squads vault to sign. Paste the Squads multisig address (not the vault address) so a proposal can be created.";
+
 export async function buildProposalAction(
   memberStr: string,
   index: number,
   action: "approve" | "execute",
+  squadInput?: unknown,
 ): Promise<{ transaction: string; blockhash: string; lastValidBlockHeight: number }> {
   let member: PublicKey;
   try {
@@ -450,10 +691,18 @@ export async function buildProposalAction(
   }
   if (!Number.isInteger(index) || index < 1) throw new ClaimBuildError("Invalid proposal index");
   const conn = claimConnection();
-  const msPda = new PublicKey(CLAIM_MULTISIG);
-  const ms = await loadMultisig(conn, new Set());
+  const target = await resolveTarget(conn, squadInput, member.toBase58());
+  if (!target.multisig) throw new ClaimBuildError(VAULT_ONLY_HINT, 400);
+  const msPda = new PublicKey(target.multisig);
+  const pools = target.custom ? await discoverPoolsForVault(conn, target.vault) : await discoverPools(conn);
+  const ms = await loadMultisig(conn, new Set(pools.map((p) => p.pool)), target.multisig);
   const m = ms.members.find((x) => x.key === member.toBase58());
-  if (!m) throw new ClaimBuildError("This wallet isn't a member of the sol.new multisig.", 403);
+  if (!m) {
+    throw new ClaimBuildError(
+      target.custom ? "This wallet isn't a member of that Squads multisig." : "This wallet isn't a member of the sol.new multisig.",
+      403,
+    );
+  }
   const row = ms.proposals.find((p) => p.index === index);
   if (!row) throw new ClaimBuildError("Proposal not found or no longer pending.", 404);
   if (!row.isClaim) throw new ClaimBuildError("Only fee-claim proposals can be handled here. Use Squads for others.", 403);

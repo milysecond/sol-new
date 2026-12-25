@@ -213,3 +213,127 @@ test("formatSolGrouped adds thousands commas at >= 1,000 SOL", () => {
   assert.equal(formatSolGrouped("1234567890000"), "1,234.5678");
   assert.equal(formatSolGrouped("1234567890000000", 2), "1,234,567.89");
 });
+
+// ---- Squads address support ----
+import {
+  CLAIM_MULTISIG,
+  SQUADS_V4_PROGRAM,
+  SquadAddressError,
+  isSolanaAddress,
+  parseSquadAddress,
+  poolRowId,
+  squadVaultPda,
+} from "./claim-fees";
+import { resolveSquad } from "./claim-fees-server";
+import type { Connection } from "@solana/web3.js";
+
+test("parseSquadAddress: blank means default, valid addresses are trimmed, junk is rejected", () => {
+  assert.equal(parseSquadAddress(undefined), null);
+  assert.equal(parseSquadAddress(null), null);
+  assert.equal(parseSquadAddress(""), null);
+  assert.equal(parseSquadAddress("   "), null);
+  assert.equal(parseSquadAddress(`  ${CLAIM_MULTISIG} `), CLAIM_MULTISIG);
+  assert.equal(parseSquadAddress(CLAIM_VAULT), CLAIM_VAULT);
+  for (const bad of ["not-an-address", "0OIl", "abc", CLAIM_MULTISIG + "x", "1".repeat(45)]) {
+    assert.throws(() => parseSquadAddress(bad), SquadAddressError, bad);
+  }
+  assert.throws(() => parseSquadAddress(123), SquadAddressError);
+  assert.throws(() => parseSquadAddress([CLAIM_MULTISIG]), SquadAddressError);
+  assert.equal(isSolanaAddress(CLAIM_MULTISIG), true);
+  assert.equal(isSolanaAddress("nope"), false);
+});
+
+test("squadVaultPda derives sol.new vault 0 from the sol.new multisig", () => {
+  assert.equal(squadVaultPda(CLAIM_MULTISIG, 0), CLAIM_VAULT);
+  assert.equal(squadVaultPda(CLAIM_MULTISIG), CLAIM_VAULT);
+  const v1 = squadVaultPda(CLAIM_MULTISIG, 1);
+  assert.notEqual(v1, CLAIM_VAULT);
+  assert.equal(isSolanaAddress(v1), true);
+  // matches the Squads seeds
+  const [expected] = PublicKey.findProgramAddressSync(
+    [Buffer.from("multisig"), pk(CLAIM_MULTISIG).toBuffer(), Buffer.from("vault"), Uint8Array.from([1])],
+    pk(SQUADS_V4_PROGRAM),
+  );
+  assert.equal(v1, expected.toBase58());
+});
+
+test("poolRowId keeps partner rows as the pool and suffixes creator rows", () => {
+  const base = named(POOL_A, MINT_A, "100");
+  assert.equal(poolRowId(base), POOL_A);
+  assert.equal(poolRowId({ ...base, feeKind: "partner" }), POOL_A);
+  assert.equal(poolRowId({ ...base, feeKind: "creator" }), `${POOL_A}:creator`);
+  assert.notEqual(poolRowId({ ...base, feeKind: "creator" }), poolRowId({ ...base, feeKind: "partner" }));
+});
+
+test("selection by row id separates partner and creator rows of the same pool", () => {
+  const partner: ClaimPool = { ...named(POOL_A, MINT_A, "100"), feeKind: "partner" };
+  const creator: ClaimPool = { ...named(POOL_A, MINT_A, "50"), feeKind: "creator" };
+  const other: ClaimPool = { ...named(POOL_B, MINT_B, "10"), feeKind: "partner" };
+  const rows = [partner, creator, other];
+  const ids = (input: { pools?: unknown }) =>
+    applyClaimSelection(rows, parseClaimSelection(input)).map((p) => poolRowId(p));
+  assert.deepEqual(ids({ pools: [POOL_A] }), [POOL_A]);
+  assert.deepEqual(ids({ pools: [`${POOL_A}:partner`] }), [POOL_A]);
+  assert.deepEqual(ids({ pools: [`${POOL_A}:creator`] }), [`${POOL_A}:creator`]);
+  assert.deepEqual(ids({ pools: [POOL_A, `${POOL_A}:creator`] }), [POOL_A, `${POOL_A}:creator`]);
+  assert.throws(() => parseClaimSelection({ pools: [`${POOL_A}:other`] }), /Invalid pool address/);
+  assert.throws(() => parseClaimSelection({ pools: ["bad:creator"] }), /Invalid pool address/);
+  assert.throws(() => parseClaimSelection({ mints: [`${MINT_A}:creator`] }), /Invalid mint address/);
+});
+
+function fakeConn(owners: Record<string, string | null>): Connection {
+  return {
+    getAccountInfoAndContext: async (key: PublicKey) => {
+      const owner = owners[key.toBase58()];
+      return { context: { slot: 1 }, value: owner ? { owner: pk(owner) } : null };
+    },
+  } as unknown as Connection;
+}
+
+test("resolveSquad: default, multisig PDA, sol.new vault, and unresolved vault", async () => {
+  const conn = fakeConn({ [CLAIM_MULTISIG]: SQUADS_V4_PROGRAM });
+  assert.equal(await resolveSquad(conn, ""), null);
+  assert.equal(await resolveSquad(conn, undefined), null);
+
+  const ms = await resolveSquad(conn, CLAIM_MULTISIG);
+  assert.deepEqual(ms, {
+    input: CLAIM_MULTISIG,
+    kind: "multisig",
+    multisig: CLAIM_MULTISIG,
+    vault: CLAIM_VAULT,
+    vaultIndex: 0,
+    resolvedFromMultisig: true,
+    isDefault: true,
+  });
+
+  const vault = await resolveSquad(conn, CLAIM_VAULT);
+  assert.equal(vault?.kind, "vault");
+  assert.equal(vault?.multisig, CLAIM_MULTISIG);
+  assert.equal(vault?.vaultIndex, 0);
+  assert.equal(vault?.isDefault, true);
+
+  const v1 = await resolveSquad(conn, squadVaultPda(CLAIM_MULTISIG, 1));
+  assert.equal(v1?.multisig, CLAIM_MULTISIG);
+  assert.equal(v1?.vaultIndex, 1);
+  assert.equal(v1?.isDefault, false);
+
+  const unknownVault = POOL_C;
+  const un = await resolveSquad(conn, unknownVault);
+  assert.equal(un?.kind, "vault");
+  assert.equal(un?.multisig, null);
+  assert.equal(un?.vault, unknownVault);
+  assert.equal(un?.isDefault, false);
+
+  await assert.rejects(() => resolveSquad(conn, "garbage"), SquadAddressError);
+});
+
+test("resolveSquad: a custom multisig PDA resolves to its vault 0", async () => {
+  const custom = POOL_B;
+  const conn = fakeConn({ [custom]: SQUADS_V4_PROGRAM });
+  const r = await resolveSquad(conn, custom);
+  assert.equal(r?.kind, "multisig");
+  assert.equal(r?.multisig, custom);
+  assert.equal(r?.vault, squadVaultPda(custom, 0));
+  assert.equal(r?.resolvedFromMultisig, true);
+  assert.equal(r?.isDefault, false);
+});
