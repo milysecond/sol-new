@@ -1043,7 +1043,7 @@ export default function FairPoolPage() {
               type="button"
               onClick={doClaim}
               disabled={busyAction !== null || !claimElig.eligible}
-              className="bg-orange-500 hover:bg-orange-400 disabled:opacity-50 text-white font-semibold rounded-xl px-4 py-2.5 transition cursor-pointer disabled:cursor-not-allowed text-sm flex items-center gap-1.5"
+              className="bg-[#8D54FF] hover:bg-[#7C3FF0] disabled:opacity-50 text-white font-semibold rounded-xl px-4 py-2.5 transition cursor-pointer disabled:cursor-not-allowed text-sm flex items-center gap-1.5"
             >
               {busyAction === "claim" ? <Spinner size={14} /> : null}
               {state.userClaimed ? "Already claimed" : "Claim tokens"}

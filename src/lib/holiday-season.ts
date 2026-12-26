@@ -1,5 +1,5 @@
 /**
- * Holiday season window for the sol.new "Happy Holidays" snow theme.
+ * Holiday season window for the sol.new "Happy Holidays" theme.
  * Pure helper, safe on server and client.
  *
  * Active from 2026-12-20 00:00 AEDT through the end of 3 Jan 2027 AEDT,
