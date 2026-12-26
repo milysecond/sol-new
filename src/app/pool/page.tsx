@@ -615,7 +615,7 @@ export default function PoolPage() {
                 onClick={onPrimary}
                 disabled={primaryDisabled}
                 data-testid="pool-submit"
-                className="w-full rounded-2xl bg-orange-500 hover:bg-orange-400 disabled:opacity-40 text-white font-semibold min-h-[52px] flex items-center justify-center gap-2"
+                className="w-full rounded-2xl bg-[#8D54FF] hover:bg-[#7C3FF0] disabled:opacity-40 text-white font-semibold min-h-[52px] flex items-center justify-center gap-2"
               >
                 {busy && <Spinner size={16} className="w-4 h-4" />}
                 {primaryLabel}
@@ -630,7 +630,7 @@ export default function PoolPage() {
           type="button"
           onClick={onPrimary}
           disabled={primaryDisabled}
-          className="pointer-events-auto w-full rounded-2xl bg-orange-500 active:bg-orange-400 disabled:opacity-40 text-white font-semibold min-h-[52px] flex items-center justify-center gap-2 shadow-lg shadow-orange-500/25"
+          className="pointer-events-auto w-full rounded-2xl bg-[#8D54FF] active:bg-[#7C3FF0] disabled:opacity-40 text-white font-semibold min-h-[52px] flex items-center justify-center gap-2 shadow-lg shadow-[#8D54FF]/25"
         >
           {busy && <Spinner size={16} className="w-4 h-4" />}
           {primaryLabel}

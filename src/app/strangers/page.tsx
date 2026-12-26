@@ -564,7 +564,7 @@ export default function StrangersPage() {
               type="button"
               onClick={() => void start(true)}
               disabled={busy}
-              className="w-full rounded-2xl bg-orange-500 hover:bg-orange-400 disabled:opacity-40 text-white text-lg font-semibold min-h-[56px] flex items-center justify-center gap-2"
+              className="w-full rounded-2xl bg-[#8D54FF] hover:bg-[#7C3FF0] disabled:opacity-40 text-white text-lg font-semibold min-h-[56px] flex items-center justify-center gap-2"
               data-testid="strangers-start"
             >
               {busy && <Spinner size={16} className="w-4 h-4" />}
@@ -693,7 +693,7 @@ export default function StrangersPage() {
             disabled={busy}
             className={`shrink-0 rounded-xl px-3 sm:px-4 min-h-[48px] text-sm font-bold border transition ${
               confirmSkip
-                ? "border-orange-500 bg-orange-500 text-white"
+                ? "border-[#8D54FF] bg-[#8D54FF] text-white"
                 : phase === "ended"
                   ? "border-orange-500 bg-orange-500/10 text-orange-600 dark:text-orange-300"
                   : "border-black/10 dark:border-white/10"
@@ -720,7 +720,7 @@ export default function StrangersPage() {
             type="submit"
             disabled={phase !== "chatting" || !draft.trim()}
             aria-label="Send"
-            className="shrink-0 rounded-xl bg-orange-500 hover:bg-orange-400 disabled:opacity-40 text-white px-4 min-h-[48px] flex items-center justify-center"
+            className="shrink-0 rounded-xl bg-[#8D54FF] hover:bg-[#7C3FF0] disabled:opacity-40 text-white px-4 min-h-[48px] flex items-center justify-center"
             data-testid="strangers-send"
           >
             <Send size={16} />
