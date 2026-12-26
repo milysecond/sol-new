@@ -5,6 +5,7 @@ import Link from "next/link";
 import { PageTransition } from "@/components/page-transition";
 import { Navbar } from "@/components/navbar";
 import { Spinner } from "@/components/spinner";
+import { MoonpayBuySellCard } from "@/components/moonpay-buy-sell";
 import { friendlyError } from "@/lib/friendly-errors";
 import { isValidSolanaAddress, cleanSolanaAddress } from "@/lib/solana-address";
 import {
@@ -69,7 +70,9 @@ export default function RampPage() {
     if (p.invalidAddress) setNotice(`"${p.invalidAddress}" is not a valid Solana address.`);
     if (p.amountError) setNotice((n) => (n ? `${n} ${p.amountError}` : p.amountError));
 
-    if (dest && !p.invalidAddress && !p.amountError) {
+    // ?mode=sell opens the MoonPay off-ramp card instead of auto-redirecting to Stripe.
+    const wantsSell = new URLSearchParams(window.location.search).get("mode") === "sell";
+    if (dest && !p.invalidAddress && !p.amountError && !wantsSell) {
       void go(dest, p.asset, p.amountUsd);
     } else {
       setPhase("form");
@@ -216,6 +219,10 @@ export default function RampPage() {
               </p>
             </form>
           )}
+        </div>
+        {/* MoonPay Hosted buy / sell (off-ramp to bank) */}
+        <div className="mt-5">
+          <MoonpayBuySellCard allowWalletInput initialWallet={wallet} />
         </div>
       </main>
     </PageTransition>
