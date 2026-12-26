@@ -102,3 +102,23 @@ export function isStripeOnrampUrl(url: unknown): url is string {
 export function shortAddress(a: string): string {
   return a.length > 12 ? `${a.slice(0, 4)}…${a.slice(-4)}` : a;
 }
+
+export type MoonpayMode = "buy" | "sell";
+
+/** Only allow redirects to MoonPay Hosted buy/sell widgets (live or sandbox). */
+export function isMoonpayWidgetUrl(url: unknown): url is string {
+  if (typeof url !== "string" || !url) return false;
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "https:") return false;
+    const h = u.hostname.toLowerCase();
+    return (
+      h === "buy.moonpay.com" ||
+      h === "buy-sandbox.moonpay.com" ||
+      h === "sell.moonpay.com" ||
+      h === "sell-sandbox.moonpay.com"
+    );
+  } catch {
+    return false;
+  }
+}

@@ -16,6 +16,7 @@
     "test:create-choice": "node scripts/test-create-launch-choice.mjs",
     "test:fair": "node scripts/test-fair.mjs",
     "test:ramp": "node scripts/test-ramp.mjs",
+    "test:moonpay": "node scripts/test-moonpay.mjs",
     "test:cosign": "node scripts/test-cosign.mjs",
     "test:curve": "node scripts/test-curve.mjs",
     "test:self-funded": "node scripts/test-self-funded.mjs",

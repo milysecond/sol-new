@@ -5,6 +5,7 @@ import { PageTransition } from "@/components/page-transition";
 import { Navbar } from "@/components/navbar";
 import { MoneyGramRampsCard } from "@/components/moneygram-ramps";
 import { StripeOnrampPanel } from "@/components/stripe-onramp";
+import { MoonpayBuySellCard } from "@/components/moonpay-buy-sell";
 import { QrCode } from "@/components/qr-code";
 import { ConnectGate } from "@/components/connect-gate";
 import { useWallet } from "@/lib/wallet-context";
@@ -358,6 +359,9 @@ export default function GetPage() {
 
             {/* Stripe Crypto Onramp (SOL / USDC, US & EU) — mainnet only */}
             {network === "mainnet" && <StripeOnrampSection />}
+
+            {/* MoonPay Hosted buy + sell (off-ramp to bank) — mainnet only */}
+            {network === "mainnet" && <MoonpayBuySellCard wallet={publicKey} />}
 
             {/* MoneyGram — sandbox/test only (devnet) */}
             {network === "devnet" && <MoneyGramRampsCard />}
