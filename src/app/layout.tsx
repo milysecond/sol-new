@@ -21,7 +21,6 @@ import { DEEPLINK_SCRIPT, gaScript, SW_SCRIPT, THEME_SCRIPT } from "@/lib/csp";
 import { SolanaConnectorProvider } from "@/components/solana-connector-provider";
 import { ExternalWalletBridge } from "@/components/external-wallet-bridge";
 import { MotionProvider } from "@/components/motion-provider";
-import { HolidaySnow } from "@/components/holiday-snow";
 
 const bricolage = Bricolage_Grotesque({
   subsets: ["latin"],
@@ -140,7 +139,6 @@ export default function RootLayout({
         {gaScript() && <script dangerouslySetInnerHTML={{ __html: gaScript() }} />}
       </head>
       <body className={`${bricolage.variable} ${bricolage.className} antialiased`}>
-        <HolidaySnow />
         <ThemeProvider>
         <MotionProvider>
         <NetworkProvider>

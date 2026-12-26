@@ -580,7 +580,7 @@ export default function RentPage() {
                 network !== "mainnet"
               }
               onClick={() => void closeSelected()}
-              className="w-full min-h-[52px] rounded-xl bg-orange-600 hover:bg-orange-500 disabled:opacity-40 text-white font-semibold inline-flex items-center justify-center gap-2"
+              className="w-full min-h-[52px] rounded-xl bg-[#8D54FF] hover:bg-[#7C3FF0] disabled:opacity-40 text-white font-semibold inline-flex items-center justify-center gap-2"
             >
               {closing ? (
                 <Spinner size={16} />

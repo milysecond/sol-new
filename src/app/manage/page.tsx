@@ -95,7 +95,7 @@ export default function ManagePickerPage() {
                 }}
                 data-testid="manage-mint-input"
               />
-              <button type="submit" disabled={!mint} className="shrink-0 rounded-xl bg-orange-500 disabled:opacity-40 text-white font-semibold px-4 min-h-[48px]">
+              <button type="submit" disabled={!mint} className="shrink-0 rounded-xl bg-[#8D54FF] hover:bg-[#7C3FF0] disabled:opacity-40 text-white font-semibold px-4 min-h-[48px]">
                 Open
               </button>
             </form>

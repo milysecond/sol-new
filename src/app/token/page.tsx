@@ -174,7 +174,7 @@ const ACCENT_CLASSES: Record<string, { border: string; bg: string; text: string;
     border: "border-orange-400/40",
     bg: "bg-orange-500/5",
     text: "text-orange-400",
-    btn: "bg-orange-500 hover:bg-orange-400",
+    btn: "bg-[#8D54FF] hover:bg-[#7C3FF0]",
   },
   purple: {
     border: "border-purple-400/40",
@@ -1071,7 +1071,7 @@ function MeteorForm({ onBack }: { onBack: () => void }) {
             ) : (
               <>
                 <PromoInput onValidCode={setPromoCode} onClear={() => setPromoCode(null)} />
-                <button onClick={handleLaunch} disabled={!name || !ticker || !imageFile} className="w-full bg-orange-500 hover:bg-orange-400 disabled:bg-black/10 dark:disabled:bg-white/10 disabled:text-gray-400 dark:disabled:text-white/30 text-white font-semibold rounded-xl px-4 py-3.5 transition cursor-pointer disabled:cursor-not-allowed">
+                <button onClick={handleLaunch} disabled={!name || !ticker || !imageFile} className="w-full bg-[#8D54FF] hover:bg-[#7C3FF0] disabled:bg-black/10 dark:disabled:bg-white/10 disabled:text-gray-400 dark:disabled:text-white/30 text-white font-semibold rounded-xl px-4 py-3.5 transition cursor-pointer disabled:cursor-not-allowed">
                   Launch token
                 </button>
               </>
@@ -1338,7 +1338,7 @@ function GenesisForm({ onBack }: { onBack: () => void }) {
         <button
           onClick={handleLaunch}
           disabled={busy || !name || !ticker || !imageFile}
-          className="w-full bg-orange-500 hover:bg-orange-400 disabled:opacity-50 text-white font-semibold rounded-xl px-4 py-3.5 transition cursor-pointer disabled:cursor-not-allowed flex items-center justify-center gap-2"
+          className="w-full bg-[#8D54FF] hover:bg-[#7C3FF0] disabled:opacity-50 text-white font-semibold rounded-xl px-4 py-3.5 transition cursor-pointer disabled:cursor-not-allowed flex items-center justify-center gap-2"
         >
           {busy ? (status === "auth" ? "Authenticating…" : status === "uploading" ? "Uploading…" : "Creating…") : "Launch Genesis TGE"}
         </button>

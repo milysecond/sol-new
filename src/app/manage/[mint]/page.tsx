@@ -87,7 +87,7 @@ const input =
 const label = "block text-xs font-semibold text-gray-600 dark:text-white/60 mb-1.5";
 const card = "rounded-2xl border border-black/10 dark:border-white/10 p-4 space-y-3";
 const primaryBtn =
-  "w-full rounded-2xl bg-orange-500 hover:bg-orange-400 disabled:opacity-40 text-white font-semibold min-h-[48px] flex items-center justify-center gap-2 text-sm";
+  "w-full rounded-2xl bg-[#8D54FF] hover:bg-[#7C3FF0] disabled:opacity-40 text-white font-semibold min-h-[48px] flex items-center justify-center gap-2 text-sm";
 
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 
