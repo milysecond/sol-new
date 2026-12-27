@@ -388,9 +388,8 @@ export async function notifyTokenLaunch(data: TokenLaunchNotice) {
   const token = process.env.TG_BOT_TOKEN;
   if (!token) {
     console.error(
-      "[notify] TG_BOT_TOKEN not configured - skipping notification",
+      "[notify] TG_BOT_TOKEN not configured - skipping Telegram channel post",
     );
-    return;
   }
 
   console.log("[notify] Sending token launch notification:", {
@@ -435,6 +434,7 @@ export async function notifyTokenLaunch(data: TokenLaunchNotice) {
 
   let posted = false;
   try {
+    if (!token) throw new Error("TG_BOT_TOKEN not configured");
     const candidates = await resolveLaunchImageCandidates({
       imageUrl: data.imageUrl,
       metadataUri: data.metadataUri,
@@ -502,9 +502,9 @@ export async function notifyTokenLaunch(data: TokenLaunchNotice) {
     console.error("[notify] Telegram notification failed:", err);
   }
 
-  // Unchanged behaviour: web push only follows posts that weren't sent as a photo.
-  if (posted) return;
-
+  // Launch push always fires, whether or not the Telegram photo/text post
+  // succeeded (photo posts are the normal path since PR #351). The push
+  // sender only delivers to subscriptions whose topics include "launch".
   await sendWebPush({
     title: `${data.name} ($${data.symbol}) just launched · ${launchTypeLabel(data.launchType ?? null, data.quoteSymbol)}`,
     body: data.description?.slice(0, 100) || "New token live on sol.new",

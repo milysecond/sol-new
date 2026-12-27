@@ -893,7 +893,10 @@ export async function savePushSubscription(data: {
   type?: string;
   wallet?: string | null;
   topics?: string;
+  /** When false, re-subscribing an existing device keeps its saved topics (e.g. launch turned off in settings). */
+  overwriteTopics?: boolean;
 }) {
+  const overwrite = data.overwriteTopics ?? true;
   await db.execute({
     sql: `INSERT INTO push_subscriptions (endpoint, p256dh, auth, type, wallet, topics)
           VALUES (?, ?, ?, ?, ?, ?)
@@ -901,8 +904,8 @@ export async function savePushSubscription(data: {
             p256dh = excluded.p256dh,
             auth = excluded.auth,
             wallet = COALESCE(excluded.wallet, push_subscriptions.wallet),
-            topics = excluded.topics`,
-    args: [data.endpoint, data.p256dh || null, data.auth || null, data.type || "web", data.wallet || null, data.topics || "tx,launch"],
+            topics = CASE WHEN ? THEN excluded.topics ELSE push_subscriptions.topics END`,
+    args: [data.endpoint, data.p256dh || null, data.auth || null, data.type || "web", data.wallet || null, data.topics || "tx,launch", overwrite ? 1 : 0],
   });
 }
 
@@ -920,11 +923,34 @@ export async function deletePushSubscription(endpoint: string) {
 }
 
 export async function getPushSubscriptionsByTopic(topic: string) {
+  // Exact topic match on the comma-separated list (a LIKE '%launch%' would also
+  // match unrelated topics such as "launches").
   const r = await db.execute({
-    sql: `SELECT * FROM push_subscriptions WHERE topics LIKE ?`,
-    args: [`%${topic}%`],
+    sql: `SELECT * FROM push_subscriptions
+          WHERE instr(',' || REPLACE(LOWER(topics), ' ', '') || ',', ',' || ? || ',') > 0`,
+    args: [topic.trim().toLowerCase()],
   });
   return r.rows as unknown as Array<{ id: number; wallet: string | null; endpoint: string; p256dh: string | null; auth: string | null; type: string; topics: string }>;
+}
+
+/** Look up one device subscription by its Web Push endpoint or APNs token. */
+export async function getPushSubscription(endpoint: string) {
+  const r = await db.execute({
+    sql: "SELECT endpoint, type, wallet, topics FROM push_subscriptions WHERE endpoint = ? LIMIT 1",
+    args: [endpoint],
+  });
+  const row = r.rows[0];
+  if (!row) return null;
+  return row as unknown as { endpoint: string; type: string; wallet: string | null; topics: string };
+}
+
+/** Update the topic list of one device subscription. Returns true if a row was updated. */
+export async function updatePushSubscriptionTopics(endpoint: string, topics: string): Promise<boolean> {
+  const r = await db.execute({
+    sql: "UPDATE push_subscriptions SET topics = ? WHERE endpoint = ?",
+    args: [topics, endpoint],
+  });
+  return Number(r.rowsAffected ?? 0) > 0;
 }
 
 export async function touchPushSubscription(endpoint: string) {
