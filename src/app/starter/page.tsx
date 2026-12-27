@@ -191,6 +191,13 @@ export default function StarterPage() {
               Open starter.sol.new
               <ExternalLink className="h-4 w-4" />
             </a>
+            <p className="mt-3 text-sm text-gray-600 dark:text-white/60">
+              Meet{" "}
+              <Link href="/mascot" className="font-semibold text-purple-600 hover:underline dark:text-purple-400">
+                Sollybot
+              </Link>
+              , Solly’s 3D evolution and the official sol.new mascot.
+            </p>
           </div>
         </section>
       </div>

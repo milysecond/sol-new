@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Sollybot icon, purple kangaroo head">
+  <title>Sollybot</title>
+  <!-- Shape 1: lavender head, two broad rounded kangaroo ears, forehead tuft -->
+  <g fill="#A98DC5">
+    <ellipse cx="132" cy="128" rx="52" ry="118" transform="rotate(-22 132 128)"/>
+    <ellipse cx="380" cy="128" rx="52" ry="118" transform="rotate(22 380 128)"/>
+    <ellipse cx="256" cy="318" rx="158" ry="150"/>
+    <path d="M232 176
+             C220 150, 240 136, 254 150
+             C264 132, 288 138, 278 160
+             C296 154, 302 174, 282 184
+             C264 192, 242 190, 232 176 Z"/>
+  </g>
+  <!-- Shape 2: pale lilac muzzle, pink nose, smile -->
+  <ellipse cx="256" cy="368" rx="92" ry="64" fill="#DACAE4"/>
+  <ellipse cx="256" cy="344" rx="22" ry="16" fill="#EE9FA2"/>
+  <path d="M226 376 C238 394, 274 394, 286 376" fill="none" stroke="#2B1034" stroke-width="10" stroke-linecap="round"/>
+  <!-- Shape 3: inner-ear pink and bold eyes -->
+  <ellipse cx="128" cy="132" rx="28" ry="78" transform="rotate(-22 128 132)" fill="#EE9FA2"/>
+  <ellipse cx="384" cy="132" rx="28" ry="78" transform="rotate(22 384 132)" fill="#EE9FA2"/>
+  <ellipse cx="198" cy="292" rx="32" ry="38" fill="#2B1034"/>
+  <ellipse cx="314" cy="292" rx="32" ry="38" fill="#2B1034"/>
+  <circle cx="208" cy="280" r="10" fill="#FFFFFF"/>
+  <circle cx="324" cy="280" r="10" fill="#FFFFFF"/>
+</svg>

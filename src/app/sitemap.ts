@@ -63,6 +63,7 @@ const STATIC_ROUTES: {
   { path: "/loan", priority: 0.8, freq: "hourly" },
   { path: "/swap", priority: 0.85, freq: "hourly" },
   { path: "/starter", priority: 0.9, freq: "weekly" },
+  { path: "/mascot", priority: 0.6, freq: "monthly" },
   { path: "/clip", priority: 0.85, freq: "weekly" },
   { path: "/stake", priority: 0.7, freq: "weekly" },
   { path: "/lst", priority: 0.7, freq: "weekly" },
