@@ -18,7 +18,6 @@ export const metadata: Metadata = pageMeta({
   description:
     "Meet Sollybot, the official 3D purple kangaroo mascot for sol.new and the Solana ecosystem. Brand bible, turnaround sheet, flat 2D icon, and locked colour palette.",
   path: "/mascot",
-  image: "https://sol.new/mascot/sollybot-turnaround.png",
 });
 
 const SWATCHES: Swatch[] = [

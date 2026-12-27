@@ -30,6 +30,7 @@ export const PAGE_OG_CARDS: Record<string, PageOgCard> = {
   "/clip": { eyebrow: "iPhone App Clip", title: "sol.new — no install", subtitle: "Open the full sol.new experience from a QR or NFC tag. Wallet, swap, gifts, POAPs.", cta: "Scan and go", accent: "purple" },
   "/privacy": { eyebrow: "Privacy", title: "Privacy policy", subtitle: "What sol.new collects, what it stores, and what stays on your device.", cta: "Read policy", accent: "green" },
   "/terms": { eyebrow: "Terms", title: "Terms of use", subtitle: "The terms for using sol.new.", cta: "Read terms", accent: "blue" },
+  "/mascot": { eyebrow: "Sollybot", title: "Meet Sollybot, the sol.new mascot", subtitle: "Official 3D purple kangaroo mascot. Turnaround sheet, flat 2D icon, locked colour palette, and brand rules.", cta: "Meet Sollybot", accent: "purple" },
   "/starter": { eyebrow: "Starter", title: "New to Solana? Start here", subtitle: "Wallet, first SOL, safety, and next steps. A friendly welcome path.", cta: "Start here", accent: "green" },
   "/home": { eyebrow: "Home", title: "Create anything on Solana", subtitle: "Tokens, NFTs, wallets, payments, stake, earn, and fair draws. No seed phrases.", cta: "Explore", accent: "purple" },
   "/welcome": { eyebrow: "Welcome", title: "Tokens, NFTs & wallets", subtitle: "The fastest way to create tokens, NFTs, wallets, payments, and DAOs on Solana.", cta: "Start in seconds", accent: "purple" },
