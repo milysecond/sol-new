@@ -10,8 +10,25 @@ import { enforceRateLimits, ipRule } from "@/lib/rate-limit";
 import { isApnsToken, isAllowedPushEndpoint, isPushKey, normalizeTopics } from "@/lib/push-endpoint";
 import { isValidPubkey } from "@/lib/token-input";
 
+export const dynamic = "force-dynamic";
+
 /** Max push endpoints bound to one wallet — bounds who can receive its alerts. */
 const MAX_SUBS_PER_WALLET = 8;
+
+/**
+ * Public Web Push config for the browser / Android TWA.
+ * NEXT_PUBLIC_* values are baked in at build time, so when the build didn't
+ * have the key the client fetches it here at runtime instead. The VAPID
+ * public key is public by design (it is sent to the push service on subscribe).
+ */
+export async function GET() {
+  const vapidPublicKey =
+    process.env.VAPID_PUBLIC_KEY || process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || null;
+  return NextResponse.json(
+    { vapidPublicKey },
+    { headers: { "Cache-Control": "no-store" } },
+  );
+}
 
 /**
  * Register a Web Push / APNs subscription (audit M-5).
@@ -67,6 +84,10 @@ export async function POST(req: NextRequest) {
     if (wallet && (await countPushSubscriptionsForWallet(wallet, endpoint)) >= MAX_SUBS_PER_WALLET) {
       return NextResponse.json({ error: "Too many devices for this wallet" }, { status: 429 });
     }
+    // Only overwrite saved topics when the caller explicitly sent them, so a
+    // re-subscribe (navbar / prompt) never turns "New token launches" back on
+    // after the user switched it off in settings.
+    const topicsProvided = typeof topics === "string";
     await savePushSubscription({
       endpoint,
       p256dh,
@@ -74,6 +95,7 @@ export async function POST(req: NextRequest) {
       type,
       wallet,
       topics: normalizeTopics(topics),
+      overwriteTopics: topicsProvided,
     });
     return NextResponse.json({ ok: true });
   } catch (e) {

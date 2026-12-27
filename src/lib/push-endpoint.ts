@@ -45,3 +45,30 @@ export function normalizeTopics(raw: unknown): string {
     .filter((t) => /^[a-z0-9_-]{1,32}$/.test(t));
   return picked.length ? [...new Set(picked)].slice(0, 8).join(",") : "tx,launch";
 }
+
+/** Default topics for a new device subscription: transaction alerts + new token launches. */
+export const DEFAULT_TOPICS = "tx,launch";
+
+/** Split a stored comma-separated topic list into exact topic slugs. */
+export function topicList(raw: unknown): string[] {
+  if (typeof raw !== "string") return [];
+  return [...new Set(raw.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean))];
+}
+
+/** Exact membership test (so "launch" never matches a different topic like "launches"). */
+export function topicsInclude(topics: unknown, topic: string): boolean {
+  return topicList(topics).includes(topic.toLowerCase());
+}
+
+/**
+ * Turn one topic on/off while keeping every other topic on the device.
+ * current null/undefined means "no stored preference yet" -> start from the default.
+ * Returns "" when every topic is off (stored as-is; never re-expanded to the default).
+ */
+export function setTopicEnabled(current: unknown, topic: string, enabled: boolean): string {
+  const list = typeof current === "string" ? topicList(current) : topicList(DEFAULT_TOPICS);
+  const t = topic.toLowerCase();
+  const next = list.filter((x) => x !== t);
+  if (enabled) next.push(t);
+  return [...new Set(next)].slice(0, 8).join(",");
+}

@@ -34,6 +34,7 @@ import {
   readBottomNavHrefs,
   writeBottomNavHrefs,
 } from "@/lib/bottom-nav";
+import { NotificationSettings } from "@/components/notification-settings";
 
 const AUTO_LOCK_KEY = "sol.new.security.autoLockMin";
 
@@ -178,6 +179,9 @@ export default function WalletSettingsPage() {
             portfolio, find-wallet list, and send screens on this device.
           </p>
         </section>
+
+        {/* Notifications */}
+        <NotificationSettings />
 
         {/* Navigation chrome */}
         <section className="rounded-2xl border border-black/10 dark:border-white/10 p-4 space-y-3">
