@@ -77,6 +77,7 @@ const DIRECTORY: { section: string; links: { label: string; href: string }[] }[]
       { label: "news", href: "/news" },
       { label: "traction", href: "/traction" },
       { label: "starter hub", href: "/starter" },
+      { label: "sollybot mascot", href: "/mascot" },
     ],
   },
   {
