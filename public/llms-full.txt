@@ -173,6 +173,7 @@ Public: `/u/<username>`
 
 - X: https://x.com/soldotnew  
 - Telegram: https://t.me/soldotnew  
+- TikTok: https://www.tiktok.com/@soldotnew  
 - Security: security@sol.new  
 
 Last updated: 2026-07-30 (gift create API, loan/WSOL, short links, usernames).

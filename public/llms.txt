@@ -62,6 +62,6 @@ Full product map for agents: https://sol.new/llms-full.txt · Features: https://
 - Network: Solana mainnet + devnet (toggle in UI). Loan is mainnet-only.
 - Security: WebAuthn passkeys; gift secrets are bearer URL fragments.
 - Access: no install; works in modern browsers; PWA.
-- Links: https://x.com/soldotnew · https://t.me/soldotnew
+- Links: https://x.com/soldotnew · https://t.me/soldotnew · https://www.tiktok.com/@soldotnew
 - Repo docs: https://github.com/milysecond/sol-new
 - /frame — LinkedIn profile frame generator (#OPENTOSOLANA)
