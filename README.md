@@ -196,6 +196,7 @@ Secrets: `wrangler secret put <NAME>`. Public vars: `wrangler.jsonc`.
 - **Site:** https://sol.new  
 - **X:** [@soldotnew](https://x.com/soldotnew)  
 - **Telegram:** https://t.me/soldotnew  
+- **TikTok:** [@soldotnew](https://www.tiktok.com/@soldotnew)  
 - **GitHub:** https://github.com/milysecond/sol-new  
 - **Compare:** https://sol.new/compare  
 

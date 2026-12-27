@@ -96,6 +96,15 @@ export function SiteFooter() {
           >
             Telegram
           </a>
+          <a
+            href="https://www.tiktok.com/@soldotnew"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:text-purple-400 transition"
+            aria-label="TikTok"
+          >
+            TikTok
+          </a>
         </nav>
       </div>
     </footer>

@@ -108,7 +108,7 @@ export default function RootLayout({
                   name: "sol.new",
                   url: "https://sol.new",
                   logo: "https://sol.new/icon-512.png",
-                  sameAs: ["https://x.com/soldotnew", "https://t.me/soldotnew"],
+                  sameAs: ["https://x.com/soldotnew", "https://t.me/soldotnew", "https://www.tiktok.com/@soldotnew"],
                 },
                 {
                   "@type": "WebSite",

@@ -491,6 +491,15 @@ export function MarketingSplash({
             >
               Telegram
             </a>
+            <a
+              href="https://www.tiktok.com/@soldotnew"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-white transition-colors"
+              aria-label="TikTok"
+            >
+              TikTok
+            </a>
             <Link href="/changelog" className="hover:text-white transition-colors">
               Changelog
             </Link>
