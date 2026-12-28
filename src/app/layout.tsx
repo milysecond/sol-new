@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Bricolage_Grotesque } from "next/font/google";
+import { Bricolage_Grotesque, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { WalletProvider } from "@/lib/wallet-context";
 import { NetworkProvider } from "@/lib/network";
@@ -26,6 +26,13 @@ const bricolage = Bricolage_Grotesque({
   subsets: ["latin"],
   display: "swap",
   variable: "--font-bricolage",
+});
+
+const jetbrains = JetBrains_Mono({
+  subsets: ["latin"],
+  display: "swap",
+  weight: ["400", "500"],
+  variable: "--font-jetbrains",
 });
 
 export const viewport: Viewport = {
@@ -138,7 +145,7 @@ export default function RootLayout({
         {/* GA loads only off wallet pages (audit H3); see src/lib/csp.ts */}
         {gaScript() && <script dangerouslySetInnerHTML={{ __html: gaScript() }} />}
       </head>
-      <body className={`${bricolage.variable} ${bricolage.className} antialiased`}>
+      <body className={`${bricolage.variable} ${bricolage.className} ${jetbrains.variable} antialiased`}>
         <ThemeProvider>
         <MotionProvider>
         <NetworkProvider>

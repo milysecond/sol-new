@@ -24,6 +24,7 @@ import { friendlyError } from "@/lib/friendly-errors";
 import { PasskeyAutofill, OrderedAuthActions, signInLabel } from "@/components/passkey-autofill";
 import { isPreviewPasskeyHost, PREVIEW_HOST_CREATE_MESSAGE } from "@/lib/passkey-wallet";
 import { markOnboardDone, ONBOARD_STORAGE_KEY } from "@/lib/onboard";
+import { WhatsAppGroupTeaser } from "@/components/whatsapp-group-teaser";
 
 type Goal = "gift" | "swap" | "stake" | "explore";
 
@@ -289,6 +290,7 @@ export default function OnboardPage() {
                 </Link>
               </div>
             </div>
+            <WhatsAppGroupTeaser />
           </div>
         )}
 
