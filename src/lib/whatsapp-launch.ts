@@ -268,6 +268,27 @@ export async function executeWhatsAppCurveLaunch(
 
     const mintAddr = mint.publicKey.toBase58();
     const poolAddr = pool.toBase58();
+    // Record server-side so the launch is announced (deduped by mint) even
+    // though WhatsApp never calls POST /api/token.
+    try {
+      const { saveCurveLaunchRecord } = await import("@/lib/curve-launch-records");
+      await saveCurveLaunchRecord({
+        mint: mintAddr,
+        wallet: input.creatorWallet || dev.publicKey.toBase58(),
+        name: validated.value.name,
+        symbol: validated.value.symbol,
+        description: validated.value.description,
+        imageUrl,
+        metadataUri,
+        signature,
+        selfFunded: false,
+        source: "whatsapp",
+      });
+      const { announceCurveMintIfLanded } = await import("@/lib/curve-launch-announce");
+      await announceCurveMintIfLanded(mintAddr, "whatsapp");
+    } catch (e) {
+      console.error("[whatsapp-launch] record/announce failed", e instanceof Error ? e.message : "error");
+    }
     return {
       ok: true,
       mint: mintAddr,

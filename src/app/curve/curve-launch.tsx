@@ -1,5 +1,6 @@
 "use client";
 import { useMemeHandoffPrefill } from "@/lib/use-meme-handoff";
+import { LaunchBotCheckBox, useLaunchBotCheck } from "@/components/launch-bot-check";
 import { clearMemeHandoff } from "@/lib/meme-handoff";
 
 import { SocialLinksInput } from "@/components/social-links-input";
@@ -201,6 +202,8 @@ export function CurveLaunchPage() {
     setStatus("idle");
   };
 
+  const botCheck = useLaunchBotCheck(publicKey, !funding.selfFunded);
+
   const handleLaunch = async () => {
     if (!publicKey || !imageFile || !canSubmit) return;
     if (network !== "mainnet") {
@@ -226,10 +229,20 @@ export function CurveLaunchPage() {
       const up = await uploadTokenImage(imageFile);
 
       setStatus("building");
+      // Free (sponsored) launches carry a bot check; self-funded launches don't.
+      let botFields: { turnstileToken?: string; pow?: { challenge: string; solution: string } } = {};
+      if (!funding.selfFunded) {
+        try {
+          botFields = await botCheck.getBotCheck();
+        } catch {
+          botFields = {};
+        }
+      }
       const res = await fetch("/api/curve/build", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          ...botFields,
           owner: publicKey,
           signFirst: !passkey,
           name,
@@ -256,6 +269,7 @@ export function CurveLaunchPage() {
         selfFunded?: boolean;
         estimatedRentLamports?: number;
       };
+      botCheck.reset();
       const builtReason = (built as { selfFundedReason?: SelfFundedReason | null }).selfFundedReason ?? null;
       if (built.selfFunded === true) {
         setFunding((prev) => ({
@@ -344,6 +358,7 @@ export function CurveLaunchPage() {
       clearMemeHandoff();
       void refreshBalance();
     } catch (e) {
+      botCheck.reset();
       const msg = e instanceof Error ? e.message : String(e);
       analytics.launchFailed(ticker, msg.slice(0, 120));
       setError(/cancel|notallowed|denied|reject/i.test(msg) ? "Cancelled. Nothing was launched." : friendlyError(e, msg));
@@ -734,6 +749,11 @@ export function CurveLaunchPage() {
         </PageTransition>
       </main>
 
+      {!funding.selfFunded && botCheck.siteKey && (
+        <div className="mx-auto w-full max-w-6xl px-4 pb-2">
+          <LaunchBotCheckBox containerRef={botCheck.containerRef} siteKey={botCheck.siteKey} />
+        </div>
+      )}
       <div
         data-testid="curve-sticky"
         className="sm:hidden fixed inset-x-0 bottom-[calc(3.75rem+env(safe-area-inset-bottom))] z-20 px-3 pb-2 pt-2 bg-gradient-to-t from-white via-white/95 to-transparent dark:from-black dark:via-black/95 pointer-events-none"

@@ -14,7 +14,7 @@
  * reservations (CURVE_LIMITS, fail closed), plus the request rate limits below,
  * a sponsor balance floor and a simulated max-spend guard.
  */
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { Keypair, PublicKey, VersionedTransaction } from "@solana/web3.js";
 import bs58 from "bs58";
 import nacl from "tweetnacl";
@@ -22,6 +22,8 @@ import { sealCosignToken } from "@/lib/cosign-token";
 import { mainnetFailoverConnection } from "@/lib/rpc-server";
 import { clientIpFrom, enforceRateLimits } from "@/lib/rate-limit";
 import { notifyEvent } from "@/lib/notify";
+import { saveCurveLaunchRecord } from "@/lib/curve-launch-records";
+import { enforceSponsoredBotCheck } from "@/lib/launch-bot-check";
 import { DEV_ALERT_LAMPORTS, DEV_MIN_LAMPORTS, devWalletConfigured, loadDevWallet } from "@/lib/create-token/dev-wallet";
 import { MintLimitError, attachMintTx, countSponsoredFreeToday, releaseMint, reserveMint } from "@/lib/create-token/limits";
 import { IrysBalanceError, isIrysGatewayUrl, uploadToIrys } from "@/lib/create-token/irys";
@@ -185,6 +187,16 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // Bot check (Cloudflare Turnstile) for sponsored free launches only, enforced
+  // here so direct API calls cannot skip it. Self-funded launches are unchanged.
+  if (!selfFunded) {
+    const botCheck = await enforceSponsoredBotCheck(body, owner.toBase58(), ip);
+    if (botCheck) {
+      await releaseMint(reservation, "curve");
+      return botCheck;
+    }
+  }
+
   const config = DBC_PARTNER_CONFIG_MAINNET;
   let groundKey: string | null = null;
   try {
@@ -303,7 +315,27 @@ export async function POST(req: NextRequest) {
     await attachMintTx(reservation, mint.publicKey.toBase58(), signature, "curve");
     if (groundKey) void markAnyVanityUsed(reservation, owner.toBase58()).catch(() => {});
 
-    void notifyEvent(
+    // Server-side metadata so the launch can be recorded + announced without
+    // the browser callback (cron reconciliation).
+    try {
+      await saveCurveLaunchRecord({
+        mint: mint.publicKey.toBase58(),
+        wallet: owner.toBase58(),
+        name: v.value.name,
+        symbol: v.value.symbol,
+        description: v.value.description,
+        imageUrl: v.value.imageUrl,
+        metadataUri,
+        signature,
+        selfFunded,
+        source: "web",
+      });
+    } catch (e) {
+      console.error("[curve/build] launch record failed", e instanceof Error ? e.message : "error");
+    }
+
+    after(async () => {
+      await notifyEvent(
       {
         kind: "curve_launch_built",
         emoji: "📈",
@@ -317,8 +349,9 @@ export async function POST(req: NextRequest) {
           sponsorSpendSol: (spend / 1e9).toFixed(5),
         },
       },
-      { req },
-    );
+        { req },
+      );
+    });
 
     return NextResponse.json({
       ok: true,
