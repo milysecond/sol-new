@@ -201,8 +201,11 @@ export type NotifyCtx = {
 export async function notifyEvent(
   evt: LogEvent,
   ctx?: NotifyCtx,
-): Promise<void> {
-  if (!TG_LOG_BOT_TOKEN || !TG_LOG_CHAT_ID) return;
+): Promise<boolean> {
+  if (!TG_LOG_BOT_TOKEN || !TG_LOG_CHAT_ID) {
+    console.warn("[notifyEvent] log bot not configured; skipped", evt.kind);
+    return false;
+  }
 
   const fields: Record<string, string | number | undefined | null> = {
     ...(evt.fields || {}),
@@ -272,9 +275,12 @@ export async function notifyEvent(
         description?: string;
       };
       console.warn("[notifyEvent] failed:", j.description || res.status);
+      return false;
     }
+    return true;
   } catch (err) {
     console.warn("[notifyEvent] error:", err);
+    return false;
   }
 }
 
@@ -384,7 +390,8 @@ async function sendChannelPhotoUrl(
  * Telegram is asked to fetch the URL directly. Text-only sendMessage is used
  * only if every image attempt fails.
  */
-export async function notifyTokenLaunch(data: TokenLaunchNotice) {
+/** Returns true when the public channel post succeeded. */
+export async function notifyTokenLaunch(data: TokenLaunchNotice): Promise<boolean> {
   const token = process.env.TG_BOT_TOKEN;
   if (!token) {
     console.error(
@@ -433,6 +440,7 @@ export async function notifyTokenLaunch(data: TokenLaunchNotice) {
   };
 
   let posted = false;
+  let delivered = false;
   try {
     if (!token) throw new Error("TG_BOT_TOKEN not configured");
     const candidates = await resolveLaunchImageCandidates({
@@ -449,6 +457,7 @@ export async function notifyTokenLaunch(data: TokenLaunchNotice) {
         if (up.ok) {
           console.log("[notify] ✓ Token launch posted to", TG_CHANNEL, "(with photo upload)", photo.contentType);
           posted = true;
+          delivered = true;
           break;
         }
         console.warn("[notify] Photo upload failed:", up.description || up, "for", candidate.slice(0, 120));
@@ -462,6 +471,7 @@ export async function notifyTokenLaunch(data: TokenLaunchNotice) {
         if (byUrl.ok) {
           console.log("[notify] ✓ Token launch posted to", TG_CHANNEL, "(with photo URL)");
           posted = true;
+          delivered = true;
           break;
         }
         console.warn("[notify] Photo URL send failed:", byUrl.description || byUrl);
@@ -491,6 +501,7 @@ export async function notifyTokenLaunch(data: TokenLaunchNotice) {
           TG_CHANNEL,
           "(text-only)",
         );
+        delivered = true;
       } else {
         console.error(
           "[notify] Text send also failed:",
@@ -512,4 +523,5 @@ export async function notifyTokenLaunch(data: TokenLaunchNotice) {
     tag: `launch-${data.mintAddress}`,
     topic: "launch",
   });
+  return delivered;
 }

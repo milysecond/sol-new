@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "sol-new",
-  "main": ".open-next/worker.js",
+  "main": "custom-worker.ts",
   "compatibility_date": "2026-05-23",
   "compatibility_flags": ["nodejs_compat"],
   "account_id": "4e8d1e0f981ddd5939a1e74aa536d38b",
@@ -30,6 +30,9 @@
   "vars": {
     "NEXT_PUBLIC_RPC_URL": "https://rpc.aex402.com",
     "NEXT_PUBLIC_BRIDGE_ENABLED": "0",
+    // Public Turnstile site key for the free Curve launch bot check (secret: TURNSTILE_SECRET).
+    "NEXT_PUBLIC_TURNSTILE_SITE_KEY": "0x4AAAAAAHKK-weQs5m9cNYv",
+    "TURNSTILE_HOSTNAMES": "sol.new,www.sol.new",
     // BRIDGE_API_KEY + BRIDGE_API_BASE are Worker secrets (prod live key + api.bridge.xyz/v0)
     // HELIUS_SPR_RPC_URLS is a Worker secret: comma-separated Helius named hosts for /ring (never a var)
     "CROSSMINT_PROJECT_ID": "659bb4f5-36d6-49a6-aee0-acedfd4eabf0",
@@ -43,8 +46,8 @@
       "binding": "IMAGES_BUCKET",
       "bucket_name": "sol-new-images"
     }
-  ]
-  // TODO: re-add `"triggers": { "crons": ["0 17 * * *"] }` once we have a
-  // custom worker entry that wraps OpenNext and adds a `scheduled` handler
-  // for /api/cron/reengage. OpenNext's default worker.js only exports fetch.
+  ],
+  // Scheduled handler lives in custom-worker.ts (wraps OpenNext's worker).
+  // Every 2 minutes: record + announce confirmed Curve launches.
+  "triggers": { "crons": ["*/2 * * * *"] }
 }

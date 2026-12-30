@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { after } from "next/server";
-import { initDb, saveToken, getWalletTokens } from "@/lib/db";
+import { initDb, saveToken, getWalletTokens, getTokenByMint } from "@/lib/db";
 import { notifyTokenLaunch, notifyEvent } from "@/lib/notify";
 import { clientIpFrom, hitRateLimits } from "@/lib/rate-limit";
 import { validateTokenPost, type TokenPostInput } from "@/lib/token-input";
 import { launchTypeLabel, parseLaunchType } from "@/lib/launch-type";
 import { redactRpcError } from "@/lib/redact-error";
+import { handleBrowserCurveCallback } from "@/lib/curve-launch-announce";
 
 // Per-IP limit shared across Worker isolates (Turso-backed). Keyed on
 // cf-connecting-ip, which clients cannot spoof.
@@ -32,6 +33,28 @@ export async function POST(req: NextRequest) {
     const invalid = validateTokenPost(body);
     if (invalid) return NextResponse.json({ error: invalid }, { status: 400 });
     const data = body as TokenPostInput;
+
+    // Curve launches recorded by the server are announced by the server
+    // (deduped by mint), so this browser callback only saves/announces once.
+    const launchType = parseLaunchType(data.launchType);
+    if (launchType === "curve" && data.mintAddress && data.network !== "devnet") {
+      let serverOwned = false;
+      try {
+        serverOwned = await handleBrowserCurveCallback(data.mintAddress);
+      } catch (e) {
+        console.error("[api/token] curve callback check failed", e instanceof Error ? e.message : "error");
+      }
+      if (serverOwned) {
+        const existing = await getTokenByMint(data.mintAddress).catch(() => null);
+        const id = existing ? existing.id : await saveToken(data);
+        return NextResponse.json({ ok: true, id: Number(id) });
+      }
+    }
+    if (data.mintAddress) {
+      // Legacy path: still announce, but never twice for the same mint.
+      const existing = await getTokenByMint(data.mintAddress).catch(() => null);
+      if (existing) return NextResponse.json({ ok: true, id: Number(existing.id) });
+    }
 
     const id = await saveToken(data);
 
