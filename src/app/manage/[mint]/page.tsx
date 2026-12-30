@@ -34,6 +34,7 @@ import {
 import { jupiterBuyUrl, sendTokenHref } from "@/lib/manage-token/links";
 import { IMAGE_TYPES, requestBuild, signSendConfirm, uploadLogo } from "@/lib/manage-token/client";
 import { AddressInput } from "@/components/address-input";
+import { ResolvedDomainRecipient, useResolvedDomainRecipient } from "@/components/resolved-domain-recipient";
 import { btnSecondary, btnUtility } from "@/lib/ui-buttons";
 
 type Offchain = { image: string; description: string; website: string; twitter: string; telegram: string; discord: string };
@@ -168,6 +169,7 @@ export default function ManageTokenPage() {
   const [amount, setAmount] = useState("");
   const [showRecipient, setShowRecipient] = useState(false);
   const [recipient, setRecipient] = useState("");
+  const recipientResolution = useResolvedDomainRecipient(showRecipient ? recipient : "");
 
   const [showDanger, setShowDanger] = useState(false);
   const [confirming, setConfirming] = useState<keyof typeof DANGER | null>(null);
@@ -244,7 +246,7 @@ export default function ManageTokenPage() {
   const cap = token ? capabilitiesFor(token, publicKey) : null;
   const anyCap = !!cap && Object.values(cap).some(Boolean);
 
-  const run = async (action: ManageAction, payload: Record<string, unknown>, doneText: string, opts?: { logo?: File | null }): Promise<boolean> => {
+  const run = async (action: ManageAction, payload: Record<string, unknown>, doneText: string, opts?: { logo?: File | null; verifyRecipient?: () => Promise<string> }): Promise<boolean> => {
     if (!publicKey || busy) return false;
     if (network !== "mainnet") {
       setError("Switch to mainnet to manage a token.");
@@ -262,6 +264,10 @@ export default function ManageTokenPage() {
           throw new Error(`That passkey belongs to a different wallet. Pick the passkey for ${walletLabel || publicKey}.`);
         }
         passkey = keypair;
+      }
+      if (opts?.verifyRecipient) {
+        const verified = await opts.verifyRecipient();
+        if (verified !== payload.recipient) throw new Error("Check the recipient and try again.");
       }
       const body: Record<string, unknown> = { owner: publicKey, mint: mintParam, action, signFirst: !passkey, ...payload };
       if (opts?.logo) {
@@ -381,7 +387,12 @@ export default function ManageTokenPage() {
 
   const rawMint = token ? parseUiAmount(amount, token.decimals) : null;
   const mintTooBig = !!token && rawMint !== null && rawMint > mintHeadroom(BigInt(token.supply));
-  const recipientOk = !showRecipient || !recipient.trim() || !!parseAddress(recipient);
+  const recipientOk =
+    !showRecipient ||
+    !recipient.trim() ||
+    (recipientResolution.isDomain
+      ? !!recipientResolution.address && !recipientResolution.resolving
+      : !!parseAddress(recipient));
   const canMint = rawMint !== null && !mintTooBig && recipientOk && !busy;
 
   const label_ = (a: ManageAction, idle: string) => (busy?.action === a ? STAGE_LABEL[busy.stage] : idle);
@@ -672,14 +683,15 @@ export default function ManageTokenPage() {
                       <div>
                         <AddressInput
                           className={input}
-                          placeholder="Recipient wallet (blank = you)"
+                          placeholder="Recipient wallet or name.sns (blank = you)"
                           value={recipient}
                           onValueChange={setRecipient}
                           disabled={!!busy}
                           aria-label="Recipient wallet"
                           data-testid="manage-mint-recipient"
                         />
-                        {!recipientOk && <p className="text-xs text-red-500 mt-1">Enter a valid wallet address.</p>}
+                        <ResolvedDomainRecipient resolution={recipientResolution} />
+                        {!recipientOk && !recipientResolution.isDomain && <p className="text-xs text-red-500 mt-1">Enter a valid wallet address.</p>}
                       </div>
                     ) : (
                       <button type="button" onClick={() => setShowRecipient(true)} className="text-xs underline text-gray-500 dark:text-white/50">
@@ -694,8 +706,9 @@ export default function ManageTokenPage() {
                       onClick={() =>
                         void run(
                           "mint",
-                          { amount, recipient: showRecipient && recipient.trim() ? recipient.trim() : undefined },
+                          { amount, recipient: showRecipient && recipient.trim() ? (recipientResolution.isDomain ? recipientResolution.address : recipient.trim()) : undefined },
                           `Minted ${amount} ${md?.symbol ?? ""}`.trim(),
+                          recipientResolution.isDomain ? { verifyRecipient: recipientResolution.confirmAddress } : undefined,
                         )
                       }
                     >

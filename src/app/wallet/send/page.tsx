@@ -15,9 +15,9 @@ const PrivateSendSheet = dynamic(
   { ssr: false },
 );
 import { SlideToSend } from "@/components/slide-to-send";
-import { cleanSolanaAddress } from "@/lib/solana-address";
+import { cleanAddressInput, cleanPastedAddressInput, cleanSolanaAddress } from "@/lib/solana-address";
 import { AddressInput } from "@/components/address-input";
-import { resolveRecipient, looksLikeDomain, NAME_PLACEHOLDER } from "@/lib/resolve-name";
+import { resolvePaymentRecipient, looksLikeDomain, isDomainRecipient, NAME_PLACEHOLDER } from "@/lib/resolve-name";
 import {
   Connection,
   PublicKey,
@@ -67,10 +67,11 @@ export default function SendPage() {
   >("idle");
   const [error, setError] = useState<string | null>(null);
   const [txId, setTxId] = useState<string | null>(null);
-  const [resolved, setResolved] = useState<{ owner: string; label?: string } | null>(null);
+  const [resolved, setResolved] = useState<{ owner: string; label?: string; input?: string } | null>(null);
   const [resolving, setResolving] = useState(false);
   const [addressValid, setAddressValid] = useState<boolean | null>(null);
   const resolveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const resolveSeq = useRef(0);
 
   const { publicKey, balance, usdcBalance, refreshBalance } = useWallet();
   const [hideBalances] = useHideBalances();
@@ -121,8 +122,13 @@ export default function SendPage() {
     const sp = new URLSearchParams(window.location.search);
     const to = (sp.get("to") || sp.get("sendTo") || "").trim();
     const amt = (sp.get("amount") || "").trim();
-    if (to) setRecipient((prev) => prev || to);
+    if (to) {
+      setRecipient((prev) => prev || to);
+      void runResolve(to);
+    }
     if (amt && /^\d*(?:\.\d+)?$/.test(amt)) setAmount((prev) => prev || amt);
+  // Read URL parameters only once, on mount.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -153,13 +159,8 @@ export default function SendPage() {
   }, [balance, usdcBalance]);
 
   const runResolve = useCallback(async (value: string) => {
+    const seq = ++resolveSeq.current;
     const trimmed = value.trim();
-    if (!trimmed) {
-      setResolved(null);
-      setAddressValid(null);
-      setResolving(false);
-      return;
-    }
     if (trimmed.length < 3) {
       setResolved(null);
       setAddressValid(null);
@@ -167,19 +168,22 @@ export default function SendPage() {
       return;
     }
     setResolving(true);
-    const result = await resolveRecipient(trimmed);
+    const result = await resolvePaymentRecipient(trimmed);
+    // Ignore a response for a recipient the user has since changed.
+    if (seq !== resolveSeq.current) return;
     setResolving(false);
     if (result.ok) {
       setResolved({
         owner: result.owner,
         label:
-          result.kind !== "pubkey" ? result.domain || trimmed.toLowerCase() : undefined,
+          result.kind !== "pubkey" ? result.domain || cleanSolanaAddress(trimmed).toLowerCase() : undefined,
+        input: trimmed,
       });
       setAddressValid(true);
       setError(null);
     } else {
       setResolved(null);
-      if (looksLikeDomain(trimmed) || trimmed.length >= 32) {
+      if (looksLikeDomain(trimmed) || (isDomainRecipient(trimmed) && cleanSolanaAddress(trimmed).includes(".")) || trimmed.length >= 32) {
         setAddressValid(false);
         setError(result.error);
       } else {
@@ -189,11 +193,13 @@ export default function SendPage() {
   }, []);
 
   const handleRecipientChange = (value: string, isPaste = false) => {
-    const raw = cleanSolanaAddress(value);
+    const raw = isPaste ? cleanPastedAddressInput(value) : cleanAddressInput(value);
+    resolveSeq.current++;
     setRecipient(raw);
     setError(null);
     setResolved(null);
     setAddressValid(null);
+    setResolving(false);
     if (resolveTimer.current) clearTimeout(resolveTimer.current);
     resolveTimer.current = setTimeout(() => {
       void runResolve(raw);
@@ -201,7 +207,9 @@ export default function SendPage() {
   };
 
   useEffect(() => {
+    const seq = resolveSeq;
     return () => {
+      seq.current++;
       if (resolveTimer.current) clearTimeout(resolveTimer.current);
     };
   }, []);
@@ -216,14 +224,32 @@ export default function SendPage() {
       const { keypair: userKeypair } = await getPasskeyKeypair(publicKey);
       setStatus("sending");
 
-      let owner = resolved?.owner;
-      if (!owner) {
-        const result = await resolveRecipient(recipient.trim());
+      let owner = resolved?.input === recipient.trim() ? resolved.owner : undefined;
+      if (isDomainRecipient(recipient)) {
+        // Require the user to have seen the resolved address, and stop if it changed.
+        if (!owner) throw new Error("Wait for the domain to resolve before sending");
+        const result = await resolvePaymentRecipient(recipient.trim());
+        if (!result.ok) {
+          setResolved(null);
+          setAddressValid(false);
+          throw new Error(result.error);
+        }
+        if (result.owner !== owner) {
+          setResolved({
+            owner: result.owner,
+            label: result.domain || recipient.trim().toLowerCase(),
+            input: recipient.trim(),
+          });
+          throw new Error("This domain now points to a different address. Check the recipient and try again.");
+        }
+      } else if (!owner) {
+        const result = await resolvePaymentRecipient(recipient.trim());
         if (!result.ok) throw new Error(result.error);
         owner = result.owner;
         setResolved({
           owner,
           label: result.kind !== "pubkey" ? result.domain : undefined,
+          input: recipient.trim(),
         });
       }
 
@@ -332,6 +358,8 @@ export default function SendPage() {
       } catch {
         /* ignore */
       }
+      resolveSeq.current++;
+      if (resolveTimer.current) clearTimeout(resolveTimer.current);
       setRecipient("");
       setAmount("");
       setAddressValid(null);
@@ -348,6 +376,8 @@ export default function SendPage() {
     !!amount &&
     addressValid === true &&
     !!resolved?.owner &&
+    resolved.input === recipient.trim() &&
+    !resolving &&
     !!selected &&
     !busy;
 
@@ -461,8 +491,8 @@ export default function SendPage() {
                   )}
                 </div>
                 {resolved?.label && (
-                  <p className="text-xs text-green-600 dark:text-green-400 mt-1 font-mono truncate">
-                    {resolved.label} → {resolved.owner.slice(0, 4)}…{resolved.owner.slice(-4)}
+                  <p className="text-xs text-green-600 dark:text-green-400 mt-1 font-mono break-all">
+                    {resolved.label} → {resolved.owner}
                   </p>
                 )}
               </div>

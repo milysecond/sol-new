@@ -1,8 +1,8 @@
-import { cleanSolanaAddress } from "./solana-address";
+import { cleanSolanaAddress, parseSolanaAddress } from "./solana-address";
 /**
  * Resolve Solana addresses and name-service domains.
  * Supported TLDs: .sol · .bonk · .sns · .skr
- * - .sol  → Bonfida SNS (+ ANS fallback)
+ * - .sol  → Bonfida SNS (+ ANS fallback); lookups only while SNS pauses .sol payments
  * - .sns  → AllDomains if live, else Bonfida alias of .sol
  * - .bonk / .skr → AllDomains ANS
  */
@@ -29,6 +29,9 @@ export type ResolveResult = ResolveOk | ResolveErr;
 
 const DOMAIN_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i;
 
+// SNS allows underscores in domain and subdomain labels.
+const SNS_DOMAIN_RE = /^[a-z0-9_][a-z0-9_-]*(\.[a-z0-9_][a-z0-9_-]*)*\.(sol|sns)$/i;
+
 /** Official supported name TLDs */
 export const SUPPORTED_TLDS = ["sol", "bonk", "sns", "skr"] as const;
 export type SupportedTld = (typeof SUPPORTED_TLDS)[number];
@@ -37,12 +40,12 @@ const SUPPORTED_SET = new Set<string>(SUPPORTED_TLDS);
 export const FEATURED_TLDS = SUPPORTED_TLDS;
 
 export const NAME_HINT = "wallet or name.sol / .bonk / .sns / .skr";
-export const NAME_PLACEHOLDER = "Address or name.sol / .bonk / .sns / .skr";
+export const NAME_PLACEHOLDER = "Address or name.sns / .bonk / .skr";
 
 export function looksLikeDomain(input: string): boolean {
   const s = input.trim().toLowerCase();
   if (!s.includes(".")) return false;
-  return DOMAIN_RE.test(s);
+  return DOMAIN_RE.test(s) || SNS_DOMAIN_RE.test(s);
 }
 
 export function domainTld(input: string): string | null {
@@ -62,22 +65,35 @@ export function looksLikePubkey(input: string): boolean {
   return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s);
 }
 
-/**
- * Resolve a recipient field to a wallet pubkey.
- * Accepts base58 and name.sol / name.bonk / name.sns / name.skr.
- */
-export async function resolveRecipient(raw: string): Promise<ResolveResult> {
+/** Whether a recipient field is trying to enter a name rather than a base58 address. */
+export function isDomainRecipient(input: string): boolean {
+  const cleaned = cleanSolanaAddress(input);
+  return (cleaned.includes(".") || input.trim().endsWith(".")) && !parseSolanaAddress(cleaned);
+}
+
+/** SNS has paused sending to .sol during its migration to SRS. */
+export function pausedSolPaymentError(input: string): string | null {
+  const s = cleanSolanaAddress(input).toLowerCase();
+  if (!s.endsWith(".sol")) return null;
+  const alt = s.slice(0, -4) + ".sns";
+  return "Sending to .sol domains is paused by SNS. Use " + alt + " or the recipient's wallet address.";
+}
+
+export async function resolvePaymentRecipient(raw: string): Promise<ResolveResult> {
+  const input = cleanSolanaAddress(raw);
+  const paused = pausedSolPaymentError(input);
+  if (paused) return { ok: false, input, error: paused };
+  return resolveRecipient(raw, true);
+}
+
+export async function resolveRecipient(raw: string, forPayment = false): Promise<ResolveResult> {
   const input = cleanSolanaAddress(raw);
   if (!input) return { ok: false, input, error: "Enter an address or name" };
 
   if (looksLikePubkey(input) && !looksLikeDomain(input)) {
-    try {
-      const { PublicKey } = await import("@solana/web3.js");
-      const pk = new PublicKey(input);
-      return { ok: true, input, owner: pk.toBase58(), kind: "pubkey" };
-    } catch {
-      return { ok: false, input, error: "Invalid Solana address" };
-    }
+    const pk = parseSolanaAddress(input);
+    if (pk) return { ok: true, input, owner: pk.toBase58(), kind: "pubkey" };
+    return { ok: false, input, error: "Invalid Solana address" };
   }
 
   if (looksLikeDomain(input)) {
@@ -93,7 +109,7 @@ export async function resolveRecipient(raw: string): Promise<ResolveResult> {
   }
 
   try {
-    const res = await fetch(`/api/resolve?name=${encodeURIComponent(input)}`);
+    const res = await fetch("/api/resolve?name=" + encodeURIComponent(input) + (forPayment ? "&purpose=send" : ""));
     const data = (await res.json()) as {
       ok?: boolean;
       owner?: string;
@@ -105,6 +121,13 @@ export async function resolveRecipient(raw: string): Promise<ResolveResult> {
     };
     if (!res.ok || !data.ok || !data.owner) {
       return { ok: false, input, error: data.error || "Name not found" };
+    }
+    const owner = typeof data.owner === "string" ? parseSolanaAddress(data.owner) : null;
+    if (!owner || owner.toBase58() !== data.owner || data.owner === "11111111111111111111111111111111") {
+      return { ok: false, input, error: "Name resolved to an invalid address" };
+    }
+    if (data.domain && data.domain.toLowerCase() !== input.toLowerCase()) {
+      return { ok: false, input, error: "Resolved name does not match the recipient" };
     }
     return {
       ok: true,

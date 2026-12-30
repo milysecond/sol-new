@@ -42,6 +42,8 @@ import {
   type ParsedSolanaPay,
 } from "@/lib/solana-pay";
 import { friendlyError } from "@/lib/friendly-errors";
+import { cleanSolanaAddress } from "@/lib/solana-address";
+import { isDomainRecipient, resolvePaymentRecipient } from "@/lib/resolve-name";
 import { toast } from "@/lib/toast";
 import { playSfx } from "@/lib/sfx";
 import { SolUsd } from "@/components/sol-balance";
@@ -111,6 +113,8 @@ export default function PayPage() {
 
   // ── Scan & pay ───────────────────────────────────────────────────────
   const [paste, setPaste] = useState("");
+  const [resolvingDomain, setResolvingDomain] = useState(false);
+  const payloadSeq = useRef(0);
   const [parsed, setParsed] = useState<ParsedSolanaPay | null>(null);
   const [payAmount, setPayAmount] = useState("");
   const [scanActive, setScanActive] = useState(true);
@@ -124,10 +128,44 @@ export default function PayPage() {
     setScanActive(mode === "scan" && !parsed && status === "idle");
   }, [mode, parsed, status]);
 
-  const applyPayload = useCallback((text: string) => {
-    const p = parseSolanaPayUrl(text);
+  const applyPayload = useCallback(async (text: string) => {
+    const seq = ++payloadSeq.current;
+    setResolvingDomain(false);
+    let p = parseSolanaPayUrl(text);
     if (!p) {
-      toast.error("Not a Solana Pay QR or address");
+      const raw = text.trim();
+      let name = raw;
+      let rest = "";
+      let decodable = true;
+      if (/^solana:/i.test(raw)) {
+        const body = raw.slice("solana:".length).replace(/^\/\//, "");
+        const q = body.search(/[?#]/);
+        rest = q >= 0 ? body.slice(q) : "";
+        try {
+          name = decodeURIComponent(q >= 0 ? body.slice(0, q) : body);
+        } catch {
+          decodable = false;
+        }
+      }
+      name = cleanSolanaAddress(name);
+      if (decodable && isDomainRecipient(name)) {
+        setResolvingDomain(true);
+        try {
+          const result = await resolvePaymentRecipient(name);
+          if (seq !== payloadSeq.current) return;
+          if (!result.ok) {
+            toast.error(result.error);
+            return;
+          }
+          const base = parseSolanaPayUrl("solana:" + result.owner + rest);
+          if (base) p = { ...base, domain: result.domain || name.toLowerCase() };
+        } finally {
+          if (seq === payloadSeq.current) setResolvingDomain(false);
+        }
+      }
+    }
+    if (!p) {
+      toast.error("Not a Solana Pay QR, address, or .sns domain");
       return;
     }
     setParsed(p);
@@ -165,6 +203,14 @@ export default function PayPage() {
       const amt = parseFloat(payAmount);
       if (!Number.isFinite(amt) || amt <= 0) throw new Error("Enter a valid amount");
 
+      if (parsed.domain) {
+        const result = await resolvePaymentRecipient(parsed.domain);
+        if (!result.ok) throw new Error(result.error);
+        if (result.owner !== parsed.recipient) {
+          setParsed({ ...parsed, recipient: result.owner });
+          throw new Error("This domain now points to a different address. Check the recipient and try again.");
+        }
+      }
       const to = new PublicKey(parsed.recipient);
       const from = new PublicKey(publicKey);
       if (to.equals(from)) throw new Error("This request is to your own wallet");
@@ -295,6 +341,8 @@ export default function PayPage() {
   };
 
   const resetScan = () => {
+    payloadSeq.current++;
+    setResolvingDomain(false);
     setParsed(null);
     setPayAmount("");
     setPaste("");
@@ -442,22 +490,26 @@ export default function PayPage() {
                   <>
                     <QrScanner active={scanActive} onScan={onScan} />
                     <div className="space-y-2">
-                      <p className="text-xs text-gray-400">Or paste Solana Pay link / address</p>
+                      <p className="text-xs text-gray-400">Or enter Solana Pay link, address, or .sns domain</p>
                       <div className="flex gap-2">
                         <input
                           type="text"
                           value={paste}
                           onChange={(e) => setPaste(e.target.value)}
-                          placeholder="solana:…"
+                          placeholder="solana:… or name.sns"
+                          inputMode="text"
+                          autoCapitalize="none"
+                          autoCorrect="off"
+                          spellCheck={false}
                           className="flex-1 rounded-xl px-3 py-2.5 bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 text-sm font-mono"
                         />
                         <button
                           type="button"
                           onClick={() => applyPayload(paste)}
-                          disabled={!paste.trim()}
+                          disabled={!paste.trim() || resolvingDomain}
                           className="px-4 rounded-xl bg-violet-600 text-white text-sm font-semibold disabled:opacity-40 cursor-pointer"
                         >
-                          Load
+                          {resolvingDomain ? "Resolving…" : "Load"}
                         </button>
                       </div>
                     </div>
@@ -470,6 +522,9 @@ export default function PayPage() {
                       <p className="text-xs uppercase tracking-wide text-violet-500 font-semibold">
                         Pay to
                       </p>
+                      {parsed.domain && (
+                        <p className="font-mono text-sm break-all mt-1">{parsed.domain} →</p>
+                      )}
                       <p className="font-mono text-sm break-all mt-1">{parsed.recipient}</p>
                       <p className="text-xs text-gray-400 mt-1">{short(parsed.recipient)}</p>
                     </div>

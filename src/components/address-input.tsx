@@ -1,11 +1,11 @@
 "use client";
 
 import type { ClipboardEvent, KeyboardEvent, TextareaHTMLAttributes } from "react";
-import { cleanSolanaAddress } from "@/lib/solana-address";
+import { cleanAddressInput, cleanPastedAddressInput } from "@/lib/solana-address";
 
 type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "onChange" | "rows"> & {
   value: string;
-  /** Receives the cleaned value: no spaces/newlines/invisible chars, URLs unwrapped. */
+  /** Receives the cleaned value: no spaces/newlines/invisible chars, URLs unwrapped. Keeps dots for domains. */
   onValueChange: (clean: string) => void;
 };
 
@@ -17,7 +17,7 @@ type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "onChan
 export function AddressInput({ value, onValueChange, className = "", ...rest }: Props) {
   const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
     e.preventDefault();
-    onValueChange(cleanSolanaAddress(e.clipboardData.getData("text")));
+    onValueChange(cleanPastedAddressInput(e.clipboardData.getData("text")));
   };
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter") {
@@ -29,9 +29,10 @@ export function AddressInput({ value, onValueChange, className = "", ...rest }: 
     <textarea
       rows={2}
       value={value}
-      onChange={(e) => onValueChange(cleanSolanaAddress(e.target.value))}
+      onChange={(e) => onValueChange(cleanAddressInput(e.target.value))}
       onPaste={onPaste}
       onKeyDown={onKeyDown}
+      inputMode="text"
       autoComplete="off"
       autoCapitalize="none"
       autoCorrect="off"

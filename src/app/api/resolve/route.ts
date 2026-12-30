@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { mainnetRpcUrl } from "@/lib/rpc-server";
+import { pausedSolPaymentError } from "@/lib/resolve-name";
 
 export const runtime = "nodejs";
 
@@ -92,6 +93,11 @@ export async function GET(req: NextRequest) {
     let kind: "sol" | "sns" | "ans" = "ans";
     let resolvedAs: string | undefined;
 
+    if (req.nextUrl.searchParams.get("purpose") === "send") {
+      const paused = pausedSolPaymentError(lower);
+      if (paused) return NextResponse.json({ ok: false, error: paused }, { status: 409 });
+    }
+
     if (tld === "sol") {
       owner = await resolveBonfidaSol(connection, lower);
       kind = "sol";
@@ -100,18 +106,10 @@ export async function GET(req: NextRequest) {
         if (owner) kind = "ans";
       }
     } else if (tld === "sns") {
-      // Prefer native AllDomains .sns if/when registered
-      owner = await resolveAns(connection, lower);
-      if (owner) {
-        kind = "sns";
-      } else {
-        // SNS brand alias → Bonfida .sol (name.sns ≡ name.sol)
-        owner = await resolveBonfidaSol(connection, lower);
-        if (owner) {
-          kind = "sns";
-          resolvedAs = `${parts.slice(0, -1).join(".")}.sol`;
-        }
-      }
+      // .sns is now the official SNS suffix. Keep AllDomains as a fallback.
+      kind = "sns";
+      owner = await resolveBonfidaSol(connection, lower);
+      if (!owner) owner = await resolveAns(connection, lower);
     } else {
       // .bonk / .skr
       owner = await resolveAns(connection, lower);

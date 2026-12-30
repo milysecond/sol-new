@@ -14,11 +14,13 @@ const WRAP_END_RE = /["'`\u201C\u201D\u2018\u2019)\]}>.,;:]+$/;
 const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const BASE58_SEGMENT_RE = /[1-9A-HJ-NP-Za-km-z]{32,44}/;
 
-function stripWrapping(s: string): string {
+const INPUT_WRAP_END_RE = /["'`\u201C\u201D\u2018\u2019)\]}>,;:]+$/;
+
+function stripWrapping(s: string, typing = false): string {
   let prev: string;
   do {
     prev = s;
-    s = s.replace(WRAP_START_RE, "").replace(WRAP_END_RE, "");
+    s = s.replace(WRAP_START_RE, "").replace(typing ? INPUT_WRAP_END_RE : WRAP_END_RE, "");
   } while (s !== prev);
   return s;
 }
@@ -28,10 +30,10 @@ function stripWrapping(s: string): string {
  * brackets; pull the address out of `solana:<addr>` URIs and explorer/sol.new URLs.
  * Non-address input (e.g. `name.sol`) comes back cleaned but otherwise unchanged.
  */
-export function cleanSolanaAddress(raw: unknown): string {
-  let s = stripWrapping(String(raw ?? "").replace(INVISIBLE_RE, "").replace(WHITESPACE_RE, ""));
+function cleanAddress(raw: unknown, typing: boolean): string {
+  let s = stripWrapping(String(raw ?? "").replace(INVISIBLE_RE, "").replace(WHITESPACE_RE, ""), typing);
   if (/^solana:/i.test(s)) {
-    s = stripWrapping(s.slice("solana:".length).replace(/^\/\//, "").split(/[?#]/)[0] ?? "");
+    s = stripWrapping(s.slice("solana:".length).replace(/^\/\//, "").split(/[?#]/)[0] ?? "", typing);
   } else if (/^https?:\/\//i.test(s)) {
     try {
       const u = new URL(s);
@@ -49,6 +51,30 @@ export function cleanSolanaAddress(raw: unknown): string {
     }
   }
   return s;
+}
+
+export function cleanSolanaAddress(raw: unknown): string {
+  return cleanAddress(raw, false);
+}
+
+/**
+ * Clean an address field while the user is still editing it.
+ * A trailing "." must stay: it is the separator in "name.sol" and
+ * "sub.name.sol". Final parsing/resolution still uses cleanSolanaAddress.
+ */
+export function cleanAddressInput(raw: unknown): string {
+  return cleanAddress(raw, true);
+}
+
+/** Clean pasted text, keeping the dot only when the paste is an unfinished domain. */
+export function cleanPastedAddressInput(raw: unknown): string {
+  const input = cleanAddressInput(raw);
+  if (input.endsWith(".") && !isValidSolanaAddress(input)) {
+    const cleaned = cleanSolanaAddress(input);
+    if (/\.(sol|sns|bonk|skr)$/i.test(cleaned)) return cleaned;
+    return input;
+  }
+  return cleanSolanaAddress(input);
 }
 
 /** Cleaned, exact 32-byte public key (32–44 base58 chars), or null. */
