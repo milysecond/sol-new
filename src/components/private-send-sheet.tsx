@@ -2,6 +2,7 @@
 
 import { AddressInput } from "@/components/address-input";
 import { isValidSolanaAddress } from "@/lib/solana-address";
+import { ResolvedDomainRecipient, useResolvedDomainRecipient } from "@/components/resolved-domain-recipient";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { EyeOff, ArrowRight, ShieldCheck, ShieldOff, Check, ExternalLink } from "lucide-react";
 import { Spinner } from "@/components/spinner";
@@ -131,8 +132,11 @@ export function PrivateSendSheet() {
 
   const lamports = Math.round(parseFloat(amount || "0") * LAMPORTS_PER_SOL);
   const validAmount = Number.isFinite(lamports) && lamports > 0;
+  const resolution = useResolvedDomainRecipient(recipient);
   let validRecipient = mode !== "send";
-  if (mode === "send" && recipient.trim().length >= 32) {
+  if (mode === "send" && resolution.isDomain) {
+    validRecipient = !!resolution.address && !resolution.resolving;
+  } else if (mode === "send" && recipient.trim().length >= 32) {
     validRecipient = isValidSolanaAddress(recipient);
   }
 
@@ -163,7 +167,10 @@ export function PrivateSendSheet() {
         });
         tx = res.tx;
       } else {
-        const to = mode === "send" ? new PublicKey(recipient.trim()) : session.keypair.publicKey;
+        const to =
+          mode === "send"
+            ? new PublicKey(resolution.isDomain ? await resolution.confirmAddress() : recipient.trim())
+            : session.keypair.publicKey;
         const res = await utils.withdraw({
           ...common,
           amount_in_lamports: lamports,
@@ -255,11 +262,12 @@ export function PrivateSendSheet() {
           <AddressInput
             value={recipient}
             onValueChange={setRecipient}
-            placeholder="Recipient Solana address"
+            placeholder="Address or name.sns"
             disabled={busy}
             className={inputCls}
           />
         )}
+        {mode === "send" && <ResolvedDomainRecipient resolution={resolution} />}
 
         <div className="relative">
           <input

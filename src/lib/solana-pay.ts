@@ -54,6 +54,8 @@ export function isUsdcMint(mint: string): boolean {
 export type ParsedSolanaPay = {
   /** Raw recipient address (base58) */
   recipient: string;
+  /** Domain the recipient was resolved from, if any. */
+  domain?: string;
   amount?: string;
   label?: string;
   message?: string;

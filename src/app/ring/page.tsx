@@ -1,6 +1,7 @@
 "use client";
 
 import { AddressInput } from "@/components/address-input";
+import { ResolvedDomainRecipient, useResolvedDomainRecipient } from "@/components/resolved-domain-recipient";
 import { isValidSolanaAddress } from "@/lib/solana-address";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -812,18 +813,21 @@ function SendPanel({ ctx }: { ctx: Ctx }) {
   const [to, setTo] = useState("");
   const [text, setText] = useState("");
   const [forcedWithdrawal, setForcedWithdrawal] = useState<string | null>(null);
-  const { state: recipient, retry } = useRecipientState(to, forcedWithdrawal);
+  const resolution = useResolvedDomainRecipient(to);
+  const destination = resolution.address;
+  const { state: recipient, retry } = useRecipientState(destination, forcedWithdrawal);
   const plan = ringFlowPlan({ action: "send", asset, amountText: text, recipient, balances: snap });
   const max = ringFlowMax({ action: "send", asset, recipient, balances: snap });
   const withdrawal = recipient === "public-withdrawal";
 
   const sendPrivately = async (amount: bigint) => {
+    const target = resolution.isDomain ? await resolution.confirmAddress() : to;
     const m = await ring();
     try {
-      const r = await m.sendPrivate(session, to, asset, amount);
+      const r = await m.sendPrivate(session, target, asset, amount);
       await refresh(r.slot);
     } catch (e) {
-      if (e instanceof RingNeedsWithdrawalError) setForcedWithdrawal(to);
+      if (e instanceof RingNeedsWithdrawalError) setForcedWithdrawal(target);
       throw e;
     }
   };
@@ -834,11 +838,12 @@ function SendPanel({ ctx }: { ctx: Ctx }) {
       <AssetToggle value={asset} onChange={setAsset} disabled={Boolean(busy)} />
       <AddressInput
         className={`${RING_FIELD} font-mono text-sm`}
-        placeholder="Recipient Solana address"
+        placeholder="Address or name.sns"
         value={to}
         disabled={Boolean(busy)}
         onValueChange={setTo}
       />
+      <ResolvedDomainRecipient resolution={resolution} />
       <RecipientNote state={recipient} />
       <AmountInput asset={asset} value={text} onChange={setText} max={max} disabled={Boolean(busy)} hint={privateHint(snap, asset, max)} />
       <PlanButton
@@ -877,10 +882,11 @@ function SendPanel({ ctx }: { ctx: Ctx }) {
           withdrawal
             ? void run("Confirm the public withdrawal with Face ID…", async () => {
                 // Separate signature for anything that leaves the private balance.
+                const target = resolution.isDomain ? await resolution.confirmAddress() : to;
                 const seed = await passkeySeed(session.owner);
                 seed.fill(0);
                 const m = await ring();
-                const r = await m.withdrawPublic(session, to, asset, amount);
+                const r = await m.withdrawPublic(session, target, asset, amount);
                 await refresh(r.slot);
                 setText("");
                 return `${ringSendLabel("public-withdrawal")} of ${fmt(asset, amount)} sent.`;
@@ -904,7 +910,9 @@ function UnshieldPanel({ ctx }: { ctx: Ctx }) {
   const [asset, setAsset] = useState<RingAssetId>("SOL");
   const [to, setTo] = useState(session.owner as string);
   const [text, setText] = useState("");
-  const recipient: RingRecipientState = !to.trim() ? "empty" : isAddress(to) ? "public-withdrawal" : "invalid";
+  const resolution = useResolvedDomainRecipient(to);
+  const destination = resolution.address;
+  const recipient: RingRecipientState = !to.trim() ? "empty" : isAddress(destination) ? "public-withdrawal" : "invalid";
   const plan = ringFlowPlan({ action: "unshield", asset, amountText: text, recipient, balances: snap });
   const max = ringFlowMax({ action: "unshield", asset, recipient, balances: snap });
   return (
@@ -913,11 +921,12 @@ function UnshieldPanel({ ctx }: { ctx: Ctx }) {
       <AssetToggle value={asset} onChange={setAsset} disabled={Boolean(busy)} />
       <AddressInput
         className={`${RING_FIELD} font-mono text-sm`}
-        placeholder="Destination address"
+        placeholder="Destination address or name.sns"
         value={to}
         disabled={Boolean(busy)}
         onValueChange={setTo}
       />
+      <ResolvedDomainRecipient resolution={resolution} />
       <AmountInput asset={asset} value={text} onChange={setText} max={max} disabled={Boolean(busy)} hint={privateHint(snap, asset, max)} />
       <VisibilityNote kind="public">
         This leaves your private balance. The destination, asset, and amount show on-chain. Your remaining private balance
@@ -932,10 +941,11 @@ function UnshieldPanel({ ctx }: { ctx: Ctx }) {
         onUseAmount={(v) => setText(amountText(asset, v))}
         onReady={(amount) =>
           void run("Confirm with Face ID…", async () => {
+            const target = resolution.isDomain ? await resolution.confirmAddress() : to;
             const seed = await passkeySeed(session.owner);
             seed.fill(0);
             const m = await ring();
-            const r = await m.withdrawPublic(session, to, asset, amount);
+            const r = await m.withdrawPublic(session, target, asset, amount);
             await refresh(r.slot);
             setText("");
             return `Unshielded ${fmt(asset, amount)} to a public balance.`;
