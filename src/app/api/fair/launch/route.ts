@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse, after } from "next/server";
+import { enforceLaunchBotCheckForRequest, LAUNCH_ACTIONS } from "@/lib/launch-bot-check";
 import { BANNED_WALLET_ERROR, isWalletBannedFromLaunch } from "@/lib/launch-abuse";
 import { notifyEvent, notifyTokenLaunch } from "@/lib/notify";
 import { launchTypeLabel } from "@/lib/launch-type";
