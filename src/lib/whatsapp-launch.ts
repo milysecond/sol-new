@@ -106,7 +106,8 @@ export async function executeWhatsAppCurveLaunch(
   input: WhatsAppCurveLaunchInput,
 ): Promise<WhatsAppCurveLaunchResult> {
   // WhatsApp token launches are disabled: launches only from the sol.new web UI.
-  return {
+  // Read from the environment (not a literal) so the old code below stays type-checked.
+  if (process.env.WHATSAPP_LAUNCHES_ENABLED !== "1") return {
     ok: false,
     error: "Token launches on WhatsApp are switched off.",
     fallbackUrl: "https://sol.new/curve",
@@ -154,7 +155,7 @@ export async function executeWhatsAppCurveLaunch(
   let imageBytes: Uint8Array;
   let imageContentType = "image/svg+xml";
   if (input.mediaId) {
-    const media = await fetchWhatsAppMedia(input.mediaId!).catch(() => null);
+    const media = await fetchWhatsAppMedia(input.mediaId).catch(() => null);
     if (media) {
       imageBytes = media.bytes;
       imageContentType = media.contentType;
