@@ -163,6 +163,12 @@ export async function POST(req: NextRequest) {
     return fail("Connect a wallet to receive your 1% creator supply.");
   }
 
+  // Bot check (Cloudflare Turnstile): Fair launches only from the sol.new web UI.
+  {
+    const botCheck = await enforceLaunchBotCheckForRequest(req, body, LAUNCH_ACTIONS.fair);
+    if (botCheck) return botCheck;
+  }
+
   // Launch-abuse guard: banned spam-ring wallets cannot launch at all.
   if (isWalletBannedFromLaunch(creatorPk.toBase58())) {
     return NextResponse.json({ ok: false, error: BANNED_WALLET_ERROR }, { status: 403 });

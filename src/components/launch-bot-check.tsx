@@ -1,13 +1,14 @@
 "use client";
 
 /**
- * Bot check for free (sponsored) Curve launches.
+ * Bot check for token launches (Curve, Flat, Fair, pump.fun / Bags, and
+ * browser-built Meteora / Genesis launches that need a vanity mint signature).
  *
  * Renders a Cloudflare Turnstile widget (invisible unless interaction is
- * needed). getBotCheck() returns the fields to add to POST /api/curve/build.
- * If the widget cannot load or produce a token (e.g. inside the iOS app's
- * WKWebView, which sends the cross-origin challenge frame to Safari), it
- * falls back to a server-issued proof-of-work that the server also verifies.
+ * needed). getBotCheck() returns the fields to add to the launch request.
+ * There is no proof-of-work fallback: if the widget cannot load or produce a
+ * token (for example inside an older iOS app build), getBotCheck() throws a
+ * message asking the user to open sol.new in a browser.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -23,14 +24,18 @@ declare global {
   }
 }
 
-export type BotCheckFields = { turnstileToken?: string; pow?: { challenge: string; solution: string } };
+export type LaunchBotAction = "curve_launch" | "flat_launch" | "fair_launch" | "pump_launch" | "vanity_launch";
+
+export type BotCheckFields = { turnstileToken?: string };
 
 type ChallengeResponse = {
   ok?: boolean;
   enabled?: boolean;
   siteKey?: string | null;
-  pow?: { challenge: string; difficulty: number; expiresAt: number };
 };
+
+export const BOT_CHECK_BROWSER_MESSAGE =
+  "The bot check couldn't run here. Open sol.new in your browser (Safari or Chrome) to launch.";
 
 const SCRIPT_SRC = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
 let scriptPromise: Promise<void> | null = null;
@@ -53,31 +58,7 @@ function loadTurnstile(): Promise<void> {
   return scriptPromise;
 }
 
-function leadingZeroBits(bytes: Uint8Array): number {
-  let bits = 0;
-  for (const b of bytes) {
-    if (b === 0) {
-      bits += 8;
-      continue;
-    }
-    for (let i = 7; i >= 0; i--) {
-      if ((b >> i) & 1) return bits;
-      bits++;
-    }
-  }
-  return bits;
-}
-
-async function solvePow(challenge: string, difficulty: number): Promise<string> {
-  const enc = new TextEncoder();
-  for (let i = 0; ; i++) {
-    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(challenge + ":" + i)));
-    if (leadingZeroBits(digest) >= difficulty) return String(i);
-    if (i % 2000 === 1999) await new Promise((r) => setTimeout(r, 0));
-  }
-}
-
-export function useLaunchBotCheck(owner: string | null, active: boolean) {
+export function useLaunchBotCheck(action: LaunchBotAction, active = true) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const widgetId = useRef<string | null>(null);
   const tokenRef = useRef<string>("");
@@ -124,7 +105,7 @@ export function useLaunchBotCheck(owner: string | null, active: boolean) {
         if (!sitekey) return;
         widgetId.current = window.turnstile.render(containerRef.current, {
           sitekey,
-          action: "curve_launch",
+          action,
           appearance: "interaction-only",
           callback: (t: string) => deliver(t),
           "expired-callback": () => {
@@ -151,7 +132,7 @@ export function useLaunchBotCheck(owner: string | null, active: boolean) {
         widgetId.current = null;
       }
     };
-  }, [active, siteKey]);
+  }, [active, siteKey, action]);
 
   const reset = useCallback(() => {
     tokenRef.current = "";
@@ -174,27 +155,29 @@ export function useLaunchBotCheck(owner: string | null, active: boolean) {
       });
     });
 
-  const powFallback = async (): Promise<BotCheckFields> => {
-    if (!owner) throw new Error("Connect a wallet first");
-    const res = await fetch("/api/curve/bot-challenge?owner=" + encodeURIComponent(owner), { cache: "no-store" });
-    const data = (await res.json().catch(() => ({}))) as ChallengeResponse;
-    if (!data.enabled) return {};
-    if (!data.pow) throw new Error("Could not start the bot check. Try again.");
-    const solution = await solvePow(data.pow.challenge, data.pow.difficulty);
-    return { pow: { challenge: data.pow.challenge, solution } };
-  };
-
-  /** Fields for the build request. Empty object when the bot check is disabled server-side. */
+  /**
+   * Fields for the launch request. Empty object only when the bot check is
+   * disabled server-side. Throws BOT_CHECK_BROWSER_MESSAGE when no token.
+   */
   const getBotCheck = useCallback(async (): Promise<BotCheckFields> => {
     if (!active) return {};
     if (checkedConfig && !siteKey) return {};
-    if (!failed && siteKey) {
+    if (!siteKey) {
+      // Config not loaded yet: re-check once.
+      try {
+        const d = (await fetch("/api/curve/bot-challenge", { cache: "no-store" }).then((r) => r.json())) as ChallengeResponse;
+        if (!d.enabled) return {};
+      } catch {
+        /* fall through and try for a token */
+      }
+    }
+    if (!failed) {
       const t = await waitForToken(15_000);
       if (t) return { turnstileToken: t };
     }
-    return powFallback();
+    throw new Error(BOT_CHECK_BROWSER_MESSAGE);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, failed, owner, siteKey, checkedConfig]);
+  }, [active, failed, siteKey, checkedConfig]);
 
   return { containerRef, getBotCheck, reset, failed, siteKey };
 }
@@ -207,4 +190,63 @@ export function LaunchBotCheckBox({
   siteKey: string;
 }) {
   return <div ref={containerRef} data-sitekey={siteKey} className="flex justify-center" data-testid="launch-bot-check" />;
+}
+
+/**
+ * Headless Turnstile for flows that cannot easily host the hook (vanity mint
+ * signing inside browser-built launches). Uses an offscreen container.
+ */
+export async function getLaunchTurnstileToken(action: LaunchBotAction, timeoutMs = 20_000): Promise<BotCheckFields> {
+  if (typeof window === "undefined") return {};
+  const cfg = (await fetch("/api/curve/bot-challenge", { cache: "no-store" })
+    .then((r) => r.json())
+    .catch(() => ({}))) as ChallengeResponse;
+  if (!cfg.enabled || !cfg.siteKey) return {};
+  await loadTurnstile().catch(() => {
+    throw new Error(BOT_CHECK_BROWSER_MESSAGE);
+  });
+  const ts = window.turnstile;
+  if (!ts) throw new Error(BOT_CHECK_BROWSER_MESSAGE);
+  const el = document.createElement("div");
+  el.style.position = "fixed";
+  el.style.bottom = "8px";
+  el.style.right = "8px";
+  el.style.zIndex = "9999";
+  document.body.appendChild(el);
+  return new Promise<BotCheckFields>((resolve, reject) => {
+    let id: string | null = null;
+    const cleanup = () => {
+      clearTimeout(timer);
+      if (id !== null) {
+        try {
+          ts.remove(id);
+        } catch {
+          /* ignore */
+        }
+      }
+      el.remove();
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error(BOT_CHECK_BROWSER_MESSAGE));
+    }, timeoutMs);
+    try {
+      id = ts.render(el, {
+        sitekey: cfg.siteKey,
+        action,
+        appearance: "interaction-only",
+        callback: (t: string) => {
+          cleanup();
+          resolve({ turnstileToken: t });
+        },
+        "error-callback": () => {
+          cleanup();
+          reject(new Error(BOT_CHECK_BROWSER_MESSAGE));
+        },
+      });
+    } catch {
+      cleanup();
+      reject(new Error(BOT_CHECK_BROWSER_MESSAGE));
+    }
+  });
 }

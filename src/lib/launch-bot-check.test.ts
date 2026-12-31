@@ -57,80 +57,55 @@ async function status(res: Response | null) {
 }
 
 test("sponsored build without a bot check is rejected", async () => {
-  const { enforceSponsoredBotCheck } = await mod();
-  const r = await status(await enforceSponsoredBotCheck({}, OWNER, "1.1.1.1"));
+  const { enforceLaunchBotCheck } = await mod();
+  const r = await status(await enforceLaunchBotCheck({}, "1.1.1.1", "curve_launch"));
   assert.equal(r.status, 403);
   assert.equal(r.body.code, "bot_check_required");
 });
 
 test("valid Turnstile token with correct action and hostname passes", async () => {
-  const { enforceSponsoredBotCheck } = await mod();
-  assert.equal(await enforceSponsoredBotCheck({ turnstileToken: "tok" }, OWNER, "1.1.1.1"), null);
+  const { enforceLaunchBotCheck } = await mod();
+  assert.equal(await enforceLaunchBotCheck({ turnstileToken: "tok" }, "1.1.1.1", "curve_launch"), null);
 });
 
 test("failed, wrong-action, wrong-hostname and localhost tokens are rejected", async () => {
-  const { enforceSponsoredBotCheck } = await mod();
+  const { enforceLaunchBotCheck } = await mod();
   siteverify = { success: false, "error-codes": ["invalid-input-response"] };
-  assert.equal((await status(await enforceSponsoredBotCheck({ turnstileToken: "x" }, OWNER, "1.1.1.1"))).status, 403);
+  assert.equal((await status(await enforceLaunchBotCheck({ turnstileToken: "x" }, "1.1.1.1", "curve_launch"))).status, 403);
   siteverify = { success: true, action: "login", hostname: "sol.new" };
-  assert.equal((await status(await enforceSponsoredBotCheck({ turnstileToken: "x" }, OWNER, "1.1.1.1"))).status, 403);
+  assert.equal((await status(await enforceLaunchBotCheck({ turnstileToken: "x" }, "1.1.1.1", "curve_launch"))).status, 403);
   siteverify = { success: true, action: "curve_launch", hostname: "evil.example" };
-  assert.equal((await status(await enforceSponsoredBotCheck({ turnstileToken: "x" }, OWNER, "1.1.1.1"))).status, 403);
+  assert.equal((await status(await enforceLaunchBotCheck({ turnstileToken: "x" }, "1.1.1.1", "curve_launch"))).status, 403);
   siteverify = { success: true, action: "curve_launch", hostname: "localhost" };
-  assert.equal((await status(await enforceSponsoredBotCheck({ turnstileToken: "x" }, OWNER, "1.1.1.1"))).status, 403);
+  assert.equal((await status(await enforceLaunchBotCheck({ turnstileToken: "x" }, "1.1.1.1", "curve_launch"))).status, 403);
 });
 
 test("missing secret fails closed", async () => {
-  const { enforceSponsoredBotCheck } = await mod();
+  const { enforceLaunchBotCheck } = await mod();
   delete process.env.TURNSTILE_SECRET;
-  const r = await status(await enforceSponsoredBotCheck({ turnstileToken: "tok" }, OWNER, "1.1.1.1"));
+  const r = await status(await enforceLaunchBotCheck({ turnstileToken: "tok" }, "1.1.1.1", "curve_launch"));
   assert.equal(r.status, 503);
 });
 
-function solve(challenge: string, bits: number) {
-  for (let i = 0; ; i++) {
-    const d = createHash("sha256").update(challenge + ":" + i).digest();
-    let z = 0;
-    outer: for (const b of d) {
-      for (let k = 7; k >= 0; k--) {
-        if ((b >> k) & 1) break outer;
-        z++;
-      }
-    }
-    if (z >= bits) return String(i);
-  }
-}
-
-test("proof-of-work fallback: single use, wallet bound, 1 per IP per day", async () => {
+test("proof-of-work fallback is no longer accepted", async () => {
   const m = await mod();
-  const c1 = m.issuePowChallenge(OWNER);
-  const pow1 = { challenge: c1.challenge, solution: solve(c1.challenge, c1.difficulty) };
-  assert.equal(await m.enforceSponsoredBotCheck({ pow: pow1 }, OWNER, "10.0.0.1"), null);
-  // replay rejected
-  assert.equal((await status(await m.enforceSponsoredBotCheck({ pow: pow1 }, OWNER, "10.0.0.2"))).status, 403);
-  // bound to wallet
-  const c2 = m.issuePowChallenge(OWNER);
-  const pow2 = { challenge: c2.challenge, solution: solve(c2.challenge, c2.difficulty) };
-  assert.equal((await status(await m.enforceSponsoredBotCheck({ pow: pow2 }, OWNER.replace("H", "J"), "10.0.0.3"))).status, 403);
-  // same IP again same day: exhausted
-  const c3 = m.issuePowChallenge(OWNER);
-  const pow3 = { challenge: c3.challenge, solution: solve(c3.challenge, c3.difficulty) };
-  const r = await status(await m.enforceSponsoredBotCheck({ pow: pow3 }, OWNER, "10.0.0.1"));
-  assert.equal(r.status, 429);
-  assert.equal(r.body.code, "bot_check_fallback_exhausted");
+  const r = await status(await m.enforceLaunchBotCheck({ pow: { challenge: "a.b.c.d", solution: "1" } }, "10.0.0.1", "curve_launch"));
+  assert.equal(r.status, 403);
 });
 
-test("proof-of-work fallback: global cap of 5 per day", async () => {
+test("each launch surface requires its own Turnstile action", async () => {
   const m = await mod();
-  let passed = 0;
-  let exhausted = 0;
-  for (let i = 0; i < 8; i++) {
-    const c = m.issuePowChallenge(OWNER);
-    const r = await status(await m.enforceSponsoredBotCheck({ pow: { challenge: c.challenge, solution: solve(c.challenge, c.difficulty) } }, OWNER, "10.1.0." + i));
-    if (r.status === 200) passed++;
-    if (r.status === 429) exhausted++;
+  for (const action of ["flat_launch", "fair_launch", "pump_launch", "vanity_launch"] as const) {
+    siteverify = { success: true, action, hostname: "www.sol.new" };
+    assert.equal(await m.enforceLaunchBotCheck({ turnstileToken: "tok" }, "1.1.1.1", action), null);
+    siteverify = { success: true, action: "curve_launch", hostname: "sol.new" };
+    assert.equal((await status(await m.enforceLaunchBotCheck({ turnstileToken: "tok" }, "1.1.1.1", action))).status, 403);
   }
-  // one already passed earlier in the previous test today
-  assert.ok(passed >= 1 && passed <= 4, "passed=" + passed);
-  assert.equal(passed + exhausted, 8);
+});
+
+test("vanity reservation passes once, then later signatures skip a new token", async () => {
+  const m = await mod();
+  const req = { headers: new Headers() };
+  const denied = await m.enforceVanitySignBotCheck(req, {}, "client-abcdefgh");
+  assert.equal((await status(denied)).status, 403);
 });

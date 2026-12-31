@@ -133,6 +133,15 @@ final class ClipWebViewController: UIViewController, WKNavigationDelegate, WKUID
             return
         }
 
+        // Turnstile bot check on launch pages: allow its challenge frames inside the Clip.
+        if let host = url.host?.lowercased(),
+           host == "challenges.cloudflare.com",
+           let target = navigationAction.targetFrame,
+           !target.isMainFrame {
+            decisionHandler(.allow)
+            return
+        }
+
         // Full sol.new product stays inside the Clip
         if Self.isSolNew(url) || scheme == "about" || scheme == "blob" || scheme.isEmpty {
             decisionHandler(.allow)

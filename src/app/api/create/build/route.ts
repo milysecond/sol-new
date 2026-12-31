@@ -14,6 +14,7 @@
  * current fundingMode/selfFunded status, and (with owner) balance/shortfall.
  */
 import { NextRequest, NextResponse } from "next/server";
+import { enforceLaunchBotCheckForRequest, LAUNCH_ACTIONS } from "@/lib/launch-bot-check";
 import { Keypair, PublicKey, Transaction, VersionedTransaction } from "@solana/web3.js";
 import { MINT_SIZE } from "@solana/spl-token";
 import bs58 from "bs58";
@@ -155,6 +156,12 @@ export async function POST(req: NextRequest) {
     if (!PublicKey.isOnCurve(owner.toBytes())) throw new Error("off curve");
   } catch {
     return fail("Connect a wallet first");
+  }
+
+  // Bot check (Cloudflare Turnstile): Flat launches only from the sol.new web UI.
+  {
+    const botCheck = await enforceLaunchBotCheckForRequest(req, body, LAUNCH_ACTIONS.flat);
+    if (botCheck) return botCheck;
   }
 
   // Launch-abuse guard: banned spam-ring wallets cannot launch at all.

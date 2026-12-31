@@ -23,7 +23,7 @@ import { mainnetFailoverConnection } from "@/lib/rpc-server";
 import { clientIpFrom, enforceRateLimits } from "@/lib/rate-limit";
 import { notifyEvent } from "@/lib/notify";
 import { saveCurveLaunchRecord } from "@/lib/curve-launch-records";
-import { enforceSponsoredBotCheck } from "@/lib/launch-bot-check";
+import { enforceLaunchBotCheck, LAUNCH_ACTIONS } from "@/lib/launch-bot-check";
 import { DEV_ALERT_LAMPORTS, DEV_MIN_LAMPORTS, devWalletConfigured, loadDevWallet } from "@/lib/create-token/dev-wallet";
 import { MintLimitError, attachMintTx, countSponsoredFreeToday, releaseMint, reserveMint } from "@/lib/create-token/limits";
 import { IrysBalanceError, isIrysGatewayUrl, uploadToIrys } from "@/lib/create-token/irys";
@@ -98,6 +98,14 @@ export async function POST(req: NextRequest) {
   }
   // Regions with free launches disabled (e.g. Indonesia) are always self-funded.
   const regionSelfFundedOnly = isCountrySelfFundedOnly(req);
+
+  // Bot check (Cloudflare Turnstile) for every Curve launch, sponsored or
+  // self-funded, so launches only come from the sol.new web UI. Checked before
+  // quota reservations so rejected requests don't use up launch slots.
+  {
+    const botCheck = await enforceLaunchBotCheck(body, clientIpFrom(req.headers), LAUNCH_ACTIONS.curve);
+    if (botCheck) return botCheck;
+  }
 
   // Curve tokens are fixed by the config: 1B supply, 6 decimals, immutable metadata.
   const v = validateCreateInput({ ...body, supply: DEFAULT_SUPPLY, decimals: DEFAULT_DECIMALS });
@@ -184,16 +192,6 @@ export async function POST(req: NextRequest) {
     if (short) {
       await release();
       return NextResponse.json({ ...insufficientSolPayload("curve", short), selfFundedReason }, { status: 402 });
-    }
-  }
-
-  // Bot check (Cloudflare Turnstile) for sponsored free launches only, enforced
-  // here so direct API calls cannot skip it. Self-funded launches are unchanged.
-  if (!selfFunded) {
-    const botCheck = await enforceSponsoredBotCheck(body, owner.toBase58(), ip);
-    if (botCheck) {
-      await releaseMint(reservation, "curve");
-      return botCheck;
     }
   }
 

@@ -1,5 +1,6 @@
 "use client";
 import { useMemeHandoffPrefill } from "@/lib/use-meme-handoff";
+import { LaunchBotCheckBox, useLaunchBotCheck } from "@/components/launch-bot-check";
 import { clearMemeHandoff } from "@/lib/meme-handoff";
 
 import { useState, useRef, useEffect } from "react";
@@ -127,6 +128,7 @@ interface LaunchResult {
 }
 
 export function FairLaunchPage() {
+  const botCheck = useLaunchBotCheck("fair_launch");
   const { publicKey, connect, connectExternal, walletKind } = useWallet();
   const { network, explorerUrl, toggle, rpc, rotateMainnetRpc } = useNetwork();
   const [feeQuote, setFeeQuote] = useState<{ lamports: number; solUsd: number } | null>(null);
@@ -295,6 +297,9 @@ export function FairLaunchPage() {
         telegram: telegram.trim() || undefined,
       });
 
+      // Bot check before the $1 fee is paid, so a failed check never costs the creator.
+      const botFields = await botCheck.getBotCheck();
+
       // $1 Fair launch fee: creator pays SOL to the sol.new Fair fee treasury.
       let feeSignature =
         paidFeeRef.current && paidFeeRef.current.creator === activePubkey && paidFeeRef.current.network === network
@@ -378,6 +383,7 @@ export function FairLaunchPage() {
           headers: { "Content-Type": "application/json" },
           signal: controller.signal,
           body: JSON.stringify({
+            ...botFields,
             name: name.trim(),
             symbol: symbol.trim().toUpperCase(),
             uri: meta.uri,
@@ -1069,6 +1075,11 @@ export function FairLaunchPage() {
             )}
           </div>
         </PageTransition>
+      {botCheck.siteKey && (
+        <div className="mx-auto w-full max-w-6xl px-4 pb-2">
+          <LaunchBotCheckBox containerRef={botCheck.containerRef} siteKey={botCheck.siteKey} />
+        </div>
+      )}
       </main>
     </div>
   );

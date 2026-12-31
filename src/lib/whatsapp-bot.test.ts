@@ -313,77 +313,20 @@ test("menu, wallet link, live balances with comma formatting, receive, send, gif
   assert.match(claim.body, /https:\/\/sol\.new\/claim/);
 });
 
-test("token launch preview, confirm, cancel, image mediaId, deduplication, and 2/day rate limit", async () => {
+test("WhatsApp token launches are disabled and point to sol.new", async () => {
   const env = makeMockEnv();
-
-  // Deduplication check
-  assert.equal(env.markProcessed("wamid.dup"), true);
-  assert.equal(env.markProcessed("wamid.dup"), false);
-
-  // Launch #1 with attached WhatsApp image
-  const preview1 = await handleWhatsAppMessage(
-    {
-      messageId: "m10",
-      from: "61412345678",
-      kind: "image",
-      mediaId: "media_img_1",
-      mimeType: "image/png",
-      caption: "launch MoonCat $MCAT Cosmic cat",
-    },
+  const r1 = await handleWhatsAppMessage(textMsg("launch MoonCat $MCAT Cosmic cat", "m10"), env.deps);
+  assert.match(r1.body, /switched off/);
+  assert.match(r1.body, /https:\/\/sol\.new/);
+  const r2 = await handleWhatsAppMessage(
+    { messageId: "m11", from: "61412345678", kind: "button", buttonId: "launch_confirm:act_1" } as never,
     env.deps,
   );
-  assert.equal(preview1.type, "buttons");
-  assert.match(preview1.body, /Attached image/);
-  assert.match(preview1.body, /\$MCAT/);
-  const confirmId1 = preview1.type === "buttons" ? preview1.buttons[0].id : "";
-  assert.match(confirmId1, /^launch_confirm:act_1$/);
-
-  // Confirm #1
-  const live1 = await handleWhatsAppMessage(
-    { messageId: "m11", from: "61412345678", kind: "button", buttonId: confirmId1 },
+  assert.match(r2.body, /switched off/);
+  const r3 = await handleWhatsAppMessage(
+    { messageId: "m12", from: "61412345678", kind: "button", buttonId: "btn_launch" } as never,
     env.deps,
   );
-  assert.equal(live1.type, "text");
-  assert.match(live1.body, /\$MCAT\* is LIVE on Solana/);
-  assert.match(live1.body, /https:\/\/sol\.new\/token\//);
-  assert.match(live1.body, /https:\/\/app\.meteora\.ag\/dbc\//);
-  assert.equal(env.getLaunchCalls(), 1);
-
-  // Replaying the same confirm button does not double-launch
-  const replay = await handleWhatsAppMessage(
-    { messageId: "m12", from: "61412345678", kind: "button", buttonId: confirmId1 },
-    env.deps,
-  );
-  assert.match(replay.body, /expired or was already used/);
-  assert.equal(env.getLaunchCalls(), 1);
-
-  // Launch #2 succeeds (2/2 daily limit)
-  const preview2 = await handleWhatsAppMessage(textMsg("launch SecondCoin SEC", "m13"), env.deps);
-  const confirmId2 = preview2.type === "buttons" ? preview2.buttons[0].id : "";
-  const live2 = await handleWhatsAppMessage(
-    { messageId: "m14", from: "61412345678", kind: "button", buttonId: confirmId2 },
-    env.deps,
-  );
-  assert.match(live2.body, /\$SEC\* is LIVE on Solana/);
-  assert.equal(env.getLaunchCalls(), 2);
-
-  // Launch #3 hits daily rate limit (max 2/day UTC)
-  const preview3 = await handleWhatsAppMessage(textMsg("launch ThirdCoin TRD", "m15"), env.deps);
-  const confirmId3 = preview3.type === "buttons" ? preview3.buttons[0].id : "";
-  const blocked3 = await handleWhatsAppMessage(
-    { messageId: "m16", from: "61412345678", kind: "button", buttonId: confirmId3 },
-    env.deps,
-  );
-  assert.match(blocked3.body, /2 launches\/day UTC/);
-  assert.match(blocked3.body, /https:\/\/sol\.new\/create\?mode=curve/);
-  assert.equal(env.getLaunchCalls(), 2);
-
-  // Cancel flow works cleanly
-  const previewCancel = await handleWhatsAppMessage(textMsg("launch CancelMe CNCL", "m17"), env.deps);
-  const cancelId = previewCancel.type === "buttons" ? previewCancel.buttons[1].id : "";
-  const cancelled = await handleWhatsAppMessage(
-    { messageId: "m18", from: "61412345678", kind: "button", buttonId: cancelId },
-    env.deps,
-  );
-  assert.match(cancelled.body, /Token launch cancelled/);
+  assert.match(r3.body, /switched off/);
+  assert.equal(env.getLaunchCalls(), 0);
 });

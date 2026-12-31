@@ -105,6 +105,12 @@ function buildDefaultTokenSvg(symbol: string): Uint8Array {
 export async function executeWhatsAppCurveLaunch(
   input: WhatsAppCurveLaunchInput,
 ): Promise<WhatsAppCurveLaunchResult> {
+  // WhatsApp token launches are disabled: launches only from the sol.new web UI.
+  return {
+    ok: false,
+    error: "Token launches on WhatsApp are switched off.",
+    fallbackUrl: "https://sol.new/curve",
+  };
   const fallbackUrl = buildPrefilledCurveUrl(input);
 
   if (!devWalletConfigured()) {

@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { NextRequest, NextResponse } from "next/server";
+import { enforceLaunchBotCheckForRequest, LAUNCH_ACTIONS } from "@/lib/launch-bot-check";
 import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import { AnchorProvider } from "@coral-xyz/anchor";
 import { PumpFunSDK } from "pumpdotfun-sdk";
@@ -20,7 +21,20 @@ function heliusRpc() {
 
 export async function POST(req: NextRequest) {
   try {
-    const { name, symbol, metadataUri, creatorWallet, vanityCategory } = await req.json();
+    const parsedBody = (await req.json()) as Record<string, unknown>;
+    if (!parsedBody || typeof parsedBody !== "object") {
+      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    }
+    // Bot check (Cloudflare Turnstile): pump.fun / Bags launches only from the sol.new web UI.
+    const botCheck = await enforceLaunchBotCheckForRequest(req, parsedBody, LAUNCH_ACTIONS.pump);
+    if (botCheck) return botCheck;
+    const { name, symbol, metadataUri, creatorWallet, vanityCategory } = parsedBody as {
+      name?: string;
+      symbol?: string;
+      metadataUri?: string;
+      creatorWallet?: string;
+      vanityCategory?: unknown;
+    };
     if (!name || !symbol || !metadataUri || !creatorWallet) {
       return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
     }

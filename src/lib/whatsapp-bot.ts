@@ -368,7 +368,7 @@ function menuReply(profileName?: string): BotReply {
   const greeting = profileName ? `Hey ${profileName}!` : "Hey!";
   return {
     type: "buttons",
-    body: `${greeting} Welcome to *sol.new* on WhatsApp.\n\nWhat would you like to do?\n• *wallet* — check balances & send\n• *gift 5 USDC* — create a gift link\n• *launch MoonCat $MCAT* — 0 SOL token launch`,
+    body: `${greeting} Welcome to *sol.new* on WhatsApp.\n\nWhat would you like to do?\n• *wallet* — check balances & send\n• *gift 5 USDC* — create a gift link\n• launch tokens at https://sol.new`,
     buttons: [
       { id: "btn_wallet", title: "Wallet" },
       { id: "btn_gift", title: "Send Gift" },
@@ -530,6 +530,11 @@ export async function handleWhatsAppMessage(
     }
 
     case "launch": {
+      reply = {
+        type: "text",
+        body: "Token launches on WhatsApp are switched off. To launch a token, open https://sol.new in your browser and sign with your passkey or browser wallet.",
+      };
+      break;
       if (parsed.error) {
         reply = { type: "text", body: parsed.error };
         break;
@@ -574,6 +579,11 @@ export async function handleWhatsAppMessage(
     }
 
     case "launch_confirm": {
+      reply = {
+        type: "text",
+        body: "Token launches on WhatsApp are switched off. To launch a token, open https://sol.new in your browser and sign with your passkey or browser wallet.",
+      };
+      break;
       const action = await deps.consumePendingAction<PendingLaunchPayload>(parsed.actionId, msg.from);
       if (!action || action.kind !== "launch") {
         reply = {
@@ -635,7 +645,7 @@ export async function handleWhatsAppMessage(
     default: {
       reply = {
         type: "buttons",
-        body: "Didn't catch that — try *wallet*, *gift 5 USDC*, *claim*, or *launch MoonCat $MCAT*.",
+        body: "Didn't catch that — try *wallet*, *gift 5 USDC*, or *claim*. To launch a token, visit https://sol.new.",
         buttons: [
           { id: "btn_wallet", title: "Wallet" },
           { id: "btn_gift", title: "Send Gift" },

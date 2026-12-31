@@ -7,6 +7,7 @@
  * done: true marks the key used. release: true returns an unused key to the pool.
  */
 import { NextRequest, NextResponse } from "next/server";
+import { enforceVanitySignBotCheck } from "@/lib/launch-bot-check";
 import { Keypair, Transaction, VersionedTransaction } from "@solana/web3.js";
 import bs58 from "bs58";
 import { clientIpFrom, hitRateLimits } from "@/lib/rate-limit";
@@ -115,6 +116,13 @@ export async function POST(req: NextRequest) {
   const mint = kp.publicKey.toBase58();
   const verdict = validateMintCreationTx(parsed.ixs, parsed.signers, parsed.feePayer, mint);
   if (!verdict.ok) return fail(verdict.error, 403);
+
+  // Bot check (Cloudflare Turnstile): mint co-signatures for browser-built
+  // launches (Meteora / Genesis on /token) only from the sol.new web UI.
+  {
+    const botCheck = await enforceVanitySignBotCheck(req, body, reservationId);
+    if (botCheck) return botCheck;
+  }
 
   let signed: string;
   try {
