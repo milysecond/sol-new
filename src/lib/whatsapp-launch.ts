@@ -154,7 +154,7 @@ export async function executeWhatsAppCurveLaunch(
   let imageBytes: Uint8Array;
   let imageContentType = "image/svg+xml";
   if (input.mediaId) {
-    const media = await fetchWhatsAppMedia(input.mediaId).catch(() => null);
+    const media = await fetchWhatsAppMedia(input.mediaId!).catch(() => null);
     if (media) {
       imageBytes = media.bytes;
       imageContentType = media.contentType;
