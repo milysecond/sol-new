@@ -535,95 +535,12 @@ export async function handleWhatsAppMessage(
         body: "Token launches on WhatsApp are switched off. To launch a token, open https://sol.new in your browser and sign with your passkey or browser wallet.",
       };
       break;
-      if (parsed.error) {
-        reply = { type: "text", body: parsed.error };
-        break;
-      }
-      if (!parsed.name || !parsed.symbol) {
-        reply = {
-          type: "text",
-          body: "Launch a Solana token on a *Meteora Curve* for *0 SOL*:\n\nReply *launch <Name> <SYMBOL> [description]*\nExample: *launch MoonCat $MCAT The cosmic cat*\n\nTip: attach a photo with that caption to use it as your token icon!",
-        };
-        break;
-      }
-
-      const actionId = await deps.createPendingAction<PendingLaunchPayload>(msg.from, "launch", {
-        name: parsed.name,
-        symbol: parsed.symbol,
-        description: parsed.description,
-        mediaId: parsed.mediaId,
-        mimeType: parsed.mimeType,
-      });
-
-      const lines = [
-        "*Token Launch Preview*",
-        `• Name: *${parsed.name}*`,
-        `• Ticker: *$${parsed.symbol}*`,
-        "• Mode: Meteora Curve (Config v3) — *0 SOL* sponsored",
-        `• Icon: ${parsed.mediaId ? "Attached image" : "Auto-generated badge"}`,
-      ];
-      if (parsed.description) {
-        lines.push(`• About: ${parsed.description.slice(0, 140)}`);
-      }
-      lines.push("", "Ready to launch on Solana mainnet?");
-
-      reply = {
-        type: "buttons",
-        body: lines.join("\n"),
-        buttons: [
-          { id: `launch_confirm:${actionId}`, title: "Confirm Launch" },
-          { id: `launch_cancel:${actionId}`, title: "Cancel" },
-        ],
-      };
-      break;
     }
 
     case "launch_confirm": {
       reply = {
         type: "text",
         body: "Token launches on WhatsApp are switched off. To launch a token, open https://sol.new in your browser and sign with your passkey or browser wallet.",
-      };
-      break;
-      const action = await deps.consumePendingAction<PendingLaunchPayload>(parsed.actionId, msg.from);
-      if (!action || action.kind !== "launch") {
-        reply = {
-          type: "text",
-          body: "That launch preview expired or was already used. Send *launch <Name> <SYMBOL>* to start a fresh one.",
-        };
-        break;
-      }
-
-      const limit = await deps.checkLaunchLimit(msg.from, WHATSAPP_MAX_LAUNCHES_PER_DAY);
-      if (!limit.allowed) {
-        const prefill = buildPrefilledCurveUrl(action.payload);
-        reply = {
-          type: "text",
-          body: `You've hit today's WhatsApp limit (${limit.limit} launches/day UTC). You can still launch directly on sol.new:\n${prefill}`,
-        };
-        break;
-      }
-
-      const user = await deps.getUser(msg.from);
-      const res = await deps.executeLaunch({
-        name: action.payload.name,
-        symbol: action.payload.symbol,
-        description: action.payload.description,
-        mediaId: action.payload.mediaId,
-        creatorWallet: user?.walletAddress ?? null,
-      });
-
-      if (!res.ok) {
-        await deps.refundLaunchLimit(msg.from, limit.dayKey).catch(() => {});
-        reply = {
-          type: "text",
-          body: `${res.error}\n${res.fallbackUrl}`,
-        };
-        break;
-      }
-
-      reply = {
-        type: "text",
-        body: `*$${action.payload.symbol}* is LIVE on Solana!\n\n• Token page: ${res.tokenUrl}\n• Meteora Curve: ${res.meteoraUrl}\n• Mint: ${res.mint}`,
       };
       break;
     }
