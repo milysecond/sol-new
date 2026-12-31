@@ -95,8 +95,9 @@ const ONRAMP_FRAME_HOSTS = [
 
 export function buildWalletCsp(pathname: string, nonce: string, hashes: string[]): string {
   const onramp = pathname.toLowerCase().startsWith("/wallet/get");
-  // Cloudflare Turnstile bot check on the free Curve launch page.
-  const turnstile = pathname.toLowerCase() === "/curve" || pathname.toLowerCase().startsWith("/curve/");
+  // Cloudflare Turnstile bot check on every token launch page.
+  const p0 = pathname.toLowerCase();
+  const turnstile = ["/curve", "/create", "/fair", "/token", "/launch"].some((pre) => p0 === pre || p0.startsWith(pre + "/"));
   const script = [
     "'self'",
     `'nonce-${nonce}'`,

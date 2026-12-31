@@ -202,7 +202,7 @@ export function CurveLaunchPage() {
     setStatus("idle");
   };
 
-  const botCheck = useLaunchBotCheck(publicKey, !funding.selfFunded);
+  const botCheck = useLaunchBotCheck("curve_launch");
 
   const handleLaunch = async () => {
     if (!publicKey || !imageFile || !canSubmit) return;
@@ -229,14 +229,14 @@ export function CurveLaunchPage() {
       const up = await uploadTokenImage(imageFile);
 
       setStatus("building");
-      // Free (sponsored) launches carry a bot check; self-funded launches don't.
-      let botFields: { turnstileToken?: string; pow?: { challenge: string; solution: string } } = {};
-      if (!funding.selfFunded) {
-        try {
-          botFields = await botCheck.getBotCheck();
-        } catch {
-          botFields = {};
-        }
+      // Every Curve launch (sponsored or self-funded) carries a Turnstile bot check.
+      let botFields: { turnstileToken?: string } = {};
+      try {
+        botFields = await botCheck.getBotCheck();
+      } catch (e) {
+        setStatus("idle");
+        setError(e instanceof Error ? e.message : "The bot check couldn't run here. Open sol.new in your browser to launch.");
+        return;
       }
       const res = await fetch("/api/curve/build", {
         method: "POST",
@@ -749,7 +749,7 @@ export function CurveLaunchPage() {
         </PageTransition>
       </main>
 
-      {!funding.selfFunded && botCheck.siteKey && (
+      {botCheck.siteKey && (
         <div className="mx-auto w-full max-w-6xl px-4 pb-2">
           <LaunchBotCheckBox containerRef={botCheck.containerRef} siteKey={botCheck.siteKey} />
         </div>

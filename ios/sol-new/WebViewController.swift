@@ -116,6 +116,15 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
             decisionHandler(.allow); return
         }
 
+        // Turnstile bot check on launch pages: allow its challenge frames to load
+        // inside the app. Only subframe loads; a main-frame visit still opens Safari.
+        if let host = url.host?.lowercased(),
+           host == "challenges.cloudflare.com",
+           let target = navigationAction.targetFrame,
+           !target.isMainFrame {
+            decisionHandler(.allow); return
+        }
+
         // tel:, mailto:, sms:, and known wallet schemes go to the system.
         let externalSchemes: Set<String> = ["tel", "mailto", "sms", "solana", "phantom", "solflare", "itms-apps"]
         if let scheme = url.scheme?.lowercased(), externalSchemes.contains(scheme) {

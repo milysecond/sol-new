@@ -1,5 +1,6 @@
 "use client";
 import { SocialLinksInput } from "@/components/social-links-input";
+import { getLaunchTurnstileToken } from "@/components/launch-bot-check";
 import { VanityStylePicker, useVanityCategories } from "@/components/vanity-style-picker";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
@@ -122,7 +123,7 @@ function CreateModal({ onClose }: { onClose: () => void }) {
       const res = await fetch("/api/launch/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, symbol: ticker, metadataUri: metadata.uri, creatorWallet: publicKey, vanityCategory: vanity.category || undefined }),
+        body: JSON.stringify({ ...(await getLaunchTurnstileToken("pump_launch")), name, symbol: ticker, metadataUri: metadata.uri, creatorWallet: publicKey, vanityCategory: vanity.category || undefined }),
       });
       const data = await res.json() as { ok?: boolean; tx?: string; mint?: string; blockhash?: string; lastValidBlockHeight?: number; error?: string };
       if (!data.ok || !data.tx || !data.mint) throw new Error(data.error ?? "Failed to build transaction");

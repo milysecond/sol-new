@@ -1,5 +1,6 @@
 "use client";
 import { useMemeHandoffPrefill } from "@/lib/use-meme-handoff";
+import { LaunchBotCheckBox, useLaunchBotCheck } from "@/components/launch-bot-check";
 import { clearMemeHandoff } from "@/lib/meme-handoff";
 
 import { SocialLinksInput } from "@/components/social-links-input";
@@ -154,6 +155,7 @@ function CopyButton({ value }: { value: string }) {
 }
 
 export function FlatCreatePage() {
+  const botCheck = useLaunchBotCheck("flat_launch");
   const { publicKey, walletLabel, walletKind, connect, connectExternal, loading: walletLoading, refreshBalance } = useWallet();
   const { network, rpc, rotateMainnetRpc } = useNetwork();
 
@@ -317,10 +319,12 @@ export function FlatCreatePage() {
       const upJson = await uploadTokenImage(imageFile);
 
       setStatus("building");
+      const botFields = await botCheck.getBotCheck();
       const res = await fetch("/api/create/build", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          ...botFields,
           owner: publicKey,
           signFirst: !passkey,
           name,
@@ -852,6 +856,11 @@ export function FlatCreatePage() {
             </div>
           </div>
         </PageTransition>
+      {botCheck.siteKey && (
+        <div className="mx-auto w-full max-w-6xl px-4 pb-2">
+          <LaunchBotCheckBox containerRef={botCheck.containerRef} siteKey={botCheck.siteKey} />
+        </div>
+      )}
       </main>
 
       <div

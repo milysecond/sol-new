@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse, after } from "next/server";
+import { enforceLaunchBotCheckForRequest, LAUNCH_ACTIONS } from "@/lib/launch-bot-check";
 import { BANNED_WALLET_ERROR, isWalletBannedFromLaunch } from "@/lib/launch-abuse";
 import { notifyEvent, notifyTokenLaunch } from "@/lib/notify";
 import { launchTypeLabel } from "@/lib/launch-type";
@@ -161,6 +162,12 @@ export async function POST(req: NextRequest) {
     if (!PublicKey.isOnCurve(creatorPk.toBytes())) throw new Error("off-curve");
   } catch {
     return fail("Connect a wallet to receive your 1% creator supply.");
+  }
+
+  // Bot check (Cloudflare Turnstile): Fair launches only from the sol.new web UI.
+  {
+    const botCheck = await enforceLaunchBotCheckForRequest(req, body, LAUNCH_ACTIONS.fair);
+    if (botCheck) return botCheck;
   }
 
   // Launch-abuse guard: banned spam-ring wallets cannot launch at all.

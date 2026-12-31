@@ -205,8 +205,24 @@ export default function LaunchPage() {
           <div className="space-y-2">
             <p className="text-xs text-gray-400 dark:text-white/30 text-center">Token address</p>
             <p className="text-center text-sm font-mono text-gray-600 dark:text-white/60 break-all px-2">
-              {token.mint_address}
+              <Link
+                href={`/address/${token.mint_address}`}
+                className="underline decoration-black/20 dark:decoration-white/20 underline-offset-2 hover:text-purple-500 dark:hover:text-purple-400 transition"
+              >
+                {token.mint_address}
+              </Link>
             </p>
+            {token.wallet && (
+              <p className="text-center text-xs text-gray-400 dark:text-white/40 break-all px-2">
+                Creator{" "}
+                <Link
+                  href={`/address/${token.wallet}`}
+                  className="font-mono underline decoration-black/20 dark:decoration-white/20 underline-offset-2 hover:text-purple-500 dark:hover:text-purple-400 transition"
+                >
+                  {token.wallet}
+                </Link>
+              </p>
+            )}
             <a
               href={`https://jup.ag/tokens/${token.mint_address}?refId=yfgv2ibxy07v`}
               target="_blank"

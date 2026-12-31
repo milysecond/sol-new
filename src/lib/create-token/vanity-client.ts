@@ -20,16 +20,26 @@ export async function reserveVanityMint(category: string, network: "mainnet" | "
   return { reservationId: j.reservationId, mint: new PublicKey(j.mint) };
 }
 
+// One Turnstile token per reservation: the server checks it on the first
+// signature and remembers the reservation for later signatures (Genesis).
+const botCheckedReservations = new Set<string>();
+
 async function signRaw(reservationId: string, raw: Uint8Array, done: boolean): Promise<Uint8Array> {
+  let botFields: { turnstileToken?: string } = {};
+  if (!botCheckedReservations.has(reservationId)) {
+    const { getLaunchTurnstileToken } = await import("@/components/launch-bot-check");
+    botFields = await getLaunchTurnstileToken("vanity_launch");
+  }
   let bin = "";
   for (const b of raw) bin += String.fromCharCode(b);
   const res = await fetch("/api/create/vanity/sign", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ reservationId, tx: btoa(bin), done }),
+    body: JSON.stringify({ ...botFields, reservationId, tx: btoa(bin), done }),
   });
   const j = (await res.json().catch(() => ({}))) as { ok?: boolean; tx?: string; error?: string };
   if (!res.ok || !j.ok || !j.tx) throw new Error(j.error || "Could not sign with the reserved address.");
+  botCheckedReservations.add(reservationId);
   const dec = atob(j.tx);
   const out = new Uint8Array(dec.length);
   for (let i = 0; i < dec.length; i++) out[i] = dec.charCodeAt(i);
