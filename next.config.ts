@@ -1,6 +1,15 @@
 import type { NextConfig } from "next";
+import path from "node:path";
 
 const nextConfig: NextConfig = {
+  // The wallet adapter UI must share one React context with WalletProvider.
+  webpack(config) {
+    config.resolve.alias = {
+      ...config.resolve.alias,
+      "@solana/wallet-adapter-react$": path.resolve(process.cwd(), "node_modules/@solana/wallet-adapter-react"),
+    };
+    return config;
+  },
   // dev.sol.new removed (audit H2): subdomains share the sol.new passkey rpId.
   allowedDevOrigins: ["192.168.1.105"],
   // Keep fat browser/WASM stacks out of the Cloudflare Worker bundle

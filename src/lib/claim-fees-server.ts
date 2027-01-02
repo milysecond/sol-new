@@ -10,10 +10,12 @@ import {
   TransactionMessage,
   VersionedTransaction,
 } from "@solana/web3.js";
-import { DynamicBondingCurveClient } from "@meteora-ag/dynamic-bonding-curve-sdk";
+import { DynamicBondingCurveClient, deriveDbcPoolAddress } from "@meteora-ag/dynamic-bonding-curve-sdk";
 import * as multisig from "@sqds/multisig";
 import BN from "bn.js";
-import { mainnetRpcEndpoints } from "@/lib/rpc-server";
+import { redactRpcError } from "@/lib/redact-error";
+import { AEX402_MAINNET, PUBLICNODE_MAINNET, mainnetRpcEndpoints } from "@/lib/rpc-server";
+import { KNOWN_POOL_ADDRESSES } from "@/lib/claim-fees-pool-addresses";
 import {
   ATA_PROGRAM,
   CLAIM_CONFIGS,
@@ -37,6 +39,7 @@ import {
   parseClaimSelection,
   hasPerm,
   isPendingStatus,
+  isSolanaAddress,
   parsePoolAccount,
   sortPools,
   totalClaimableLamports,
@@ -49,54 +52,160 @@ import {
 } from "@/lib/claim-fees";
 
 const PUBLIC_MAINNET = "https://api.mainnet-beta.solana.com";
+const TATUM_MAINNET = "https://solana-mainnet.gateway.tatum.io";
+const POCKET_MAINNET = "https://solana.api.pocket.network";
 
 /**
  * Server RPC endpoints: api.mainnet-beta first (supports getProgramAccounts, which
- * pool discovery needs), then the app's configured server RPC (MAINNET_RPC) if set.
+ * pool discovery needs), then the app's configured server RPC, then additional
+ * public account-read fallbacks. The paywalled endpoint stays last.
  * Endpoint URLs are never returned to clients or logged.
  */
 export function claimRpcEndpoints(): string[] {
-  // api.mainnet-beta first, then the app's existing server RPC pool (paid endpoints,
-  // MAINNET_RPC override). Cloudflare egress gets 403 from api.mainnet-beta.
   let pool: string[] = [];
   try {
     pool = mainnetRpcEndpoints();
   } catch {
     pool = [];
   }
-  const list = [process.env.CLAIM_RPC_URL?.trim() || "", PUBLIC_MAINNET, ...pool];
+  const list = [
+    process.env.CLAIM_RPC_URL?.trim() || "",
+    PUBLIC_MAINNET,
+    ...pool.filter((u) => u !== AEX402_MAINNET),
+    TATUM_MAINNET,
+    POCKET_MAINNET,
+    ...pool.filter((u) => u === AEX402_MAINNET),
+  ];
   return [...new Set(list.filter((u) => /^https:\/\//.test(u)))];
 }
 
-/** fetch that tries each endpoint in order on network errors, 403/408/429 and 5xx. */
-const failoverFetch: typeof fetch = async (_input, init) => {
-  const endpoints = claimRpcEndpoints();
+type RpcRequest = { method?: string; params?: unknown[] };
+type RpcResponse = { error?: { message?: string; code?: number } | null; result?: unknown };
+
+const RPC_COOLDOWN_MS = 60_000;
+const rpcCooldowns = new Map<string, number>();
+
+function coolingDown(url: string, method: string): boolean {
+  const now = Date.now();
+  const keys = [url, url + "|" + method];
+  let cooling = false;
+  for (const key of keys) {
+    const until = rpcCooldowns.get(key);
+    if (until === undefined) continue;
+    if (until > now) cooling = true;
+    else rpcCooldowns.delete(key);
+  }
+  return cooling;
+}
+
+function coolDown(url: string, method: string, wholeEndpoint: boolean): void {
+  rpcCooldowns.set(wholeEndpoint ? url : url + "|" + method, Date.now() + RPC_COOLDOWN_MS);
+}
+
+/** Try each endpoint until one serves the request; remember unavailable ones briefly. */
+const makeFailoverFetch = (recordedFallback = false): typeof fetch => async (_input, init) => {
+  const configured = claimRpcEndpoints();
+  let request: RpcRequest | null = null;
+  try {
+    if (typeof init?.body === "string") {
+      const parsed = JSON.parse(init.body) as RpcRequest;
+      if (parsed && !Array.isArray(parsed)) request = parsed;
+    }
+  } catch {
+    // Non-JSON or batched requests retain their original behavior.
+  }
+  const method = request?.method || "";
+  const readOnly = method.startsWith("get");
+  const multiple = method === "getMultipleAccounts" && Array.isArray(request?.params?.[0])
+    ? (request!.params![0] as unknown[]).length
+    : 0;
+  const endpoints = configured.filter((u) => {
+    if (u === PUBLICNODE_MAINNET && multiple > 10) return false;
+    // These additional public providers serve individual accounts only.
+    if (method === "getProgramAccounts" && (u === TATUM_MAINNET || u === POCKET_MAINNET)) return false;
+    // The default vault has a recorded-token fallback; don't wait on the paywalled RPC.
+    if (method === "getProgramAccounts" && recordedFallback && u === AEX402_MAINNET) return false;
+    return true;
+  });
+  let eligible = endpoints;
+  const active = eligible.filter((u) => !coolingDown(u, method));
+  // If discovery recently failed, let the recorded-token fallback run immediately.
+  if (active.length === 0 && method === "getProgramAccounts") {
+    throw new Error("Pool discovery RPC unavailable");
+  }
+  if (active.length > 0) eligible = active;
+
   let last: Response | null = null;
   let lastErr: unknown = null;
-  for (const url of endpoints) {
+  for (const url of eligible) {
     try {
       const res = await fetch(url, { ...init, signal: AbortSignal.timeout(15_000) });
       if (res.ok) {
-        // JSON-RPC errors that mean "this endpoint can't serve it" -> try next
         const text = await res.text();
-        if (/"error"/.test(text) && /(blocked|forbidden|unavailable|personal token|rate|limit)/i.test(text) && endpoints.length > 1) {
-          last = new Response(text, { status: 200, headers: { "content-type": "application/json" } });
+        let parsed: RpcResponse | RpcResponse[] | null = null;
+        try {
+          parsed = JSON.parse(text) as RpcResponse | RpcResponse[];
+        } catch {
+          lastErr = new Error("Invalid RPC response");
+          coolDown(url, method, false);
           continue;
         }
-        return new Response(text, { status: res.status, headers: res.headers });
+        const errors = (Array.isArray(parsed) ? parsed : [parsed])
+          .map((p) => p?.error)
+          .filter((e): e is { message?: string; code?: number } => !!e);
+        const response = new Response(text, { status: res.status, headers: { "content-type": "application/json" } });
+        const failover = errors.some((e) =>
+          readOnly ||
+          e.code === 429 ||
+          e.code === -32099 ||
+          /(blocked|forbidden|unavailable|personal token|rate|limit)/i.test(String(e.message ?? "")),
+        );
+        if (failover) {
+          last = response;
+          coolDown(url, method, false);
+          continue;
+        }
+        if (!parsed) {
+          lastErr = new Error("Invalid RPC response");
+          continue;
+        }
+        return response;
       }
-      last = res;
-      if (![401, 403, 408, 429].includes(res.status) && res.status < 500) break;
+      const body = await res.text();
+      const emptyBody = [204, 205, 304].includes(res.status);
+      last = new Response(emptyBody ? null : body, { status: res.status, statusText: res.statusText });
+      const retry = [400, 401, 402, 403, 404, 408, 429].includes(res.status) || res.status >= 500;
+      if (!retry && !readOnly) break;
+      coolDown(
+        url,
+        method,
+        [401, 402, 429].includes(res.status) ||
+          res.status >= 500 ||
+          (res.status === 403 && url !== PUBLICNODE_MAINNET),
+      );
     } catch (e) {
       lastErr = e;
+      coolDown(url, method, true);
     }
   }
-  if (last) return last;
+  if (last) {
+    return last;
+  }
   throw new Error(lastErr ? "RPC request failed" : "No RPC endpoint configured");
 };
 
+const claimConnections = new WeakSet<Connection>();
+const failoverFetch = makeFailoverFetch();
+const recordedFailoverFetch = makeFailoverFetch(true);
+
 export function claimConnection(): Connection {
-  return new Connection(claimRpcEndpoints()[0] || PUBLIC_MAINNET, { commitment: "confirmed", fetch: failoverFetch });
+  const conn = new Connection(claimRpcEndpoints()[0] || PUBLIC_MAINNET, {
+    commitment: "confirmed",
+    disableRetryOnRateLimit: true,
+    fetch: failoverFetch,
+  });
+  claimConnections.add(conn);
+  return conn;
 }
 
 async function tokenNames(mints: string[]): Promise<Map<string, { name: string; symbol: string; icon: string | null }>> {
@@ -178,19 +287,160 @@ export async function discoverPoolsForVault(conn: Connection, vault: string): Pr
   return sorted;
 }
 
+const derivedPoolCache = new Map<string, PublicKey>();
+
+/** Union of server-side launch reservations, launch records and published tokens. */
+async function recordedMainnetMints(): Promise<string[]> {
+  const { db } = await import("@/lib/db");
+  const queries = [
+    "SELECT mint_address AS mint FROM tokens WHERE mint_address IS NOT NULL AND (network IS NULL OR network IN ('mainnet', 'mainnet-beta'))",
+    "SELECT mint FROM curve_launches WHERE mint IS NOT NULL",
+    "SELECT mint FROM curve_launch_records WHERE mint IS NOT NULL",
+  ];
+  const results = await Promise.allSettled(queries.map((sql) => db.execute(sql)));
+  const mints = new Set<string>();
+  for (const [i, result] of results.entries()) {
+    if (result.status === "rejected") {
+      const message = result.reason instanceof Error ? result.reason.message : String(result.reason);
+      if (i > 0 && /no such table/i.test(message)) continue;
+      throw result.reason;
+    }
+    for (const row of result.value.rows) {
+      const mint = String(row.mint ?? "");
+      if (isSolanaAddress(mint)) mints.add(mint);
+    }
+  }
+  return [...mints];
+}
+
+function candidatePool(mint: string, config: string, index: number): PublicKey {
+  const key = mint + ":" + config;
+  const cached = derivedPoolCache.get(key);
+  if (cached) return cached;
+  const known = Object.prototype.hasOwnProperty.call(KNOWN_POOL_ADDRESSES, mint)
+    ? KNOWN_POOL_ADDRESSES[mint][index]
+    : undefined;
+  const pool = known
+    ? new PublicKey(known)
+    : deriveDbcPoolAddress(new PublicKey(WSOL_MINT), new PublicKey(mint), new PublicKey(config));
+  derivedPoolCache.set(key, pool);
+  return pool;
+}
+
+/**
+ * When no server RPC supports getProgramAccounts, locate sol.new pools from the
+ * tokens recorded before launch. Every candidate is still read and verified on-chain.
+ */
+async function discoverRecordedPools(
+  conn: Connection,
+  client: DynamicBondingCurveClient,
+): Promise<ClaimPool[]> {
+  const configKeys = CLAIM_CONFIGS.map((c) => new PublicKey(c.key));
+  const [mints, configAccounts] = await Promise.all([
+    recordedMainnetMints(),
+    conn.getMultipleAccountsInfo(configKeys, "confirmed"),
+  ]);
+  if (mints.length === 0) throw new Error("No recorded tokens for pool discovery");
+  if (configAccounts.length !== configKeys.length) throw new Error("Incomplete config response");
+
+  const decoder = client.state.getProgram().coder as unknown as {
+    accounts: { decode<T>(name: string, data: Buffer): T };
+  };
+  const configs: { key: string; feeClaimer: string }[] = [];
+  const active: { key: string; label: string; index: number }[] = [];
+  for (const [i, cfg] of CLAIM_CONFIGS.entries()) {
+    const info = configAccounts[i];
+    if (!info) continue;
+    if (info.owner.toBase58() !== DBC_PROGRAM_ID) throw new Error("Unexpected pool config owner");
+    const pc = decoder.accounts.decode<{ feeClaimer: PublicKey; quoteMint: PublicKey }>("poolConfig", info.data);
+    const feeClaimer = pc.feeClaimer.toBase58();
+    configs.push({ key: cfg.key, feeClaimer });
+    if (feeClaimer !== CLAIM_VAULT) continue;
+    if (pc.quoteMint.toBase58() !== WSOL_MINT) throw new Error("Unsupported pool config quote mint");
+    active.push({ ...cfg, index: i });
+  }
+
+  const candidates: { key: PublicKey; mint: string; config: string; label: string }[] = [];
+  for (const mint of mints) {
+    for (const cfg of active) {
+      candidates.push({
+        key: candidatePool(mint, cfg.key, cfg.index),
+        mint,
+        config: cfg.key,
+        label: cfg.label,
+      });
+    }
+  }
+
+  type Accounts = Awaited<ReturnType<Connection["getMultipleAccountsInfo"]>>;
+  const readChunk = async (keys: PublicKey[]): Promise<Accounts> => {
+    try {
+      return await conn.getMultipleAccountsInfo(keys, "confirmed");
+    } catch (e) {
+      if (keys.length <= 10) throw e;
+      // PublicNode supports at most 10 accounts per getMultipleAccounts call.
+      const out: Accounts = [];
+      for (let i = 0; i < keys.length; i += 50) {
+        const smaller = chunk(keys.slice(i, i + 50), 10);
+        const parts = await Promise.all(smaller.map((part) => conn.getMultipleAccountsInfo(part, "confirmed")));
+        for (const part of parts) out.push(...part);
+      }
+      return out;
+    }
+  };
+
+  const all: ClaimPool[] = [];
+  const keys = candidates.map((c) => c.key);
+  const groups = chunk(keys, 100);
+  // Limit concurrency to avoid overwhelming public RPCs.
+  for (let i = 0; i < groups.length; i += 5) {
+    const batch = groups.slice(i, i + 5);
+    const results = await Promise.all(batch.map(readChunk));
+    for (const [j, accounts] of results.entries()) {
+      if (accounts.length !== batch[j].length) throw new Error("Incomplete pool response");
+      for (const [k, info] of accounts.entries()) {
+        if (!info || info.owner.toBase58() !== DBC_PROGRAM_ID) continue;
+        const c = candidates[(i + j) * 100 + k];
+        const account = decoder.accounts.decode<RawPool["account"]>("virtualPool", info.data);
+        if (account.config.toBase58() !== c.config || account.baseMint.toBase58() !== c.mint) {
+          throw new Error("Unexpected pool account");
+        }
+        all.push(parsePoolAccount(c.key, account, c.label));
+      }
+    }
+  }
+  return finishDiscovery(sortPools(filterOwnedPools(all, configs)));
+}
+
 export async function discoverPools(conn: Connection): Promise<ClaimPool[]> {
-  const client = new DynamicBondingCurveClient(conn, "confirmed");
+  // Test connections and custom connections retain their supplied transport.
+  const discoveryConn = claimConnections.has(conn)
+    ? new Connection(claimRpcEndpoints()[0] || PUBLIC_MAINNET, {
+        commitment: "confirmed",
+        disableRetryOnRateLimit: true,
+        fetch: recordedFailoverFetch,
+      })
+    : conn;
+  const client = new DynamicBondingCurveClient(discoveryConn, "confirmed");
   const configs: { key: string; feeClaimer: string }[] = [];
   const all: ClaimPool[] = [];
-  for (const cfg of CLAIM_CONFIGS) {
-    const key = new PublicKey(cfg.key);
-    const pc = await client.state.getPoolConfig(key);
-    if (!pc) continue;
-    configs.push({ key: cfg.key, feeClaimer: pc.feeClaimer.toBase58() });
-    const pools = await client.state.getPoolsByConfig(key);
-    for (const p of pools) all.push(parsePoolAccount(p.publicKey, p.account, cfg.label));
+  try {
+    for (const cfg of CLAIM_CONFIGS) {
+      const key = new PublicKey(cfg.key);
+      const pc = await client.state.getPoolConfig(key);
+      if (!pc) continue;
+      configs.push({ key: cfg.key, feeClaimer: pc.feeClaimer.toBase58() });
+      const pools = await client.state.getPoolsByConfig(key);
+      for (const p of pools) all.push(parsePoolAccount(p.publicKey, p.account, cfg.label));
+    }
+  } catch (e) {
+    console.warn("[claim-fees] RPC pool discovery failed; using recorded tokens:", redactRpcError(e, "unknown"));
+    return discoverRecordedPools(conn, client);
   }
-  const owned = sortPools(filterOwnedPools(all, configs));
+  return finishDiscovery(sortPools(filterOwnedPools(all, configs)));
+}
+
+async function finishDiscovery(owned: ClaimPool[]): Promise<ClaimPool[]> {
   const names = await tokenNames([...new Set(owned.map((p) => p.baseMint))]);
   for (const p of owned) {
     const n = names.get(p.baseMint);
